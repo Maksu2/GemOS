@@ -25,8 +25,8 @@ static void term_model_store_line(term_model_t *model, uint8_t style,
     return;
   }
 
-  if (copy_length > UTERM2_COLS) {
-    copy_length = UTERM2_COLS;
+  if (copy_length > UTERM2_LINE_MAX) {
+    copy_length = UTERM2_LINE_MAX;
   }
 
   if (model->line_count < UTERM2_SCROLLBACK_LINES) {
@@ -75,13 +75,24 @@ void term_model_init(term_model_t *model) {
   model->line_count = 0;
   model->input[0] = '\0';
   model->input_length = 0;
-  model->scroll_offset = 0;
+  model->cols = UTERM2_START_COLS;
+  model->rows = UTERM2_START_ROWS;
   model->dirty = 1;
   model->should_exit = 0;
   model->history_count = 0;
   model->history_index = -1;
   model->history_draft[0] = '\0';
   model->history_draft_length = 0;
+}
+
+void term_model_resize(term_model_t *model, uint32_t cols, uint32_t rows) {
+  if (model == 0 || cols == 0U || rows == 0U ||
+      cols > GEMOS_CONSOLE_MAX_COLS || rows > GEMOS_CONSOLE_MAX_ROWS) {
+    return;
+  }
+  model->cols = cols;
+  model->rows = rows;
+  term_model_mark_dirty(model);
 }
 
 void term_model_mark_clean(term_model_t *model) {
@@ -110,7 +121,7 @@ void term_model_append_text(term_model_t *model, uint8_t style,
     size_t chunk = 0;
 
     while (start + chunk < length && text[start + chunk] != '\n' &&
-           chunk < UTERM2_COLS) {
+           chunk < UTERM2_LINE_MAX) {
       chunk++;
     }
 
@@ -129,7 +140,7 @@ void term_model_append_text(term_model_t *model, uint8_t style,
 }
 
 void term_model_append_command(term_model_t *model, const char *command) {
-  char line[UTERM2_COLS + UTERM2_INPUT_MAX];
+  char line[UTERM2_LINE_MAX + 1U];
 
   if (model == 0 || command == 0) {
     return;
@@ -148,7 +159,6 @@ void term_model_clear_transcript(term_model_t *model) {
 
   model->line_head = 0;
   model->line_count = 0;
-  model->scroll_offset = 0;
   term_model_mark_dirty(model);
 }
 

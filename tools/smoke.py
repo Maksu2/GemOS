@@ -114,6 +114,7 @@ INK_RGB = (0x19, 0x1A, 0x1B)
 ACCENT_RGB = (0xB4, 0x54, 0x36)
 SELECTION_RGB = (0xEA, 0xDE, 0xD3)
 FRAME_RGB = (0x8D, 0x89, 0x81)
+HEADER_RGB = (0xED, 0xEA, 0xE3)  # Files' column header (userland/explorer)
 ERROR_RGB = (0x95, 0x3F, 0x32)
 DOCK_HEIGHT = 32
 
@@ -218,6 +219,27 @@ class Window:
 
     def minimize_button(self):
         return (self.x + self.w - 59, self.y + 14)
+
+    def maximize_button(self):
+        return (self.x + self.w - 37, self.y + 14)
+
+    # Edges and corners that resize the window: the 3 px of the frame along
+    # each edge and 4 px outside it (kernel/gui/wm/wm.c)
+    def bottom_right(self):
+        return (self.x + self.w - 2, self.y + self.h - 2)
+
+    def left_edge(self):
+        return (self.x + 1, self.y + self.h // 2)
+
+    def right_edge(self):
+        return (self.x + self.w - 2, self.y + self.h // 2)
+
+    def top_edge(self):
+        return (self.x + self.w // 2, self.y + 1)
+
+    def grid(self):
+        """The console cells that fit the window (kernel/console.c)."""
+        return (self.w - 2 - 16) // 8, (self.h - 28 - 16) // 15
 
     def focus_rule(self):
         return (self.x + self.w - 100, self.y + 25)
@@ -1409,6 +1431,205 @@ class Smoke:
                    "outside: %s" % ", ".join(outside[:3]) if outside
                    else "%d windows" % len(placed))
 
+    # -- resizing windows -------------------------------------------------------
+    def work_area(self):
+        match = re.search(r"\[WM\] Work area " + Window.GEOMETRY, self.log_text())
+        if not match:
+            raise SmokeError("no [WM] Work area line in the log")
+        return Window.parse(match)
+
+    def logged_frame(self, what, action):
+        """action() makes the window manager log "[WM] <what> x= y= w= h=";
+        that frame, None if it logs none."""
+        frame_re = re.compile(r"\[WM\] %s " % what + Window.GEOMETRY)
+        before = len(frame_re.findall(self.log_text()))
+        action()
+        found = self.wait_for(lambda t: list(frame_re.finditer(t))[before:], 5.0)
+        return Window.parse(found[0]) if found else None
+
+    def resize_drag(self, start, end):
+        """Drag from an edge or corner at start to end: the frame the
+        window manager logs when the button is released there."""
+        def drag():
+            self.pointer.move_to(start)
+            self.pointer.press()
+            self.pointer.move_to(end)
+            time.sleep(0.3)
+            self.pointer.release()
+        return self.logged_frame("Resized", drag)
+
+    def cursor_pixel(self, point, expected):
+        """The pixel under the pointer at point once it is the one expected,
+        or when WINDOW_TIMEOUT has passed: black for the arrow (its tip is
+        the border), white for the double arrows (their middle)."""
+        self.pointer.move_to(point)
+        deadline = time.monotonic() + WINDOW_TIMEOUT
+        while True:
+            found = self.screendump("cursor", save=False).logical_rgb(point)
+            if found == expected or time.monotonic() > deadline:
+                return found
+            time.sleep(0.2)
+
+    def wait_cells(self, shot, window, rows, what):
+        """Wait, without input, until each row of the console window has ink
+        in exactly the columns given: {row: [columns]}."""
+        cols = range(window.grid()[0])
+
+        def problem(image):
+            for row, inked in rows.items():
+                found = window.inked_cells(image, row, cols)
+                if found != list(inked):
+                    return "row %d has ink in columns %s" % (row, spans(found))
+            return None
+
+        issue, _ = self.watch_screen(shot, problem, WINDOW_TIMEOUT)
+        return self.check(issue is None, what, "%s.png%s" % (
+            shot, ", " + issue if issue else ""))
+
+    def window_resize(self):
+        """Edges and corners resize the Terminal, the Text Editor and Files
+        down to a smallest size; the maximize button fills the work area and
+        gives the old frame back. The programs lay out their window again:
+        the Terminal's prompt stays on its last row, the editor wraps its
+        text at the new width, Files fills the new width."""
+        area = self.work_area()
+        full0, _, _ = self.frame_counts()
+        pid, terminal = self.open_hosted_app(*APPS[0][:3])
+        self.type_text("echo resized\n")
+        prompt = range(2, 8)  # "gemos>" (userland/uterm2/term_theme.h)
+
+        arrow = self.cursor_pixel(terminal.title_bar(), (0, 0, 0))
+        double = self.cursor_pixel(terminal.bottom_right(), (255, 255, 255))
+        self.check(arrow == (0, 0, 0) and double == (255, 255, 255),
+                   "resize: the pointer is a double arrow over a corner",
+                   "pixel under the pointer: #%02x%02x%02x on the title bar, "
+                   "#%02x%02x%02x on the corner" % (arrow + double))
+
+        corner = terminal.bottom_right()
+        smaller = self.resize_drag(corner, (corner[0] - 160, corner[1] - 120))
+        expected = Window(terminal.x, terminal.y, terminal.w - 160,
+                          terminal.h - 120)
+        if not self.check(str(smaller) == str(expected),
+                          "resize: dragging the Terminal's corner resizes it",
+                          "%s, expected %s" % (smaller, expected)):
+            raise SmokeError("resize: the Terminal was not resized")
+        cols, rows = smaller.grid()
+        self.pointer.move_to((area.x + area.w - 20, area.y + 20))
+        self.wait_cells("resize-terminal", smaller, {rows - 1: prompt},
+                        "resize: the Terminal's prompt moves to its new last "
+                        "row (%dx%d cells)" % (cols, rows))
+
+        # an edge stops at the smallest size, the top edge at the topbar
+        right = smaller.x + smaller.w
+        narrow = self.resize_drag(smaller.left_edge(),
+                                  (smaller.x + 500, smaller.left_edge()[1]))
+        smallest = 40 * 8 + 16 + 2  # GEMOS_CONSOLE_RESIZE_MIN_COLS
+        self.check(narrow is not None and narrow.w == smallest and
+                   narrow.x + narrow.w == right,
+                   "resize: the left edge stops at the smallest width",
+                   "%s, %d px wide" % (narrow, smallest))
+        if narrow is None:
+            raise SmokeError("resize: the left edge did not resize")
+        bottom = narrow.y + narrow.h
+        tall = self.resize_drag(narrow.top_edge(),
+                                (narrow.top_edge()[0], area.y - 20))
+        self.check(tall is not None and tall.y == area.y and
+                   tall.y + tall.h == bottom and tall.x == narrow.x,
+                   "resize: the top edge stops below the topbar", str(tall))
+        if tall is None:
+            raise SmokeError("resize: the top edge did not resize")
+        self.pointer.move_to((area.x + area.w - 20, area.y + 20))
+        partial = self.screendump("resize-partial")
+        differ = self.same_as_full_frame(
+            partial, self.full_frame_reference("resize-full"))
+        self.check(differ == 0, "resize: the screen is then what a full "
+                   "frame draws", "resize-partial.png, resize-full.png, "
+                   "%d pixels differ" % differ)
+
+        def click(point):
+            def action():
+                self.pointer.move_to(point)
+                self.pointer.click()
+            return action
+
+        maximized = self.logged_frame("Maximized", click(tall.maximize_button()))
+        self.check(str(maximized) == str(area),
+                   "resize: the maximize button fills the work area",
+                   "%s, work area %s" % (maximized, area))
+        if maximized is None:
+            raise SmokeError("resize: the Terminal was not maximized")
+        cols, rows = maximized.grid()
+        self.wait_cells("resize-maximized", maximized, {rows - 1: prompt},
+                        "resize: the maximized Terminal has its prompt on "
+                        "the last row (%dx%d cells)" % (cols, rows))
+        restored = self.logged_frame("Restored",
+                                     click(maximized.maximize_button()))
+        self.check(str(restored) == str(tall),
+                   "resize: the button again gives back the old frame",
+                   "%s, before %s" % (restored, tall))
+        self.monitor.cmd("sendkey esc")
+        if not self.wait_for(lambda t: "[PROC] Reaped PID=%s exit=0" % pid in t,
+                             self.args.app_timeout):
+            raise SmokeError("resize: the Terminal (PID=%s) did not end with "
+                             "exit=0" % pid)
+
+        # the editor wraps a long line at the window's width
+        pid, editor = self.editor_from_menu()
+        if pid is None:
+            return
+        self.type_text("abcdefghij" * 7)
+        start = editor.right_edge()
+        narrow = self.resize_drag(start, (editor.x + 200, start[1]))
+        if not self.check(narrow is not None and narrow.w == smallest,
+                          "resize: the editor shrinks to the smallest width",
+                          str(narrow)):
+            return
+        width = narrow.grid()[0] - 4  # the text between 2-cell margins
+        self.pointer.move_to((area.x + area.w - 20, area.y + 20))
+        self.wait_cells("resize-editor-narrow", narrow,
+                        {2: range(2, 2 + width),
+                         3: range(2, 2 + 70 - width)},
+                        "resize: the editor wraps 70 letters after %d"
+                        % width)
+        maximized = self.logged_frame("Maximized",
+                                      click(narrow.maximize_button()))
+        if maximized is not None:
+            self.pointer.move_to((area.x + area.w - 20, area.y + 20))
+            self.wait_cells("resize-editor-maximized", maximized,
+                            {2: range(2, 72), 3: []},
+                            "resize: the maximized editor shows the 70 "
+                            "letters on one row")
+        since = len(self.log_text())
+        self.monitor.cmd("sendkey esc")
+        time.sleep(0.5)
+        self.monitor.cmd("sendkey n")
+        self.editor_ended(pid, "closed after resizing", since)
+
+        # Files lays its list out for the new width
+        if "[GemFS] Mounted" in self.log_text():
+            files = self.open_explorer()
+            wider = self.resize_drag(files.right_edge(),
+                                     (files.right_edge()[0] + 100,
+                                      files.right_edge()[1]))
+            if self.check(wider is not None and wider.w == files.w + 100,
+                          "resize: Files gets 100 px wider", str(wider)):
+                header = (wider.x + wider.w - 20, wider.y + 27 + 32 + 12)
+                self.pointer.move_to((area.x + area.w - 20, area.y + 20))
+                issue, _ = self.watch_screen(
+                    "resize-files",
+                    lambda image: None
+                    if image.logical_rgb(header) == HEADER_RGB
+                    else "the column header ends before the new edge",
+                    WINDOW_TIMEOUT)
+                self.check(issue is None, "resize: Files draws its column "
+                           "header to the new edge", issue or "resize-files.png")
+            self.pointer.move_to((wider or files).close_button())
+            self.pointer.click()
+        full1, _, _ = self.frame_counts()
+        self.check(full1 == full0 + 1,
+                   "frames: resizing and maximizing draw only partial frames",
+                   "%d full frames (one is the reference)" % (full1 - full0))
+
     def console_grid(self):
         """Every character of a hosted console sits in its own cell: typed
         text of wide and narrow letters fills exactly as many cells."""
@@ -2579,6 +2800,7 @@ class Smoke:
                     time.sleep(0.5)
                 self.partial_frames()
                 self.windows()
+                self.window_resize()
                 self.console_grid()
                 self.file_explorer()
             if not self.args.selftest:

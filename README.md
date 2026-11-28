@@ -6,7 +6,7 @@
     <a href="https://github.com/Maksu2/GemOS/actions/workflows/ci.yml"><img alt="CI runs" src="https://img.shields.io/badge/CI-QEMU-202123?style=for-the-badge&logo=githubactions"></a>
     <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/License-MIT-595751?style=for-the-badge"></a>
   </p>
-  <img src="docs/assets/screenshots/release-desktop.png" alt="GemOS graphite desktop with File Explorer, About GemOS and the dock" width="900">
+  <img src="docs/assets/screenshots/release-desktop.png" alt="GemOS graphite desktop with Files, the Text Editor and the Terminal in windows of different sizes" width="900">
   <p><a href="#download-and-run">Download and run</a> · <a href="#current-userland">Apps</a> · <a href="#build-run-and-debug">Build from source</a> · <a href="https://github.com/Maksu2/GemOS/wiki">Wiki</a></p>
 </div>
 
@@ -24,7 +24,7 @@ Pick your platform and extract its ZIP. Each package contains one launcher with 
 
 The Mac launcher installs QEMU through Homebrew when needed. The Windows launcher uses WinGet when available. Linux uses the distribution's QEMU with desktop display support. On Debian or Ubuntu install `qemu-system-x86` and `qemu-system-gui`.
 
-Open **Apps → Files** to start in `~`, your documents folder. Right-click empty space for **New Folder**, or a file or folder for **Rename**. Double-click a `.txt` file to open it in the Text Editor. Click **Up** from `~` to reach older root files and the bundled `.ELF` programs. Use **GemOS → Shutdown** at the end of a session. The next launcher reuses your data disk from the same location.
+Open **Apps → Files** to start in `~`, your documents folder. Right-click empty space for **New Folder**, **New Text File** or **Paste**, or a file or folder for **Open**, **Rename**, **Copy** or **Delete** (the Delete key, Ctrl+C and Ctrl+V work too). Double-click a `.txt` file to open it in the Text Editor. Drag any window edge or corner to resize it; the maximize button fills the desktop and a second click gives the old size back. Click **Up** from `~` to reach older root files and the bundled `.ELF` programs. Use **GemOS → Shutdown** at the end of a session. The next launcher reuses your data disk from the same location.
 
 | Host | Persistent data disk |
 | --- | --- |
@@ -74,9 +74,10 @@ The desktop opened a text file from Explorer and shut down at 13 MiB of guest RA
 - PS/2 keyboard and mouse
 - TrueType font rendering
 - window manager: new windows open between the topbar and the dock and cascade, dragging keeps the title bar reachable, text is clipped to its window
+- windows resize from any edge or corner, with a double-arrow pointer that shows the direction, down to a smallest size; the maximize button fills the area between the topbar and the dock. Files, the Terminal and the Text Editor lay themselves out again for the new size
 - graphite desktop with light windows, a rust-colored focus marker and a dock with window titles and icons
 - Shutdown waits for the file system to finish writing. It turns the machine off with ACPI on QEMU and Bochs, or halts and says it is safe to turn it off
-- Files starts in `~` (`/Home`). Its system context menu offers **Open** and **Rename** where applicable, or **New Folder** on empty space. Enter opens the selected item and F2 renames it. Scroll with the scrollbar, arrow keys, Page Up, Page Down, Home or End
+- Files starts in `~` (`/Home`). Its system context menu offers **Open**, **Rename**, **Copy** and **Delete** where they apply, or **New Folder**, **New Text File** and **Paste** on empty space. Enter opens the selected item, F2 renames it, Delete asks before deleting, and Ctrl+C and Ctrl+V copy and paste files and whole folders. Scroll with the scrollbar, arrow keys, Page Up, Page Down, Home or End
 - ATA PIO with IDENTIFY, timeouts and error checks; without a data disk the system runs without a file system
 - GemFS v3 on a whole disk: a superblock with a checksum, a block bitmap, inodes and directories, files up to about 4 MB. The kernel mounts only a disk with a valid superblock, never formats one and never writes to a disk it has not mounted; `tools/mkgemfs` makes and inspects disks on the host
 - writes are ordered so that a crash keeps every file whole: at worst it leaves blocks and inodes that nothing uses, and the next mount frees them
@@ -120,9 +121,9 @@ userland apps: EXPLORER.ELF, UTERM.ELF, ABOUT.ELF, UTEXTEDIT.ELF
 | App | State | What it proves |
 | --- | --- | --- |
 | `EXPLORER.ELF` | Usable | Rust file manager with its own graphical view, GemFS directory pages and system context menus |
-| `UTERM.ELF` | Usable | Real Ring 3 terminal with input, output and hosted-window lifecycle |
+| `UTERM.ELF` | Usable | Real Ring 3 terminal with input, output and hosted-window lifecycle; in a window of any size the prompt stays on the last row and long lines wrap |
 | `ABOUT.ELF` | Stable | Small polished userland app with timed updates and clean close flow |
-| `UTEXTEDIT.ELF` | Usable | Text Editor: opens and saves text files up to 128 KB on GemFS, selects with Shift and the mouse, cuts, copies and pastes, undoes and redoes, finds text (Ctrl+F, Ctrl+G), starts its file prompts at `~/`, and asks before unsaved changes are lost |
+| `UTEXTEDIT.ELF` | Usable | Text Editor: wraps text at the width of its window, opens and saves text files up to 128 KB on GemFS, selects with Shift and the mouse, cuts, copies and pastes, undoes and redoes, finds text (Ctrl+F, Ctrl+G), starts its file prompts at `~/`, and asks before unsaved changes are lost |
 
 ### Rust applications
 
@@ -172,7 +173,8 @@ Build, test and run GemOS.
 
 ```bash
 make all          # build/gemos.img (floppy) and build/gemos-hdd.img
-tools/smoke.sh    # build, boot headless in QEMU, start UTERM/ABOUT/UTEXTEDIT, shut down
+tools/smoke.sh    # build, boot headless in QEMU, start UTERM/ABOUT/UTEXTEDIT, resize and
+                  # maximize windows, shut down
 tools/smoke.sh --editor   # UTEXTEDIT with files: save as, reopen from Files,
                           # the unsaved-changes question, a refused save over a program
 tools/smoke.sh --explorer # context menus, Home, rename and double-click after reboot

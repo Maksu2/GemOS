@@ -5,81 +5,99 @@
 
 #include <stdint.h>
 
-static void term_render_status(term_model_t *model, int32_t pid,
+static void term_render_status(const term_model_t *model, int32_t pid,
                                gemos_console_cell_t *cells) {
   char pid_text[16];
   char status_right[24];
 
-  (void)model;
   gemos_u32_to_text((uint32_t)pid, pid_text, sizeof(pid_text));
   gemos_copy(status_right, sizeof(status_right), UTERM2_HEADER_HINT);
   gemos_copy(status_right + gemos_strlen(status_right),
              sizeof(status_right) - gemos_strlen(status_right), pid_text);
 
-  gemos_text_surface_fill_row(cells, UTERM2_COLS, UTERM2_ROWS,
+  gemos_text_surface_fill_row(cells, model->cols, model->rows,
                               UTERM2_HEADER_ROW, UTERM2_STATUS_STYLE, ' ');
-  gemos_text_surface_write_text(cells, UTERM2_COLS, UTERM2_ROWS,
+  gemos_text_surface_write_ends(cells, model->cols, model->rows,
                                 UTERM2_HEADER_ROW, UTERM2_CONTENT_COL,
-                                UTERM2_STATUS_STYLE, UTERM2_TITLE);
-  gemos_text_surface_write_right(cells, UTERM2_COLS, UTERM2_ROWS,
-                                 UTERM2_HEADER_ROW, UTERM2_CONTENT_COL,
-                                 UTERM2_STATUS_STYLE, status_right);
+                                UTERM2_STATUS_STYLE, UTERM2_TITLE,
+                                UTERM2_STATUS_STYLE, status_right);
 }
 
-static void term_render_transcript(term_model_t *model,
+/* The rows a line takes in a view this wide: long lines wrap */
+static uint32_t term_render_line_rows(const term_line_t *line, uint32_t width) {
+  return line->length == 0U ? 1U : (line->length + width - 1U) / width;
+}
+
+/* The newest lines, as many as fit above the footer; the oldest one shown
+ * may show only its end. */
+static void term_render_transcript(const term_model_t *model,
                                    gemos_console_cell_t *cells) {
-  uint32_t visible_rows = UTERM2_FOOTER_ROW - UTERM2_TRANSCRIPT_ROW;
-  uint32_t start = 0;
+  uint32_t visible_rows = model->rows - 2U - UTERM2_TRANSCRIPT_ROW;
+  uint32_t width = model->cols - 2U * UTERM2_CONTENT_COL;
+  uint32_t first = model->line_count;
+  uint32_t taken = 0;
+  uint32_t skip;
   uint32_t row = 0;
 
-  if (model->line_count > visible_rows) {
-    start = model->line_count - visible_rows;
+  while (first > 0U && taken < visible_rows) {
+    first--;
+    taken += term_render_line_rows(
+        &model->lines[(model->line_head + first) % UTERM2_SCROLLBACK_LINES],
+        width);
   }
-  if (model->scroll_offset > start) {
-    model->scroll_offset = (uint16_t)start;
-  }
-  start -= model->scroll_offset;
+  skip = taken > visible_rows ? taken - visible_rows : 0U;
 
-  while (row < visible_rows && start + row < model->line_count) {
-    uint16_t slot =
-        (uint16_t)((model->line_head + start + row) % UTERM2_SCROLLBACK_LINES);
-    gemos_text_surface_write_text(cells, UTERM2_COLS, UTERM2_ROWS,
-                                  UTERM2_TRANSCRIPT_ROW + row,
-                                  UTERM2_CONTENT_COL, model->lines[slot].style,
-                                  model->lines[slot].text);
-    row++;
+  for (uint32_t index = first; index < model->line_count; ++index) {
+    const term_line_t *line =
+        &model->lines[(model->line_head + index) % UTERM2_SCROLLBACK_LINES];
+    uint32_t parts = term_render_line_rows(line, width);
+
+    for (uint32_t part = 0; part < parts; ++part) {
+      if (skip > 0U) {
+        skip--;
+        continue;
+      }
+      if (part * width < line->length) {
+        gemos_text_surface_write_text_n(
+            cells, model->cols, model->rows, UTERM2_TRANSCRIPT_ROW + row,
+            UTERM2_CONTENT_COL, line->style, line->text + part * width, width);
+      }
+      row++;
+    }
   }
 }
 
-static void term_render_footer(gemos_console_cell_t *cells) {
-  gemos_text_surface_fill_row(cells, UTERM2_COLS, UTERM2_ROWS, UTERM2_FOOTER_ROW,
+static void term_render_footer(const term_model_t *model,
+                               gemos_console_cell_t *cells) {
+  uint32_t footer_row = model->rows - 2U;
+
+  gemos_text_surface_fill_row(cells, model->cols, model->rows, footer_row,
                               UTERM2_HINT_STYLE, ' ');
-  gemos_text_surface_write_text(cells, UTERM2_COLS, UTERM2_ROWS,
-                                UTERM2_FOOTER_ROW, UTERM2_CONTENT_COL,
-                                UTERM2_HINT_STYLE, UTERM2_FOOTER_HINT);
-  gemos_text_surface_write_right(cells, UTERM2_COLS, UTERM2_ROWS,
-                                 UTERM2_FOOTER_ROW, UTERM2_CONTENT_COL,
-                                 UTERM2_HINT_STYLE, UTERM2_FOOTER_CLOSE_HINT);
+  gemos_text_surface_write_ends(cells, model->cols, model->rows, footer_row,
+                                UTERM2_CONTENT_COL, UTERM2_HINT_STYLE,
+                                UTERM2_FOOTER_HINT, UTERM2_HINT_STYLE,
+                                UTERM2_FOOTER_CLOSE_HINT);
 }
 
-static uint32_t term_render_prompt(term_model_t *model,
+static uint32_t term_render_prompt(const term_model_t *model,
                                    gemos_console_cell_t *cells) {
+  uint32_t prompt_row = model->rows - 1U;
   uint32_t prompt_length = (uint32_t)gemos_strlen(UTERM2_PROMPT);
-  uint32_t available = UTERM2_COLS - UTERM2_CONTENT_COL - prompt_length;
+  uint32_t available = model->cols - UTERM2_CONTENT_COL - prompt_length - 1U;
   uint32_t input_start = 0;
   uint32_t visible_length = model->input_length;
 
-  gemos_text_surface_write_text(cells, UTERM2_COLS, UTERM2_ROWS, UTERM2_PROMPT_ROW,
+  gemos_text_surface_write_text(cells, model->cols, model->rows, prompt_row,
                                 UTERM2_CONTENT_COL, UTERM2_PROMPT_STYLE,
                                 UTERM2_PROMPT);
 
+  /* the end of a long input, and a cell for the cursor after it */
   if (visible_length > available) {
     input_start = visible_length - available;
     visible_length = available;
   }
 
-  gemos_text_surface_write_text(cells, UTERM2_COLS, UTERM2_ROWS,
-                                UTERM2_PROMPT_ROW,
+  gemos_text_surface_write_text(cells, model->cols, model->rows, prompt_row,
                                 UTERM2_CONTENT_COL + prompt_length,
                                 UTERM2_TEXT_STYLE,
                                 model->input + input_start);
@@ -95,15 +113,15 @@ void term_render_build_frame(term_model_t *model, int32_t pid,
     return;
   }
 
-  gemos_text_surface_clear(cells, UTERM2_COLS, UTERM2_ROWS, UTERM2_TEXT_STYLE);
+  gemos_text_surface_clear(cells, model->cols, model->rows, UTERM2_TEXT_STYLE);
   term_render_status(model, pid, cells);
   term_render_transcript(model, cells);
-  term_render_footer(cells);
+  term_render_footer(model, cells);
   cursor_col = term_render_prompt(model, cells);
 
-  frame->cols = UTERM2_COLS;
-  frame->rows = UTERM2_ROWS;
-  frame->cursor_row = UTERM2_PROMPT_ROW;
+  frame->cols = model->cols;
+  frame->rows = model->rows;
+  frame->cursor_row = model->rows - 1U;
   frame->cursor_col = cursor_col;
   frame->cursor_visible = 1U;
   frame->cells = cells;

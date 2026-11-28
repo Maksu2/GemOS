@@ -97,6 +97,51 @@ static inline void gemos_text_surface_write_text(gemos_console_cell_t *cells,
   }
 }
 
+/* At most max characters of text from (row, col) */
+static inline void gemos_text_surface_write_text_n(gemos_console_cell_t *cells,
+                                                   uint32_t cols, uint32_t rows,
+                                                   uint32_t row, uint32_t col,
+                                                   uint8_t style,
+                                                   const char *text,
+                                                   uint32_t max) {
+  uint32_t index = 0;
+
+  if (cells == 0 || text == 0 || row >= rows) {
+    return;
+  }
+  while (index < max && text[index] != '\0' && col + index < cols) {
+    size_t cell_index = (size_t)row * cols + col + index;
+    cells[cell_index].ch = text[index];
+    cells[cell_index].style = style;
+    cells[cell_index].flags = 0;
+    index++;
+  }
+}
+
+/* left from the margin and right up to the margin at the other end of the
+ * row, two spaces at least between them. In a row too narrow for both the
+ * right part stays and the left one is cut. */
+static inline void gemos_text_surface_write_ends(
+    gemos_console_cell_t *cells, uint32_t cols, uint32_t rows, uint32_t row,
+    uint32_t margin, uint8_t left_style, const char *left, uint8_t right_style,
+    const char *right) {
+  uint32_t room = cols > 2U * margin ? cols - 2U * margin : 0U;
+  uint32_t right_length = right != 0 ? (uint32_t)gemos_strlen(right) : 0U;
+  uint32_t left_room;
+
+  if (right_length > room) {
+    right_length = room;
+  }
+  left_room = right_length == 0U ? room
+              : room > right_length + 2U ? room - right_length - 2U
+                                         : 0U;
+  gemos_text_surface_write_text_n(cells, cols, rows, row, margin, left_style,
+                                  left, left_room);
+  gemos_text_surface_write_text_n(cells, cols, rows, row,
+                                  margin + room - right_length, right_style,
+                                  right, right_length);
+}
+
 static inline void
 gemos_text_surface_write_centered(gemos_console_cell_t *cells, uint32_t cols,
                                   uint32_t rows, uint32_t row, uint8_t style,

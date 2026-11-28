@@ -25,6 +25,8 @@
 #define CONSOLE_MIN_ROWS 8U
 #define CONSOLE_MAX_COLS GEMOS_CONSOLE_MAX_COLS
 #define CONSOLE_MAX_ROWS GEMOS_CONSOLE_MAX_ROWS
+/* console_write's lines wrap at this column at the latest */
+#define CONSOLE_LEGACY_COLS 96U
 #define CONSOLE_SCROLLBACK_LINES 256U
 #define CONSOLE_INPUT_QUEUE_SIZE 64U
 #define CONSOLE_FONT_SIZE 12
@@ -38,7 +40,9 @@
 #define CONSOLE_STATUS_COLOR UI_PAPER
 #define CONSOLE_ERROR_COLOR 0xFF9D8A
 #define CONSOLE_SELECTED_BG 0x7A3E2B /* the rust accent, dark enough for light text */
-#define CONSOLE_SURFACE_CELLS GEMOS_CONSOLE_MAX_CELLS
+/* Graphics windows are never resized smaller than this frame */
+#define CONSOLE_WINDOW_MIN_WIDTH 320
+#define CONSOLE_WINDOW_MIN_HEIGHT 200
 
 typedef enum {
   CONSOLE_RENDER_LEGACY = 0,
@@ -64,7 +68,7 @@ typedef struct {
   uint32_t command_count;
   window_t *window;
   char title[GEMOS_CONSOLE_MAX_TITLE + 1];
-  char lines[CONSOLE_SCROLLBACK_LINES][CONSOLE_MAX_COLS + 1];
+  char lines[CONSOLE_SCROLLBACK_LINES][CONSOLE_LEGACY_COLS + 1];
   uint16_t line_lengths[CONSOLE_SCROLLBACK_LINES];
   uint16_t line_start;
   uint16_t line_count;
@@ -75,7 +79,12 @@ typedef struct {
   uint32_t surface_cursor_row;
   uint32_t surface_cursor_col;
   uint32_t surface_cursor_visible;
-  gemos_console_cell_t surface_cells[CONSOLE_SURFACE_CELLS];
+  /* the frame last presented, on the heap: room for surface_capacity
+   * cells, the most the window can show */
+  gemos_console_cell_t *surface_cells;
+  uint32_t surface_capacity;
+  uint32_t capacity_cols; /* the largest frame taken */
+  uint32_t capacity_rows;
   gemos_console_event_t input_queue[CONSOLE_INPUT_QUEUE_SIZE];
   uint32_t input_head;
   uint32_t input_tail;
@@ -114,7 +123,10 @@ static void console_reset_surface(console_session_t *session) {
     return;
   }
 
-  memset(session->surface_cells, 0, sizeof(session->surface_cells));
+  if (session->surface_cells != NULL) {
+    memset(session->surface_cells, 0,
+           session->surface_capacity * sizeof(*session->surface_cells));
+  }
   session->surface_cols = session->cols;
   session->surface_rows = session->rows;
   session->surface_cursor_row = 0;
@@ -220,7 +232,8 @@ static void console_append_char(console_session_t *session, char ch) {
     return;
   }
 
-  if (session->cursor_col >= session->cols) {
+  if (session->cursor_col >= session->cols ||
+      session->cursor_col >= CONSOLE_LEGACY_COLS) {
     console_advance_line(session);
   }
 
@@ -240,6 +253,7 @@ static int console_push_event(console_session_t *session,
   }
 
   if ((event.type == GEMOS_WINDOW_POINTER_MOVE ||
+       event.type == GEMOS_WINDOW_RESIZE ||
        event.type == GEMOS_WINDOW_FS_CHANGED) &&
       session->input_head != session->input_tail) {
     uint32_t last = (session->input_head + CONSOLE_INPUT_QUEUE_SIZE - 1U) %
@@ -281,6 +295,9 @@ static void console_release_session(console_session_t *session) {
 
   if (session->commands) {
     kfree(session->commands);
+  }
+  if (session->surface_cells) {
+    kfree(session->surface_cells);
   }
   memset(session, 0, sizeof(*session));
 }
@@ -425,10 +442,43 @@ static void console_render(window_t *win) {
   }
 }
 
+/* The cells that fit a client area of w x h logical pixels */
+static uint32_t console_fit_cols(int w) {
+  int cols = (w - 2 * CONSOLE_PADDING) / CONSOLE_CHAR_WIDTH;
+  return cols > 0 ? (uint32_t)cols : 0U;
+}
+
+static uint32_t console_fit_rows(int h) {
+  int rows = (h - 2 * CONSOLE_PADDING) / CONSOLE_LINE_HEIGHT;
+  return rows > 0 ? (uint32_t)rows : 0U;
+}
+
+/* A graphics window gets its client size in pixels, a resizable text
+ * console the cells that fit, when they change. */
 static void console_window_resized(console_session_t *session) {
   rect_t client = session->window->client_rect;
+  uint32_t cols;
+  uint32_t rows;
+
+  if (session->commands) {
+    console_push_event(session, (gemos_console_event_t){
+        GEMOS_WINDOW_RESIZE, (uint32_t)client.w, (uint32_t)client.h, 0});
+    return;
+  }
+  if (!(session->flags & GEMOS_CONSOLE_FLAG_RESIZABLE)) {
+    return;
+  }
+  cols = console_clamp(console_fit_cols(client.w), GEMOS_CONSOLE_RESIZE_MIN_COLS,
+                       session->capacity_cols);
+  rows = console_clamp(console_fit_rows(client.h), GEMOS_CONSOLE_RESIZE_MIN_ROWS,
+                       session->capacity_rows);
+  if (cols == session->cols && rows == session->rows) {
+    return;
+  }
+  session->cols = cols;
+  session->rows = rows;
   console_push_event(session, (gemos_console_event_t){
-      GEMOS_WINDOW_RESIZE, (uint32_t)client.w, (uint32_t)client.h, 0});
+      GEMOS_CONSOLE_EVENT_RESIZE, cols, rows, 0});
 }
 
 /* Floor division: a pointer left of or above the grid gives -1, not 0. */
@@ -484,12 +534,12 @@ static void console_handle_event(window_t *win, event_t *event) {
         (uint32_t)(uint8_t)event->data.key.character, event->data.key.modifiers});
     return;
   }
-  if (!session->commands) {
-    console_text_pointer(session, win, event);
-    return;
-  }
   if (event->type == EVENT_WINDOW_RESIZE) {
     console_window_resized(session);
+    return;
+  }
+  if (!session->commands) {
+    console_text_pointer(session, win, event);
     return;
   }
 
@@ -596,18 +646,41 @@ static int console_create_window(uint32_t owner_pid, const char *title,
   }
 
   memset(session, 0, sizeof(*session));
+  session->cols = console_clamp(cols, CONSOLE_MIN_COLS, CONSOLE_MAX_COLS);
+  session->rows = console_clamp(rows, CONSOLE_MIN_ROWS, CONSOLE_MAX_ROWS);
+  session->capacity_cols = session->cols;
+  session->capacity_rows = session->rows;
   if (graphics) {
     session->commands = kalloc(GEMOS_DRAW_LIMIT * sizeof(*session->commands));
     if (!session->commands) {
       kfree(win);
       return GEMOS_ERR_BUSY;
     }
+  } else {
+    if (flags & GEMOS_CONSOLE_FLAG_RESIZABLE) {
+      /* room for the grid of a window as large as the work area */
+      rect_t work = wm_work_area();
+      uint32_t fit_cols = console_fit_cols(work.w - 2 * WINDOW_BORDER_W);
+      uint32_t fit_rows = console_fit_rows(work.h - WINDOW_TITLE_BAR_H -
+                                           2 * WINDOW_BORDER_W);
+
+      session->capacity_cols =
+          console_clamp(fit_cols, session->cols, CONSOLE_MAX_COLS);
+      session->capacity_rows =
+          console_clamp(fit_rows, session->rows, CONSOLE_MAX_ROWS);
+    }
+    session->surface_capacity = session->capacity_cols * session->capacity_rows;
+    session->surface_cells =
+        kalloc(session->surface_capacity * sizeof(*session->surface_cells));
+    if (!session->surface_cells) {
+      kfree(win);
+      memset(session, 0, sizeof(*session));
+      return GEMOS_ERR_BUSY;
+    }
   }
   session->in_use = 1;
   session->handle = next_console_handle++;
   session->owner_pid = owner_pid;
-  session->cols = console_clamp(cols, CONSOLE_MIN_COLS, CONSOLE_MAX_COLS);
-  session->rows = console_clamp(rows, CONSOLE_MIN_ROWS, CONSOLE_MAX_ROWS);
   session->flags = flags;
   session->window = win;
   session->render_mode = CONSOLE_RENDER_LEGACY;
@@ -639,7 +712,20 @@ static int console_create_window(uint32_t owner_pid, const char *title,
   }
   window_init(win, graphics ? 100 : 120, 100, width, height);
   window_set_title(win, session->title);
-  win->flags = graphics ? WINDOW_FLAG_NONE : WINDOW_FLAG_NO_RESIZE;
+  if (graphics) {
+    win->flags = WINDOW_FLAG_NONE;
+    win->min_width = CONSOLE_WINDOW_MIN_WIDTH;
+    win->min_height = CONSOLE_WINDOW_MIN_HEIGHT;
+  } else if (flags & GEMOS_CONSOLE_FLAG_RESIZABLE) {
+    win->flags = WINDOW_FLAG_NONE;
+    win->min_width = (int)(GEMOS_CONSOLE_RESIZE_MIN_COLS * CONSOLE_CHAR_WIDTH +
+                           CONSOLE_PADDING * 2 + 2 * WINDOW_BORDER_W);
+    win->min_height = (int)(GEMOS_CONSOLE_RESIZE_MIN_ROWS * CONSOLE_LINE_HEIGHT +
+                            CONSOLE_PADDING * 2 + WINDOW_TITLE_BAR_H +
+                            2 * WINDOW_BORDER_W);
+  } else {
+    win->flags = WINDOW_FLAG_NO_RESIZE;
+  }
   win->app = &console_window_app;
   if (graphics) {
     win->icon = user_draw_icon(flags);
@@ -814,7 +900,9 @@ int console_present(uint32_t owner_pid, int handle,
       frame->cols > CONSOLE_MAX_COLS || frame->rows > CONSOLE_MAX_ROWS) {
     return GEMOS_ERR_INVAL;
   }
-  if (frame->cols > session->cols || frame->rows > session->rows) {
+  /* an older, larger frame is still taken after the window shrank */
+  if (frame->cols > session->capacity_cols ||
+      frame->rows > session->capacity_rows) {
     return GEMOS_ERR_INVAL;
   }
   if (frame->cursor_row >= frame->rows || frame->cursor_col >= frame->cols) {
@@ -822,11 +910,10 @@ int console_present(uint32_t owner_pid, int handle,
   }
 
   cell_count = (size_t)frame->cols * (size_t)frame->rows;
-  if (cell_count > CONSOLE_SURFACE_CELLS) {
+  if (cell_count > session->surface_capacity) {
     return GEMOS_ERR_INVAL;
   }
 
-  memset(session->surface_cells, 0, sizeof(session->surface_cells));
   memcpy(session->surface_cells, cells,
          cell_count * sizeof(gemos_console_cell_t));
   session->surface_cols = frame->cols;

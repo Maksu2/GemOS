@@ -14,28 +14,71 @@ cursor_state_t cursor = {0, 0};
  * screen, so the backbuffer is also what lies under the arrow there. */
 static gfx_context_t *cursor_ctx = NULL;
 
-/*
- * Standard Arrow Cursor Bitmap (12x17)
- * X = Black Border
- * . = White Fill
- *   = Transparent
- */
-#define CURSOR_W 12
-#define CURSOR_H 17
-static const char *cursor_bitmap[CURSOR_H + 1] = {
+/* The cursor images: X is the black border, . the white fill, a space is
+ * transparent. The hot spot is the pixel at the pointer's position. */
+static const char *const arrow_rows[] = {
     "X           ", "XX          ", "X.X         ",
     "X..X        ", "X...X       ", "X....X      ",
     "X.....X     ", "X......X    ", "X.......X   ",
     "X........X  ", "X.....XXXX  ", "X..X..X     ",
     "X.X X..X    ", "XX  X..X    ", "X    X..X   ",
-    "     X..X   ", "      XX    ", NULL};
+    "     X..X   ", "      XX    "};
 
-/* Where the arrow is on the screen, in physical pixels, cut to the screen
+/* left and right; turned on its side for up and down */
+static const char *const resize_h_rows[] = {
+    "   XXX     XXX   ",
+    "  XX.X     X.XX  ",
+    " XX..X     X..XX ",
+    "XX...XXXXXXX...XX",
+    "X...............X",
+    "XX...XXXXXXX...XX",
+    " XX..X     X..XX ",
+    "  XX.X     X.XX  ",
+    "   XXX     XXX   "};
+
+/* top left and bottom right; mirrored for the other two corners */
+static const char *const resize_d_rows[] = {
+    "XXXXXXX        ",
+    "X.....X        ",
+    "X....XX        ",
+    "X...XX         ",
+    "X..X.XX        ",
+    "X.XXX.XX       ",
+    "XXX XX.XX      ",
+    "     XX.XX     ",
+    "      XX.XX XXX",
+    "       XX.XXX.X",
+    "        XX.X..X",
+    "         XX...X",
+    "        XX....X",
+    "        X.....X",
+    "        XXXXXXX"};
+
+typedef struct {
+  const char *const *rows;
+  int w, h;         /* as drawn, after turning */
+  int hot_x, hot_y; /* as drawn */
+  bool turned;      /* drawn pixel (x, y) is rows[x][y] */
+  bool mirrored;    /* drawn pixel (x, y) is rows[y][w - 1 - x] */
+} cursor_image_t;
+
+static const cursor_image_t cursor_images[] = {
+    [CURSOR_ARROW] = {arrow_rows, 12, 17, 0, 0, false, false},
+    [CURSOR_RESIZE_H] = {resize_h_rows, 17, 9, 8, 4, false, false},
+    [CURSOR_RESIZE_V] = {resize_h_rows, 9, 17, 4, 8, true, false},
+    [CURSOR_RESIZE_NWSE] = {resize_d_rows, 15, 15, 7, 7, false, false},
+    [CURSOR_RESIZE_NESW] = {resize_d_rows, 15, 15, 7, 7, false, true},
+};
+#define CURSOR_MAX 17 /* no image is wider or taller */
+
+static cursor_shape_t cursor_shape = CURSOR_ARROW;
+
+/* Where the cursor is on the screen, in physical pixels, cut to the screen
  * (w = 0: not drawn yet) */
 static rect_t shown;
-/* The scene under the arrow while a full frame carries it (ui_scale 1 or
+/* The scene under the cursor while a full frame carries it (ui_scale 1 or
  * 2, kernel/kernel.c) */
-static uint32_t under[CURSOR_W * 2 * CURSOR_H * 2];
+static uint32_t under[CURSOR_MAX * 2 * CURSOR_MAX * 2];
 
 void cursor_init(gfx_context_t *ctx) {
   cursor_ctx = ctx;
@@ -57,11 +100,20 @@ static void cursor_position(int *cx, int *cy) {
   irq_restore(flags);
 }
 
-/* The arrow's rectangle at logical (cx, cy) in physical pixels, cut to the
- * screen */
+bool cursor_set_shape(cursor_shape_t shape) {
+  if (shape == cursor_shape) {
+    return false;
+  }
+  cursor_shape = shape;
+  return true;
+}
+
+/* The cursor's rectangle with the hot spot at logical (cx, cy), in
+ * physical pixels, cut to the screen */
 static rect_t cursor_rect_at(int cx, int cy) {
-  rect_t arrow = {cx * ui_scale, cy * ui_scale, CURSOR_W * ui_scale,
-                  CURSOR_H * ui_scale};
+  const cursor_image_t *image = &cursor_images[cursor_shape];
+  rect_t arrow = {(cx - image->hot_x) * ui_scale, (cy - image->hot_y) * ui_scale,
+                  image->w * ui_scale, image->h * ui_scale};
   rect_t screen = {0, 0, (int)cursor_ctx->width, (int)cursor_ctx->height};
   rect_t out;
 
@@ -69,21 +121,27 @@ static rect_t cursor_rect_at(int cx, int cy) {
   return out;
 }
 
-/* The arrow at logical (cx, cy), drawn into a screen-sized buffer */
+/* The cursor with the hot spot at logical (cx, cy), drawn into a
+ * screen-sized buffer */
 static void paint(uint32_t *framebuffer, int cx, int cy) {
+  const cursor_image_t *image = &cursor_images[cursor_shape];
   gfx_context_t ctx = *cursor_ctx;
+  int left = cx - image->hot_x;
+  int top = cy - image->hot_y;
 
   /* The mouse driver keeps the position on screen; gfx_put_pixel clips the
-   * parts of the arrow that stick out past the screen edge. */
+   * parts of the cursor that stick out past the screen edge. */
   ctx.framebuffer = framebuffer;
   gfx_set_bound(&ctx, NULL); /* the whole screen, whatever frame is drawn */
-  for (int y = 0; cursor_bitmap[y] != NULL; y++) {
-    const char *row = cursor_bitmap[y];
-    for (int x = 0; row[x] != '\0'; x++) {
-      if (row[x] == 'X') {
-        gfx_put_pixel(&ctx, cx + x, cy + y, 0x000000); /* black border */
-      } else if (row[x] == '.') {
-        gfx_put_pixel(&ctx, cx + x, cy + y, 0xFFFFFF); /* white fill */
+  for (int y = 0; y < image->h; y++) {
+    for (int x = 0; x < image->w; x++) {
+      char pixel = image->turned     ? image->rows[x][y]
+                   : image->mirrored ? image->rows[y][image->w - 1 - x]
+                                     : image->rows[y][x];
+      if (pixel == 'X') {
+        gfx_put_pixel(&ctx, left + x, top + y, 0x000000); /* black border */
+      } else if (pixel == '.') {
+        gfx_put_pixel(&ctx, left + x, top + y, 0xFFFFFF); /* white fill */
       }
     }
   }
@@ -100,7 +158,7 @@ void cursor_frame_begin(void) {
   cursor_position(&cx, &cy);
   r = cursor_rect_at(cx, cy);
   if ((uint32_t)(r.w * r.h) > sizeof(under) / sizeof(under[0])) {
-    r.w = 0; /* larger than any arrow: not drawn */
+    r.w = 0; /* larger than any cursor: not drawn */
   }
   stride = cursor_ctx->pitch / 4U;
   for (int row = 0; row < r.h && r.w > 0; ++row) {

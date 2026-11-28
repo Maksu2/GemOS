@@ -24,6 +24,10 @@ typedef struct window {
   int y;
   int width;
   int height;
+  /* the smallest frame a drag of an edge or corner leaves (resizable
+   * windows; 0 takes the window manager's default) */
+  int min_width;
+  int min_height;
 
   // Geometry
   rect_t frame_rect;  // Total area including border

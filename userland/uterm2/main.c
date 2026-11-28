@@ -11,13 +11,14 @@
 static gemos_hosted_app_t app_host;
 static term_model_t app_model;
 static char app_command[UTERM2_INPUT_MAX];
-static gemos_console_cell_t app_frame_cells[UTERM2_ROWS * UTERM2_COLS];
+static gemos_console_cell_t app_frame_cells[GEMOS_CONSOLE_MAX_CELLS];
 
 int main(void) {
   int32_t poll_result;
 
-  if (gemos_hosted_app_open(&app_host, UTERM2_TITLE, UTERM2_COLS, UTERM2_ROWS,
-                            0U) < 0) {
+  if (gemos_hosted_app_open(&app_host, UTERM2_TITLE, UTERM2_START_COLS,
+                            UTERM2_START_ROWS,
+                            GEMOS_CONSOLE_FLAG_RESIZABLE) < 0) {
     static const char open_failed[] = "UTERM2 failed to open console\n";
     gemos_debug_write(open_failed, sizeof(open_failed) - 1U);
     return 1;

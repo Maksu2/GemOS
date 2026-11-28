@@ -10,7 +10,7 @@
 static void term_append_u32_line(term_model_t *model, const char *label,
                                  uint32_t value) {
   char number[16];
-  char line[UTERM2_COLS + 1U];
+  char line[UTERM2_LINE_MAX + 1U];
   size_t label_length;
   size_t number_length;
 

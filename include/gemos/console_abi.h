@@ -4,8 +4,13 @@
 #include <stdint.h>
 
 #define GEMOS_CONSOLE_MAX_TITLE 31U
-#define GEMOS_CONSOLE_MAX_COLS 96U
-#define GEMOS_CONSOLE_MAX_ROWS 32U
+/* The largest grid: a maximized window in the largest video mode (1680x1050
+ * without UI scaling) holds 207x63 cells. */
+#define GEMOS_CONSOLE_MAX_COLS 208U
+#define GEMOS_CONSOLE_MAX_ROWS 64U
+/* A resizable console never gets fewer cells than this. */
+#define GEMOS_CONSOLE_RESIZE_MIN_COLS 40U
+#define GEMOS_CONSOLE_RESIZE_MIN_ROWS 12U
 #define GEMOS_CONSOLE_MAX_CELLS \
   (GEMOS_CONSOLE_MAX_COLS * GEMOS_CONSOLE_MAX_ROWS)
 
@@ -22,11 +27,20 @@ enum {
   GEMOS_CONSOLE_EVENT_POINTER_PRESS = 3,
   GEMOS_CONSOLE_EVENT_POINTER_MOVE = 5,
   GEMOS_CONSOLE_EVENT_POINTER_RELEASE = 6,
+  /* Only for a console opened with GEMOS_CONSOLE_FLAG_RESIZABLE: the window
+   * got a new size. key_code is the number of columns and character the
+   * number of rows that fit now (at least the GEMOS_CONSOLE_RESIZE_MIN_*,
+   * at most the GEMOS_CONSOLE_MAX_*). A frame may still have an older
+   * size: the cells that do not fit the window are not drawn. */
+  GEMOS_CONSOLE_EVENT_RESIZE = 7,
 };
 
 /* flags for SYS_console_open */
 enum {
   GEMOS_CONSOLE_FLAG_POINTER = 1U << 0, /* send GEMOS_CONSOLE_EVENT_POINTER_* */
+  /* the window has maximize and minimize buttons and its edges and
+   * corners can be dragged; the program gets GEMOS_CONSOLE_EVENT_RESIZE */
+  GEMOS_CONSOLE_FLAG_RESIZABLE = 1U << 1,
 };
 
 enum {

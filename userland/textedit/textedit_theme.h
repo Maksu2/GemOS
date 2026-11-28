@@ -6,24 +6,24 @@
 #include <gemos/console_abi.h>
 
 #define UTEXTEDIT_TITLE "Text Editor"
-#define UTEXTEDIT_COLS 84U
-#define UTEXTEDIT_ROWS 28U
+/* The window opens with this grid. It can be resized (utextedit_state_t's
+ * cols and rows): the text wraps at its width, and the status line and the
+ * shortcuts are its last two rows. */
+#define UTEXTEDIT_START_COLS 84U
+#define UTEXTEDIT_START_ROWS 28U
 
 #define UTEXTEDIT_HEADER_ROW 0U
 #define UTEXTEDIT_BODY_TOP_ROW 2U
-#define UTEXTEDIT_STATUS_ROW (UTEXTEDIT_ROWS - 2U)
-#define UTEXTEDIT_FOOTER_ROW (UTEXTEDIT_ROWS - 1U)
 #define UTEXTEDIT_CONTENT_COL GEMOS_APP_LAYOUT_MARGIN_X
-#define UTEXTEDIT_BODY_COLS (UTEXTEDIT_COLS - (UTEXTEDIT_CONTENT_COL * 2U))
-#define UTEXTEDIT_BODY_ROWS (UTEXTEDIT_STATUS_ROW - UTEXTEDIT_BODY_TOP_ROW)
 #define UTEXTEDIT_HEADER_NAME_MAX 48U
 
 /* The box over the text for questions: "| text |" between two lines of
- * '-', with one cell kept for the cursor after the typed path */
-#define UTEXTEDIT_DIALOG_ROW (UTEXTEDIT_BODY_TOP_ROW + 6U)
-#define UTEXTEDIT_DIALOG_COL 6U
-#define UTEXTEDIT_DIALOG_WIDTH (UTEXTEDIT_COLS - 12U)
-#define UTEXTEDIT_DIALOG_TEXT_MAX (UTEXTEDIT_DIALOG_WIDTH - 5U)
+ * '-', with one cell kept for the cursor after the typed path. It is at
+ * most this wide, centred, and 6 rows below the top of the text if the
+ * window is tall enough. */
+#define UTEXTEDIT_DIALOG_WIDTH_MAX 72U
+#define UTEXTEDIT_DIALOG_TEXT_LIMIT (UTEXTEDIT_DIALOG_WIDTH_MAX - 5U)
+#define UTEXTEDIT_DIALOG_ROWS 5U
 
 #define UTEXTEDIT_STATUS_STYLE GEMOS_APP_STYLE_STATUS
 #define UTEXTEDIT_TEXT_STYLE GEMOS_APP_STYLE_TEXT
