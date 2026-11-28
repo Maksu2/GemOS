@@ -318,9 +318,56 @@ static const uint32_t icon_generic_data[32 * 32] = {
 #undef FL
 const icon_t icon_generic_file = {32, 32, icon_generic_data};
 
+const icon_t icon_versions = {0, 0, 0};
+const icon_t icon_package = {0, 0, 0};
+const icon_t icon_floppy = {0, 0, 0};
+const icon_t icon_system = {0, 0, 0};
+
+/* A parcel: lid and box, tied with a band down the middle */
+static void outline_parcel(gfx_context_t *ctx, int x, int y, int top,
+                           uint32_t ink) {
+  gfx_draw_rect(ctx, x + 1, y + top, 14, 3, ink);
+  gfx_draw_rect(ctx, x + 2, y + top + 2, 12, 14 - top - 1, ink);
+  gfx_draw_line(ctx, x + 8, y + top, x + 8, y + 14, ink);
+}
+
 void icon_draw_outline(gfx_context_t *ctx, int x, int y, const icon_t *icon,
                        uint32_t ink) {
-  if (icon == &icon_folder) {
+  if (icon == &icon_package) {
+    outline_parcel(ctx, x, y, 4, ink);
+  } else if (icon == &icon_versions) {
+    /* an arrow rising out of an open parcel: two flaps, walls, floor */
+    gfx_draw_line(ctx, x + 8, y + 1, x + 8, y + 11, ink);
+    gfx_draw_line(ctx, x + 8, y + 1, x + 5, y + 4, ink);
+    gfx_draw_line(ctx, x + 8, y + 1, x + 11, y + 4, ink);
+    gfx_draw_line(ctx, x + 1, y + 8, x + 5, y + 8, ink);
+    gfx_draw_line(ctx, x + 11, y + 8, x + 15, y + 8, ink);
+    gfx_draw_line(ctx, x + 2, y + 8, x + 2, y + 14, ink);
+    gfx_draw_line(ctx, x + 14, y + 8, x + 14, y + 14, ink);
+    gfx_draw_line(ctx, x + 2, y + 14, x + 14, y + 14, ink);
+  } else if (icon == &icon_floppy) {
+    /* body with a cut corner, the metal shutter and the label */
+    gfx_draw_line(ctx, x + 2, y + 1, x + 12, y + 1, ink);
+    gfx_draw_line(ctx, x + 12, y + 1, x + 14, y + 3, ink);
+    gfx_draw_line(ctx, x + 14, y + 3, x + 14, y + 14, ink);
+    gfx_draw_line(ctx, x + 14, y + 14, x + 2, y + 14, ink);
+    gfx_draw_line(ctx, x + 2, y + 14, x + 2, y + 1, ink);
+    gfx_draw_rect(ctx, x + 5, y + 1, 6, 4, ink);
+    gfx_draw_line(ctx, x + 9, y + 2, x + 9, y + 3, ink);
+    gfx_draw_rect(ctx, x + 4, y + 8, 8, 6, ink);
+  } else if (icon == &icon_system) {
+    /* a cut gem: table, girdle and the point below */
+    gfx_draw_line(ctx, x + 4, y + 2, x + 12, y + 2, ink);
+    gfx_draw_line(ctx, x + 12, y + 2, x + 15, y + 6, ink);
+    gfx_draw_line(ctx, x + 15, y + 6, x + 8, y + 14, ink);
+    gfx_draw_line(ctx, x + 8, y + 14, x + 1, y + 6, ink);
+    gfx_draw_line(ctx, x + 1, y + 6, x + 4, y + 2, ink);
+    gfx_draw_line(ctx, x + 1, y + 6, x + 15, y + 6, ink);
+    gfx_draw_line(ctx, x + 6, y + 2, x + 5, y + 6, ink);
+    gfx_draw_line(ctx, x + 10, y + 2, x + 11, y + 6, ink);
+    gfx_draw_line(ctx, x + 5, y + 6, x + 8, y + 14, ink);
+    gfx_draw_line(ctx, x + 11, y + 6, x + 8, y + 14, ink);
+  } else if (icon == &icon_folder) {
     gfx_draw_rect(ctx, x + 1, y + 4, 14, 11, ink);
     gfx_draw_line(ctx, x + 2, y + 2, x + 6, y + 2, ink);
     gfx_draw_line(ctx, x + 1, y + 3, x + 1, y + 4, ink);

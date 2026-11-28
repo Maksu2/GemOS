@@ -3,6 +3,7 @@
 
 #include "../../gfx/context.h"
 #include "../../include/event.h"
+#include "../../ui/menu.h"
 #include <stdbool.h>
 
 #define TOPBAR_HEIGHT 28
@@ -15,6 +16,11 @@ void topbar_render(gfx_context_t *ctx);
 
 /* The clock shows another minute than in the last frame drawn */
 bool topbar_clock_changed(void);
+/* An installed app at the end of the Apps menu (kernel/pkg/package.c):
+ * returns its item index, -1 when the menu is full. */
+int topbar_add_app(const char *label, menu_action_t action);
+void topbar_rename_app(int index, const char *label);
+
 /* Draw the topbar again in the next frame (kernel_damage) */
 void topbar_damage(void);
 

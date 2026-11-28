@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """GemFS v3 host tool: create and inspect GemOS data disks (docs/GEMFS.md).
 
-  mkgemfs format IMAGE [--size SIZE] [--inodes N] [--label TEXT] [--force]
+  mkgemfs format IMAGE [--size SIZE] [--inodes N] [--label TEXT]
+                       [--boot-area SECTORS] [--force]
   mkgemfs info   IMAGE
   mkgemfs ls     IMAGE [PATH]
   mkgemfs cat    IMAGE PATH
@@ -11,7 +12,11 @@
   mkgemfs check  IMAGE
 
 format is the only way to make a GemFS disk (the kernel never formats); it
-refuses to overwrite an existing file without --force. check verifies the
+refuses to overwrite an existing file without --force. With --boot-area the
+image is a system disk: an MBR partition table with GemFS in partition 1
+(type 0x7F) behind that many sectors for the boot loader and the kernel
+(the Makefile writes them). Every other command finds GemFS by itself, from
+sector 0 or in that partition. check verifies the
 whole file system and exits with status 1 if anything is wrong, so tests can
 run it on a disk the kernel wrote. Standard library only.
 """
@@ -38,6 +43,8 @@ MAX_FS_BLOCKS = 1 << 20
 MIN_INODES, MAX_INODES = 64, 8192
 TYPE_FREE, TYPE_FILE, TYPE_DIR = 0, 1, 2
 FLAG_SYSTEM = 1
+SECTOR = 512
+PARTITION_TYPE = 0x7F                   # kernel/include/boot_layout.h
 
 SUPER = struct.Struct("<8s10I16s")      # 64 bytes, then reserved and CRC
 INODE = struct.Struct("<HHIII12II60s")  # 128 bytes
@@ -99,10 +106,35 @@ class Inode:
                           self.reserved)
 
 
+def find_partition(f, size):
+    """(offset, length) in bytes of GemFS in an image: the whole image, or
+    the GemFS partition of a system disk."""
+    f.seek(0)
+    first = f.read(SECTOR)
+    if first[:len(MAGIC)] == MAGIC or first[510:512] != b"\x55\xaa":
+        return 0, size
+    for n in range(4):
+        entry = first[446 + 16 * n:446 + 16 * (n + 1)]
+        if entry[4] == PARTITION_TYPE:
+            start, count = struct.unpack_from("<II", entry, 8)
+            if start == 0 or (start + count) * SECTOR > size:
+                raise FsError("the GemFS partition is outside the image")
+            return start * SECTOR, count * SECTOR
+    raise FsError("no GemFS partition in the partition table")
+
+
+def partition_entry(start, count):
+    """An MBR partition entry for LBA-only access (CHS fields saturated)."""
+    return struct.pack("<B3sB3sII", 0x80, b"\xfe\xff\xff", PARTITION_TYPE,
+                       b"\xfe\xff\xff", start, count)
+
+
 class GemFS:
     def __init__(self, path, writable=False):
         self.f = open(path, "r+b" if writable else "rb")
-        self.disk_blocks = os.fstat(self.f.fileno()).st_size // BLOCK
+        self.base, length = find_partition(
+            self.f, os.fstat(self.f.fileno()).st_size)
+        self.disk_blocks = length // BLOCK
         raw = self.read_block(0)
         (magic, version, block_size, total, bitmap_start, bitmap_blocks,
          inode_start, inode_blocks, inode_count, data_start, root,
@@ -140,13 +172,13 @@ class GemFS:
 
     # -- blocks ------------------------------------------------------------
     def read_block(self, n):
-        self.f.seek(n * BLOCK)
+        self.f.seek(self.base + n * BLOCK)
         data = self.f.read(BLOCK)
         return data + bytes(BLOCK - len(data))
 
     def write_block(self, n, data):
         assert len(data) == BLOCK
-        self.f.seek(n * BLOCK)
+        self.f.seek(self.base + n * BLOCK)
         self.f.write(data)
 
     def used(self, n):
@@ -434,9 +466,14 @@ class GemFS:
         return used_blocks, used_inodes
 
 
-def format_image(path, size, inodes, label, force):
+def format_image(path, size, inodes, label, force, boot_area=0):
     if os.path.exists(path) and not force:
         raise FsError("%s exists; use --force to overwrite it" % path)
+    if boot_area % (BLOCK // SECTOR) or not 0 <= boot_area * SECTOR < size:
+        raise FsError("the boot area must be whole 4 KB blocks inside the disk")
+    base = boot_area * SECTOR
+    disk_size = size
+    size -= base
     total = size // BLOCK
     if inodes is None:
         inodes = min(MAX_INODES, max(MIN_INODES, total // 4))
@@ -449,7 +486,15 @@ def format_image(path, size, inodes, label, force):
     if total < data_start + 16:
         raise FsError("image too small")
     with open(path, "wb") as f:
-        f.truncate(total * BLOCK)
+        f.truncate(base + total * BLOCK if base else total * BLOCK)
+        if base:
+            mbr = bytearray(SECTOR)
+            mbr[446:462] = partition_entry(boot_area, total * BLOCK // SECTOR)
+            mbr[510:512] = b"\x55\xaa"
+            f.write(mbr)
+            if disk_size > base + total * BLOCK:
+                f.truncate(disk_size)
+        f.seek(base)
         raw = bytearray(BLOCK)
         SUPER.pack_into(raw, 0, MAGIC, VERSION, BLOCK, total, 1, bitmap_blocks,
                         inode_start, inode_blocks, inodes, data_start, ROOT,
@@ -459,11 +504,11 @@ def format_image(path, size, inodes, label, force):
         bitmap = bytearray(bitmap_blocks * BLOCK)
         for n in range(data_start):
             bitmap[n // 8] |= 1 << (n % 8)
-        f.seek(BLOCK)
+        f.seek(base + BLOCK)
         f.write(bitmap)
         root = Inode()
         root.type, root.parent = TYPE_DIR, ROOT
-        f.seek(inode_start * BLOCK + ROOT * INODE.size)
+        f.seek(base + inode_start * BLOCK + ROOT * INODE.size)
         f.write(root.pack())
     return total, inodes, data_start
 
@@ -479,6 +524,7 @@ def main():
     p.add_argument("--size", default="10M")
     p.add_argument("--inodes", type=int)
     p.add_argument("--label", default="GemOS data")
+    p.add_argument("--boot-area", type=int, default=0, metavar="SECTORS")
     p.add_argument("--force", action="store_true")
     for name in ("info", "check"):
         sub.add_parser(name).add_argument("image")
@@ -501,7 +547,7 @@ def main():
         if args.command == "format":
             total, inodes, data_start = format_image(
                 args.image, parse_size(args.size), args.inodes, args.label,
-                args.force)
+                args.force, args.boot_area)
             print("%s: GemFS v3, %d blocks of 4 KB (%d KB), %d inodes, data "
                   "from block %d" % (args.image, total, total * 4, inodes,
                                      data_start))

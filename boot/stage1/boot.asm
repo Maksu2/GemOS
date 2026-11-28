@@ -1,7 +1,7 @@
 ; =============================================================================
 ; GemOS Stage 1 Bootloader (MBR)
 ; =============================================================================
-; First sector of the boot disk (floppy or hard disk). Loads Stage 2 (the
+; First sector of the system disk, in front of its partition table. Loads Stage 2 (the
 ; next 32 sectors) to 0x7E00 and jumps to it with the BIOS drive number in DL.
 ;
 ; Disk access:
@@ -176,5 +176,10 @@ msg_loading:        db 'GemOS Boot...', 0x0D, 0x0A, 0
 msg_done:           db 'OK', 0x0D, 0x0A, 0
 msg_disk_error:     db 'Disk Error!', 0x0D, 0x0A, 0
 
+; bytes 446-509 hold the partition table of the system disk: the Makefile
+; writes only the first 446 bytes of this sector there
+%if ($ - $$) > 446
+  %error "stage 1 must leave the partition table (bytes 446-509) free"
+%endif
 times 510 - ($ - $$) db 0
 dw 0xAA55

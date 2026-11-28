@@ -894,10 +894,9 @@ static void selftest_fs_write_gate(void) {
   int refused = 1;
 
   for (int device = 0; device < ATA_MAX_DEVICES; ++device) {
-    if (ata_get_device(device) == NULL ||
-        ata_read(device, 0, 1, sector) != ATA_OK ||
-        memcmp(sector, "GEMOS-FS", 8) == 0) {
-      continue; /* absent, unreadable or the GemFS disk */
+    if (ata_get_device(device) == NULL || device == gemfs_device() ||
+        ata_read(device, 0, 1, sector) != ATA_OK) {
+      continue; /* absent, the GemFS disk or unreadable */
     }
     tested++;
     if (ata_write(device, 0, 1, sector) != ATA_ERR_READ_ONLY) {

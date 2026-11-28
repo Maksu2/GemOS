@@ -35,6 +35,9 @@ enum {
    * everything in it. The destination must not exist (GEMOS_ERR_EXIST);
    * a failed copy leaves nothing behind. */
   SYS_entry_copy = 23,
+  /* Packages for Version Manager: include/gemos/package_abi.h */
+  SYS_package_list = 24,
+  SYS_package_install = 25,
 };
 
 /* timeout_ms for SYS_console_wait_event: no timeout */
@@ -52,6 +55,11 @@ enum {
   GEMOS_ERR_DENIED = -7,
   GEMOS_ERR_EXIST = -8,
   GEMOS_ERR_NOFS = -9,
+  /* the floppy drive is missing or empty */
+  GEMOS_ERR_NO_DISK = -10,
+  GEMOS_ERR_IO = -11,
+  /* not FAT12, or a damaged package */
+  GEMOS_ERR_FORMAT = -12,
 };
 
 #endif /* GEMOS_SYSCALL_ABI_H */

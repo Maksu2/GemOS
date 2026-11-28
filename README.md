@@ -10,11 +10,11 @@
   <p><a href="#download-and-run">Download and run</a> · <a href="#current-userland">Apps</a> · <a href="#build-run-and-debug">Build from source</a> · <a href="https://github.com/Maksu2/GemOS/wiki">Wiki</a></p>
 </div>
 
-GemOS has its own bootloader, kernel, GemFS storage and desktop shell. Files (the file manager), Terminal, About and the text editor run in isolated user processes. The graphite desktop uses flat windows and a rust accent to mark focus and selection.
+GemOS has its own bootloader, kernel, GemFS storage and desktop shell. Files (the file manager), Version Manager, Terminal, About and the text editor run in isolated user processes. The graphite desktop uses flat windows and a rust accent to mark focus and selection.
 
 ## Download and run
 
-Pick your platform and extract its ZIP. Each package contains one launcher with both disk images embedded. [GitHub Releases](https://github.com/Maksu2/GemOS/releases)
+Pick your platform and extract its ZIP. Each package contains one launcher with the system disk and the update floppy embedded. [GitHub Releases](https://github.com/Maksu2/GemOS/releases)
 
 | Host | Download | Start |
 | --- | --- | --- |
@@ -24,27 +24,31 @@ Pick your platform and extract its ZIP. Each package contains one launcher with 
 
 The Mac launcher installs QEMU through Homebrew when needed. The Windows launcher uses WinGet when available. Linux uses the distribution's QEMU with desktop display support. On Debian or Ubuntu install `qemu-system-x86` and `qemu-system-gui`.
 
-Open **Apps → Files** to start in `~`, your documents folder. Right-click empty space for **New Folder**, **New Text File** or **Paste**, or a file or folder for **Open**, **Rename**, **Copy** or **Delete** (the Delete key, Ctrl+C and Ctrl+V work too). Double-click a `.txt` file to open it in the Text Editor. Drag any window edge or corner to resize it; the maximize button fills the desktop and a second click gives the old size back. Click **Up** from `~` to reach older root files and the bundled `.ELF` programs. Use **GemOS → Shutdown** at the end of a session. The next launcher reuses your data disk from the same location.
+Open **Apps → Files** to start in `~`, your documents folder. Right-click empty space for **New Folder**, **New Text File** or **Paste**, or a file or folder for **Open**, **Rename**, **Copy** or **Delete** (the Delete key, Ctrl+C and Ctrl+V work too). Double-click a `.txt` file to open it in the Text Editor. Drag any window edge or corner to resize it; the maximize button fills the desktop and a second click gives the old size back. Click **Up** from `~` to reach older root files and the bundled `.ELF` programs. Use **GemOS → Shutdown** at the end of a session.
 
-| Host | Persistent data disk |
+The first start makes the system disk, `gemos.img`, which holds GemOS and your files; later starts, also of newer launchers, keep it. Every start puts the update floppy of that launcher's version in drive A: open **Apps → Version Manager** to see the installed version and install a newer GemOS or apps from the floppy, then restart. Apps installed from a floppy appear at the end of the Apps menu. How packages and floppies work: [docs/PACKAGES.md](docs/PACKAGES.md).
+
+| Host | System disk |
 | --- | --- |
-| macOS | `~/Library/Application Support/GemOS/data.img` |
-| Windows | `%LOCALAPPDATA%\GemOS\data.img` |
-| Linux | `~/.local/share/GemOS/data.img` or `$XDG_DATA_HOME/GemOS/data.img` |
+| macOS | `~/Library/Application Support/GemOS/gemos.img` |
+| Windows | `%LOCALAPPDATA%\GemOS\gemos.img` |
+| Linux | `~/.local/share/GemOS/gemos.img` or `$XDG_DATA_HOME/GemOS/gemos.img` |
 
-### Bootable ISO
+Launchers before 0.3.0 kept files in a separate `data.img`; 0.3.0 does not read it.
 
-`GemOS-*.iso` boots as a CD-ROM in an x86 VM with a legacy BIOS. Allocate 128 MB of RAM and select CD boot. A separate IDE disk formatted as GemFS gives the desktop writable storage. `SHA256SUMS.txt` covers the three ZIPs and the ISO.
+### Bootable ISO and update floppy
+
+`GemOS-*.iso` boots the system disk as a CD-ROM in an x86 VM with a legacy BIOS (hard disk emulation). Allocate 128 MB of RAM and select CD boot. A separate IDE disk formatted as GemFS gives the desktop writable storage. `GemOS-*-update.img` is the update floppy on its own, a 1.44 MB FAT12 image with the system package. `SHA256SUMS.txt` covers all downloads.
 
 ### QEMU resource use
 
-The desktop opened a text file from Explorer and shut down at 13 MiB of guest RAM in 1280×800 and 17 MiB in 1920×1080. The full Explorer suite also passes with 32 MiB of guest RAM, 4 MiB of video RAM and a Pentium II profile in QEMU. The screen backbuffer takes about 3.9 MiB of guest RAM at 1280×800 and 7.9 MiB at 1920×1080. The bundled GemFS data disk is 10 MiB.
+The desktop opened a text file from Explorer and shut down at 13 MiB of guest RAM in 1280×800 and 17 MiB in 1920×1080. The full Explorer suite also passes with 32 MiB of guest RAM, 4 MiB of video RAM and a Pentium II profile in QEMU. The screen backbuffer takes about 3.9 MiB of guest RAM at 1280×800 and 7.9 MiB at 1920×1080. The system disk is 16 MiB: a 4 MiB boot area and 12 MiB of GemFS.
 
 ## What works now
 
 ### Boot and kernel foundations
 
-- 2-stage bootloader from a floppy (CHS) or a hard disk (INT 13h extensions, LBA); the kernel size comes from a header in the image
+- 2-stage bootloader on the system disk (INT 13h extensions, LBA, or CHS where a BIOS has none): the MBR keeps the partition table, the kernel (up to 4 MB) sits in front of the GemFS partition, its size and version come from a header in the image
 - A20, E820 memory map, protected mode, kernel entry with a boot info block (boot drive, memory map, video mode)
 - kernel-owned GDT for ring 0 / ring 3
 - TSS, `ltr`, and `esp0` stack switching
@@ -79,7 +83,7 @@ The desktop opened a text file from Explorer and shut down at 13 MiB of guest RA
 - Shutdown waits for the file system to finish writing. It turns the machine off with ACPI on QEMU and Bochs, or halts and says it is safe to turn it off
 - Files starts in `~` (`/Home`). Its system context menu offers **Open**, **Rename**, **Copy** and **Delete** where they apply, or **New Folder**, **New Text File** and **Paste** on empty space. Enter opens the selected item, F2 renames it, Delete asks before deleting, and Ctrl+C and Ctrl+V copy and paste files and whole folders. Scroll with the scrollbar, arrow keys, Page Up, Page Down, Home or End
 - ATA PIO with IDENTIFY, timeouts and error checks; without a data disk the system runs without a file system
-- GemFS v3 on a whole disk: a superblock with a checksum, a block bitmap, inodes and directories, files up to about 4 MB. The kernel mounts only a disk with a valid superblock, never formats one and never writes to a disk it has not mounted; `tools/mkgemfs` makes and inspects disks on the host
+- GemFS v3 in the partition of the system disk (or on a whole disk): a superblock with a checksum, a block bitmap, inodes and directories, files up to about 4 MB. The kernel mounts only a disk with a valid superblock, never formats one and never writes to a disk it has not mounted; `tools/mkgemfs` makes and inspects disks on the host
 - writes are ordered so that a crash keeps every file whole: at worst it leaves blocks and inodes that nothing uses, and the next mount frees them
 
 ### Userland transition
@@ -121,6 +125,7 @@ userland apps: EXPLORER.ELF, UTERM.ELF, ABOUT.ELF, UTEXTEDIT.ELF
 | App | State | What it proves |
 | --- | --- | --- |
 | `EXPLORER.ELF` | Usable | Rust file manager with its own graphical view, GemFS directory pages and system context menus |
+| `VERSIONS.ELF` | New | Version Manager, in Rust: GemOS and the installed apps with their versions, and the packages on the FAT12 floppy in drive A to install or update |
 | `UTERM.ELF` | Usable | Real Ring 3 terminal with input, output and hosted-window lifecycle; in a window of any size the prompt stays on the last row and long lines wrap |
 | `ABOUT.ELF` | Stable | Small polished userland app with timed updates and clean close flow |
 | `UTEXTEDIT.ELF` | Usable | Text Editor: wraps text at the width of its window, opens and saves text files up to 128 KB on GemFS, selects with Shift and the mouse, cuts, copies and pastes, undoes and redoes, finds text (Ctrl+F, Ctrl+G), starts its file prompts at `~/`, and asks before unsaved changes are lost |
@@ -172,28 +177,31 @@ export RUSTUP_TOOLCHAIN=1.100.1
 Build, test and run GemOS.
 
 ```bash
-make all          # build/gemos.img (floppy) and build/gemos-hdd.img
+make all          # build/gemos.img (system disk) and build/update.img (update floppy)
 tools/smoke.sh    # build, boot headless in QEMU, start UTERM/ABOUT/UTEXTEDIT, resize and
                   # maximize windows, shut down
 tools/smoke.sh --editor   # UTEXTEDIT with files: save as, reopen from Files,
                           # the unsaved-changes question, a refused save over a program
 tools/smoke.sh --explorer # context menus, Home, rename and double-click after reboot
+tools/smoke.sh --packages # Version Manager: a new kernel and an app from a floppy, restart
 tools/smoke.sh --stress   # 25 cycles of opening, typing into and closing them
-tools/smoke.sh --matrix   # smoke test on 32/64/256 MB, no data disk, 4 MB VRAM, hard disk boot,
-                          # disks without GemFS that must stay unchanged, a second boot,
+tools/smoke.sh --matrix   # smoke test on 32/64/256 MB, no GemFS partition, 4 MB VRAM,
+                          # partitions without GemFS that must stay unchanged, a second boot,
                           # a slow disk, a machine without ACPI, a disk after a crash
 tools/smoke.sh --selftest # kernel self-test image: heap, ELF loader, GemFS, FPU, every ring 3
                           # exception; boots twice on the same disks
-make run          # QEMU window with the GemFS data disk (build/data.img)
-tools/mkgemfs ls build/data.img /   # list, cat, put, mkdir, rm, check on the host
-make run-hdd      # the same, booting from the hard disk image
+make run          # QEMU window with build/disk.img, which keeps its files between runs
+make run FLOPPY=build/update.img    # ... with a floppy in drive A
+tools/mkgemfs ls build/disk.img /   # list, cat, put, mkdir, rm, check on the host
+tools/mkgpk info build/GEMOS.GPK    # packages: system, app, info
+tools/mkfloppy ls build/update.img  # FAT12 floppies with files
 ```
 
-`tools/smoke.sh` reports each check and saves serial logs and screenshots under `build/`. GitHub Actions runs smoke, the editor and Explorer tests, stress, the boot matrix and the kernel self-tests on pushes, pull requests and merge-queue checks. The Explorer suite covers 1920×1080 and a 1280×800 configuration with 32 MB RAM, 4 MB VRAM, a Pentium II CPU without FXSR and throttled disk writes. Each job uploads its logs and screenshots.
+`tools/smoke.sh` reports each check and saves serial logs and screenshots under `build/`. GitHub Actions runs smoke, the editor, package and Explorer tests, stress, the boot matrix and the kernel self-tests on pushes, pull requests and merge-queue checks. The Explorer suite covers 1920×1080 and a 1280×800 configuration with 32 MB RAM, 4 MB VRAM, a Pentium II CPU without FXSR and throttled disk writes. Each job uploads its logs and screenshots.
 
 ### Build the release packages
 
-Install `genisoimage` to create the bootable CD image. Package the same floppy image you tested with QEMU.
+Install `genisoimage` to create the bootable CD image. Package the same system disk and update floppy you tested with QEMU.
 
 ```bash
 make all
@@ -201,7 +209,7 @@ python3 tools/package_qemu.py --version dev
 python3 tools/test_qemu_package.py
 ```
 
-Actions packages the boot image from the smoke and editor job. The launchers run on macOS arm64, Windows x64 and Linux runners, with a second boot that checks the data disk. Linux also boots the packaged ISO and exercises Explorer. Green **PR checks** publishes the tested packages as a run artifact. Pushing a `v` tag also publishes the assets as a GitHub prerelease after the checks pass.
+Actions packages the boot image from the smoke and editor job. The launchers run on macOS arm64, Windows x64 and Linux runners, with a second boot that checks the system disk. Linux also boots the packaged ISO and exercises Explorer. Green **PR checks** publishes the tested packages as a run artifact. Pushing a `v` tag also publishes the assets as a GitHub prerelease after the checks pass.
 
 `make selftest` builds `build/selftest/gemos.img`, a kernel with `kernel/selftest.c`: it checks that heap corruption is detected, that broken ELF files are rejected, that every exception a ring 3 program can raise ends only that program and that each task keeps its FPU state. It exercises GemFS (directories, a 100 KB file, replacing, a failed write, errors, recursive delete) and runs `FILETEST.ELF`, an 83 KB program started from GemFS that writes and reads files through the syscalls and must be refused when it tries to overwrite `UTERM.ELF`. With disk writes slowed down, `LONGIO.ELF` checks long file syscalls: the clock, other tasks and the GUI loop go on during one, three processes share two files without seeing half of a write, and a process killed half way through a write leaves the file as it was. The harness boots it twice on the same disks, so the second boot checks what the first one wrote. Last, it overflows its own kernel stack on purpose to show the guard page at work.
 

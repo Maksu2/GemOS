@@ -6,6 +6,8 @@
 #include "../drivers/serial.h"
 #include "../drivers/vbe.h"
 #include "../apps/explorer/explorer.h"
+#include "../apps/versions/versions.h"
+#include "pkg/package.h"
 #include "console.h"
 #include "fpu.h"
 #include "gdt.h"
@@ -22,6 +24,7 @@
 
 #include "../kernel/app/app_manager.h"
 #include "../kernel/fs/gemfs.h"
+#include "../kernel/include/boot_layout.h"
 #include "../kernel/font/font_mem.h"
 #include "../kernel/gfx/context.h"
 #include "../kernel/gfx/font/font.h" // Font Logic
@@ -240,6 +243,15 @@ void kernel_main(const boot_info_t *loader_info) {
   /* Initialize Serial Port for debugging */
   serial_init();
   serial_print("\n[BOOT] GemOS Kernel Starting...\n");
+  {
+    char version[KERNEL_VERSION_MAX + 1];
+
+    memcpy(version, gemos_kernel_version, KERNEL_VERSION_MAX);
+    version[KERNEL_VERSION_MAX] = '\0';
+    serial_print("[BOOT] GemOS ");
+    serial_print(version);
+    serial_print("\n");
+  }
 
   /* The block lives in stage 2's memory: copy it before anything else. */
   if (loader_info == NULL || loader_info->magic != BOOT_INFO_MAGIC ||
@@ -417,6 +429,7 @@ void kernel_main(const boot_info_t *loader_info) {
   utextedit_launcher_register();
 
   explorer_init();
+  versions_init();
 
   serial_print("[BOOT] Window Manager Active\n");
 
@@ -427,6 +440,7 @@ void kernel_main(const boot_info_t *loader_info) {
 #else
   process_seed_userland();
 #endif
+  package_init(); /* installed apps into the Apps menu */
 
 #ifdef GEMOS_SELFTEST
   selftest_start();

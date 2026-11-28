@@ -10,6 +10,10 @@ const icon_t *user_draw_icon(uint32_t id) {
   case GEMOS_ICON_TEXT: return &icon_textfile;
   case GEMOS_ICON_PROGRAM: return &icon_terminal;
   case GEMOS_ICON_FILE: return &icon_generic_file;
+  case GEMOS_ICON_PACKAGE: return &icon_package;
+  case GEMOS_ICON_FLOPPY: return &icon_floppy;
+  case GEMOS_ICON_SYSTEM: return &icon_system;
+  case GEMOS_ICON_VERSIONS: return &icon_versions;
   default: return 0;
   }
 }

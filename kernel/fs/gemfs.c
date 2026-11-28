@@ -15,6 +15,7 @@
 
 #include "../../drivers/ata.h"
 #include "../../drivers/serial.h"
+#include "../include/boot_layout.h"
 #include "../include/heap.h"
 #include "../scheduler.h"
 #include "crc32.h"
@@ -81,6 +82,8 @@ _Static_assert(sizeof(gemfs_dirent_t) == ENTRY_SIZE, "entry size");
 _Static_assert(SECTOR_SIZE % ENTRY_SIZE == 0, "entries fit within sectors");
 
 static int fs_device = -1; /* mounted ATA device, -1 = none */
+static uint32_t fs_base;     /* first sector of the file system */
+static uint32_t fs_sectors;  /* sectors from fs_base to the end of it */
 static gemfs_super_t sb;
 static uint8_t *bitmap;     /* sb.bitmap_blocks blocks */
 static uint8_t *inode_used; /* one bit per inode */
@@ -173,17 +176,21 @@ static void fs_pause(void) {
 
 /* -- disk ------------------------------------------------------------------ */
 
+/* Sectors of the file system: on a partitioned disk they start at the
+ * partition (fs_base), never before it. */
 static int dev_read(uint32_t lba, uint32_t sectors, void *buf) {
-  return ata_read(fs_device, lba, sectors, buf) == ATA_OK ? GEMFS_OK
-                                                           : GEMFS_ERR_IO;
+  return ata_read(fs_device, fs_base + lba, sectors, buf) == ATA_OK
+             ? GEMFS_OK
+             : GEMFS_ERR_IO;
 }
 
 static int dev_write(uint32_t lba, uint32_t sectors, const void *buf) {
   if (fs_device < 0) {
     return GEMFS_ERR_NOFS;
   }
-  return ata_write(fs_device, lba, sectors, buf) == ATA_OK ? GEMFS_OK
-                                                            : GEMFS_ERR_IO;
+  return ata_write(fs_device, fs_base + lba, sectors, buf) == ATA_OK
+             ? GEMFS_OK
+             : GEMFS_ERR_IO;
 }
 
 static int block_read(uint32_t block, void *buf) {
@@ -944,6 +951,48 @@ static void gemfs_reclaim(void) {
   }
 }
 
+/* Where GemFS is on a disk: from sector 0 (a disk made with mkgemfs format)
+ * or in an MBR partition of type 0x7F (the system disk). Leaves the
+ * superblock in sb. */
+static const char *gemfs_find(int device, const ata_device_t *dev) {
+  const uint8_t *entry = sector_buf + MBR_PARTITION_TABLE;
+
+  fs_base = 0;
+  fs_sectors = dev->sectors;
+  if (ata_read(device, 0, 1, sector_buf) != ATA_OK) {
+    return "cannot read the first sector";
+  }
+  if (memcmp(sector_buf, gemfs_magic, sizeof(gemfs_magic)) == 0) {
+    memcpy(&sb, sector_buf, sizeof(sb));
+    return NULL;
+  }
+  if (sector_buf[510] != 0x55U || sector_buf[511] != 0xAAU) {
+    return "no GemFS signature";
+  }
+  for (int i = 0; i < 4; ++i, entry += 16) {
+    uint32_t start;
+    uint32_t count;
+
+    if (entry[4] != MBR_PARTITION_TYPE_GEMFS) {
+      continue;
+    }
+    memcpy(&start, entry + 8, sizeof(start));
+    memcpy(&count, entry + 12, sizeof(count));
+    if (start == 0U || start >= dev->sectors ||
+        count > dev->sectors - start) {
+      return "the GemFS partition is outside the disk";
+    }
+    fs_base = start;
+    fs_sectors = count;
+    if (ata_read(device, fs_base, 1, sector_buf) != ATA_OK) {
+      return "cannot read the superblock";
+    }
+    memcpy(&sb, sector_buf, sizeof(sb));
+    return NULL;
+  }
+  return "no GemFS partition";
+}
+
 void gemfs_init(void) {
   ata_init();
 
@@ -954,14 +1003,12 @@ void gemfs_init(void) {
     if (dev == NULL) {
       continue;
     }
-    if (ata_read(device, 0, 1, sector_buf) != ATA_OK) {
-      problem = "cannot read the superblock";
-    } else {
-      memcpy(&sb, sector_buf, sizeof(sb));
-      problem = gemfs_check_super(&sb, dev->sectors);
-      if (problem == NULL) {
-        problem = gemfs_load(device);
-      }
+    problem = gemfs_find(device, dev);
+    if (problem == NULL) {
+      problem = gemfs_check_super(&sb, fs_sectors);
+    }
+    if (problem == NULL) {
+      problem = gemfs_load(device);
     }
     if (problem != NULL) {
       fs_device = -1;
@@ -979,6 +1026,11 @@ void gemfs_init(void) {
     ata_allow_writes(device); /* the only disk the kernel may change */
     serial_print("[GemFS] Mounted GemFS v3 on ");
     serial_print(dev->model);
+    if (fs_base != 0U) {
+      serial_print(" (partition from sector ");
+      serial_print_dec(fs_base);
+      serial_print(")");
+    }
     serial_print(": ");
     serial_print_dec(sb.total_blocks * 4U);
     serial_print(" KB, ");
@@ -995,6 +1047,70 @@ void gemfs_init(void) {
 }
 
 int gemfs_available(void) { return fs_device >= 0; }
+
+int gemfs_device(void) { return fs_device; }
+
+/*
+ * A new kernel for the next boot (a system package, kernel/pkg/package.c):
+ * written to the boot area of the disk GemFS is on, sectors
+ * BOOT_KERNEL_LBA.. up to the partition. Only a system disk has one: GemFS
+ * in a partition, and a kernel header already where stage 2 reads it. The
+ * first sector, with the header, goes last. There is only one copy: a
+ * write that stops half way leaves a disk that does not start.
+ */
+int gemfs_write_boot_kernel(const uint8_t *image, uint32_t size) {
+  uint32_t sectors = (size + SECTOR_SIZE - 1U) / SECTOR_SIZE;
+  uint32_t done = 1;
+  int result = fs_lock();
+
+  if (result != GEMFS_OK) {
+    return result;
+  }
+  if (fs_device < 0) {
+    result = GEMFS_ERR_NOFS;
+  } else if (fs_base < BOOT_AREA_SECTORS) {
+    result = GEMFS_ERR_NOBOOT;
+  } else if (sectors == 0U || sectors > BOOT_KERNEL_MAX_SECTORS) {
+    result = GEMFS_ERR_TOOBIG;
+  } else if (ata_read(fs_device, BOOT_KERNEL_LBA, 1, sector_buf) != ATA_OK) {
+    result = GEMFS_ERR_IO;
+  } else if (memcmp(sector_buf + KERNEL_HEADER_MAGIC_OFFSET, "GEMK", 4) != 0) {
+    result = GEMFS_ERR_NOBOOT; /* not a disk GemOS starts from */
+  }
+  while (result == GEMFS_OK && done < sectors) {
+    uint32_t count = sectors - done;
+    uint32_t offset = done * SECTOR_SIZE;
+
+    if (count > 64U) {
+      count = 64U;
+    }
+    if (offset + count * SECTOR_SIZE > size) {
+      /* the last, partial sector: pad it with zeros */
+      memset(sector_buf, 0, sizeof(sector_buf));
+      memcpy(sector_buf, image + offset, size - offset);
+      count = 1;
+      result = ata_write(fs_device, BOOT_KERNEL_LBA + done, 1, sector_buf);
+    } else {
+      result = ata_write(fs_device, BOOT_KERNEL_LBA + done, count,
+                         image + offset);
+    }
+    result = result == ATA_OK ? GEMFS_OK : GEMFS_ERR_IO;
+    done += count;
+    if (result == GEMFS_OK && scheduler_kill_pending()) {
+      result = GEMFS_ERR_STOPPED;
+    }
+    fs_pause();
+  }
+  if (result == GEMFS_OK) {
+    memset(sector_buf, 0, sizeof(sector_buf));
+    memcpy(sector_buf, image, size < SECTOR_SIZE ? size : SECTOR_SIZE);
+    result = ata_write(fs_device, BOOT_KERNEL_LBA, 1, sector_buf) == ATA_OK
+                 ? GEMFS_OK
+                 : GEMFS_ERR_IO;
+  }
+  fs_unlock();
+  return result;
+}
 
 void gemfs_shutdown(void) {
   /* Waits for a call in progress, then never gives the lock back. Every
@@ -2072,6 +2188,7 @@ const char *gemfs_error(int error) {
   case GEMFS_ERR_SOURCE: return "the data could not be copied";
   case GEMFS_ERR_DENIED: return "protected file";
   case GEMFS_ERR_STOPPED: return "the process was killed";
+  case GEMFS_ERR_NOBOOT: return "not a system disk";
   default: return "unknown error";
   }
 }

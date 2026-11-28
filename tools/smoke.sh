@@ -2,14 +2,15 @@
 # GemOS smoke test: build the image and boot it in headless QEMU.
 #
 # Usage:  tools/smoke.sh [--no-build]
-#                        [--stress [CYCLES] | --matrix | --selftest | --editor | --explorer]
+#                        [--stress [CYCLES] | --matrix | --selftest | --editor |
+#                         --explorer | --packages]
 #
 #   --stress   load test instead of the smoke test: CYCLES (default 25)
 #              rounds of opening, typing into and closing all programs
 #   --matrix   the smoke test on every machine variant: 32/64/256 MB,
-#              no data disk, 4 MB VRAM (smaller mode, no page flip),
-#              boot from the hard disk image, a data disk without GemFS
-#              or with a damaged superblock (must stay unchanged), a
+#              no GemFS partition, 4 MB VRAM (smaller mode, no page flip),
+#              a partition without GemFS or with a damaged superblock
+#              (the disk must stay unchanged), a
 #              second boot of the same disk (must write nothing), a
 #              disk that writes slowly, a machine without ACPI
 #              (Shutdown halts instead of turning it off), and a disk
@@ -22,6 +23,9 @@
 #              program; the saved file is checked on the host
 #   --explorer start in Home, create and rename entries with the context
 #              menu, then reboot and double-click the renamed document
+#   --packages Version Manager with a FAT12 floppy: install a new kernel
+#              and an app, refuse a damaged package, start the app from
+#              the Apps menu, then restart into the new kernel
 #   --selftest build and boot the self-test image (make selftest):
 #              heap, pool, ELF loader, GemFS and the file syscalls, FPU
 #              state, every exception from Ring 3, and a kernel stack
@@ -33,7 +37,8 @@
 #   SMOKE_TIMEOUT  hard limit for the QEMU part in seconds
 #                  (default: 600, with --stress or --matrix 1800)
 #   SMOKE_OUT      artifacts directory (default: build/smoke, build/stress,
-#                  build/matrix, build/selftest-run, build/editor, build/explorer)
+#                  build/matrix, build/selftest-run, build/editor, build/explorer,
+#                  build/packages)
 #
 # The QEMU part lives in tools/smoke.py (Python 3, standard library only).
 # Prints one PASS/FAIL line per check and ends with "SMOKE: PASS" or
@@ -47,6 +52,7 @@ matrix=0
 selftest=0
 editor=0
 explorer=0
+packages=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -59,6 +65,7 @@ while [ $# -gt 0 ]; do
     --selftest) selftest=1 ;;
     --editor) editor=1 ;;
     --explorer) explorer=1 ;;
+    --packages) packages=1 ;;
     -h|--help) awk 'NR == 1 { next } /^#/ { print; next } { exit }' "$0"
                exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
@@ -81,6 +88,9 @@ elif [ "$editor" -eq 1 ]; then
   limit="${SMOKE_TIMEOUT:-600}"
 elif [ "$explorer" -eq 1 ]; then
   out="${SMOKE_OUT:-$root/build/explorer}"
+  limit="${SMOKE_TIMEOUT:-600}"
+elif [ "$packages" -eq 1 ]; then
+  out="${SMOKE_OUT:-$root/build/packages}"
   limit="${SMOKE_TIMEOUT:-600}"
 elif [ "$stress" -gt 0 ]; then
   out="${SMOKE_OUT:-$root/build/stress}"
@@ -114,6 +124,9 @@ if [ "$editor" -eq 1 ]; then
 fi
 if [ "$explorer" -eq 1 ]; then
   cmd+=(--explorer)
+fi
+if [ "$packages" -eq 1 ]; then
+  cmd+=(--packages)
 fi
 status=0
 if command -v timeout >/dev/null 2>&1; then

@@ -1,12 +1,22 @@
 # GemFS v3
 
-On-disk format of the GemOS data disk. `tools/mkgemfs` creates and inspects
-it, `kernel/fs/gemfs.c` mounts it. All numbers are little endian.
+On-disk format of GemFS, the file system of GemOS. `tools/mkgemfs` creates
+and inspects it, `kernel/fs/gemfs.c` mounts it. All numbers are little
+endian.
+
+## Where it is
+
+On the system disk GemOS starts from, GemFS is partition 1 (MBR type
+`0x7F`, from sector 8192) behind the boot area
+([PACKAGES.md](PACKAGES.md)). A disk made with `tools/mkgemfs format`
+without `--boot-area` holds GemFS from sector 0, without a partition table
+(a data disk next to the ISO). The kernel mounts the first ATA disk that
+has either. Below, LBA counts from the start of the file system.
 
 ## Layout
 
-The file system starts at LBA 0 of a whole ATA disk and is made of 4096-byte
-blocks (8 sectors): block `n` starts at LBA `8n`.
+The file system is made of 4096-byte blocks (8 sectors): block `n` starts
+at LBA `8n`.
 
 | Blocks | Content |
 |---|---|

@@ -9,10 +9,13 @@
 #   - rustc with the i586-unknown-linux-gnu target (the hosted File Explorer)
 #
 # Targets:
-#   make all    - build build/gemos.img (boot floppy)
-#   make run    - boot the floppy image in QEMU with the GemFS data disk
-#   make run-hdd - boot the hard disk image instead (data disk second)
-#   make rust    - build the Rust demo and its GemFS disk
+#   make all    - build build/gemos.img (system disk: boot area + GemFS) and
+#                 build/update.img (FAT12 floppy with the system package)
+#   make run    - boot build/disk.img in QEMU: a copy of the system disk
+#                 that keeps its files; each run puts the new boot loader
+#                 and kernel in front of them. FLOPPY=image puts a floppy in
+#                 drive A (QEMU monitor: change floppy0 image)
+#   make rust    - build the Rust demo and its disk
 #   make run-rust / test-rust - run the Rust demo / test it across QEMU CPUs
 #   make debug  - same as run, paused, with a GDB stub on :1234
 #   make selftest - build build/selftest/gemos.img, the kernel self-test
@@ -63,6 +66,9 @@ CFLAGS += -O2 -g
 CFLAGS += -I. -Iinclude
 CFLAGS += -mno-sse -mno-sse2 -mno-mmx
 USERLAND_CFLAGS := $(filter-out -g -O2,$(CFLAGS)) -Os
+
+# GemOS version: in the kernel header (kernel/entry.S) and the system package
+GEMOS_VERSION := $(shell cat VERSION)
 DEPFLAGS := -MMD -MP
 
 # Linker flags
@@ -82,11 +88,13 @@ BOOT_STAGE2 := $(BUILD_DIR)/loader.bin
 KERNEL_ELF := $(BUILD_DIR)/kernel.elf
 KERNEL_BIN := $(BUILD_DIR)/kernel.bin
 OS_IMAGE := $(BUILD_DIR)/gemos.img
-HDD_IMAGE := $(BUILD_DIR)/gemos-hdd.img
-DATA_IMAGE := $(BUILD_DIR)/data.img
+DISK_IMAGE := $(BUILD_DIR)/disk.img
+UPDATE_IMAGE := $(BUILD_DIR)/update.img
+SYSTEM_PACKAGE := $(BUILD_DIR)/GEMOS.GPK
 RUST_SDK := $(RUST_BUILD_DIR)/libgemos.rlib
 RUST_DEMO_LIB := $(RUST_BUILD_DIR)/librustdemo.a
 RUST_EXPLORER_LIB := $(RUST_BUILD_DIR)/libexplorer.a
+RUST_VERSIONS_LIB := $(RUST_BUILD_DIR)/libversions.a
 RUST_DEMO := $(RUST_BUILD_DIR)/rustdemo.elf
 RUST_DATA_IMAGE := $(RUST_BUILD_DIR)/data.img
 
@@ -115,8 +123,9 @@ KERNEL_C_SOURCES := kernel/kernel.c kernel/console.c kernel/gdt.c kernel/idt.c \
                     apps/about/uabout_launcher.c \
                     apps/terminal/terminal.c apps/terminal/uterm_launcher.c \
                     apps/textedit/utextedit_launcher.c \
-                    apps/explorer/explorer.c \
-                    kernel/fs/gemfs.c kernel/fs/crc32.c \
+                    apps/explorer/explorer.c apps/versions/versions.c \
+                    kernel/fs/gemfs.c kernel/fs/crc32.c kernel/fs/fat12.c \
+                    kernel/pkg/package.c \
                     kernel/font/aa.c kernel/font/truetype.c kernel/font/scanline.c \
                     kernel/font/font_cache.c kernel/font/font_mem.c
 
@@ -131,7 +140,7 @@ endif
 
 DRIVER_SOURCES := drivers/serial.c drivers/vbe.c drivers/pic.c drivers/pit.c \
                   drivers/keyboard.c drivers/mouse.c drivers/ata.c drivers/rtc.c \
-                  drivers/power.c
+                  drivers/power.c drivers/floppy.c
 
 LIB_SOURCES := lib/string.c
 
@@ -191,6 +200,7 @@ USER_BLOBS := $(OBJ_DIR)/blobs/usrsmoke.elf.o \
               $(OBJ_DIR)/blobs/uterm_image.bin.o \
               $(OBJ_DIR)/blobs/about_image.bin.o \
               $(OBJ_DIR)/blobs/explorer_image.bin.o \
+              $(OBJ_DIR)/blobs/versions_image.bin.o \
               $(OBJ_DIR)/blobs/utextedit_image.bin.o
 ifeq ($(SELFTEST),1)
     USER_BLOBS += $(OBJ_DIR)/blobs/faults.elf.o $(OBJ_DIR)/blobs/fpucheck.elf.o \
@@ -201,17 +211,19 @@ BLOB_OBJS := $(FONT_BLOB) $(USER_BLOBS)
 DEPS := $(KERNEL_OBJS:.o=.d) $(USER_OBJS:.o=.d) $(RUST_ABI_OBJ:.o=.d)
 
 $(call obj,$(IRQ_PATH_SOURCES)): CFLAGS += -mgeneral-regs-only
+$(call obj,kernel/entry.S): CFLAGS += -DGEMOS_VERSION='"$(GEMOS_VERSION)"'
+$(call obj,kernel/entry.S): VERSION
 
 # =============================================================================
 # Targets
 # =============================================================================
 
-.PHONY: all clean run run-hdd debug info selftest rust run-rust test-rust
+.PHONY: all clean run debug info selftest rust run-rust test-rust
 
 # Keep intermediate files (e.g. build/uterm_image.bin) instead of deleting them
 .SECONDARY:
 
-all: $(OS_IMAGE) $(HDD_IMAGE)
+all: $(OS_IMAGE) $(UPDATE_IMAGE)
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
@@ -263,7 +275,8 @@ $(BUILD_DIR)/about.elf: $(USER_CRT0_OBJ) $(ABOUT_OBJS) $(USER_LDSCRIPT)
 $(BUILD_DIR)/utextedit.elf: $(USER_CRT0_OBJ) $(UTEXTEDIT_OBJS) $(USER_LDSCRIPT)
 	$(link-user)
 
-$(RUST_SDK): $(RUST_DIR)/gemos.rs $(RUST_DIR)/window.rs $(RUST_DIR)/fs.rs Makefile
+$(RUST_SDK): $(RUST_DIR)/gemos.rs $(RUST_DIR)/window.rs $(RUST_DIR)/fs.rs \
+             $(RUST_DIR)/package.rs Makefile
 	@mkdir -p $(@D)
 	$(RUSTC) $(GEMOS_RUSTFLAGS) --crate-name gemos --crate-type rlib $< -o $@
 
@@ -272,6 +285,10 @@ $(RUST_DEMO_LIB): $(RUST_DIR)/demo.rs $(RUST_SDK) Makefile
 
 $(RUST_EXPLORER_LIB): $(USERLAND_DIR)/explorer/main.rs $(USERLAND_DIR)/explorer/view.rs $(RUST_SDK) Makefile
 	$(RUSTC) $(GEMOS_RUSTFLAGS) $(RUST_EXPLORER_FLAGS) --crate-name explorer \
+	  --crate-type staticlib --extern gemos=$(RUST_SDK) $< -o $@
+
+$(RUST_VERSIONS_LIB): $(USERLAND_DIR)/versions/main.rs $(RUST_SDK) Makefile
+	$(RUSTC) $(GEMOS_RUSTFLAGS) --crate-name versions \
 	  --crate-type staticlib --extern gemos=$(RUST_SDK) $< -o $@
 
 define link-rust
@@ -287,22 +304,26 @@ $(RUST_DEMO): $(RUST_RUNTIME) $(RUST_DEMO_LIB) $(USER_LDSCRIPT)
 $(BUILD_DIR)/explorer.elf: $(RUST_RUNTIME) $(RUST_EXPLORER_LIB) $(USER_LDSCRIPT)
 	$(link-rust)
 
-$(RUST_DATA_IMAGE): $(RUST_DEMO) $(RUST_DIR)/example.txt tools/mkgemfs Makefile
+$(BUILD_DIR)/versions.elf: $(RUST_RUNTIME) $(RUST_VERSIONS_LIB) $(USER_LDSCRIPT)
+	$(link-rust)
+
+# The system disk with the demo and a text file on GemFS
+$(RUST_DATA_IMAGE): $(OS_IMAGE) $(RUST_DEMO) $(RUST_DIR)/example.txt tools/mkgemfs Makefile
 	@set -eu; disk=$$(mktemp "$@.XXXXXXXX"); trap 'rm -f "$$disk"' EXIT; \
-	  tools/mkgemfs format "$$disk" --size 10M --force; \
+	  cp $(OS_IMAGE) "$$disk"; \
 	  tools/mkgemfs put "$$disk" $(RUST_DEMO) /RUSTDEMO.ELF; \
 	  tools/mkgemfs put "$$disk" $(RUST_DIR)/example.txt '/Rust example.txt'; \
 	  mv "$$disk" "$@"
 
 rust: $(RUST_DATA_IMAGE)
 
-run-rust: $(OS_IMAGE) $(RUST_DATA_IMAGE)
-	$(QEMU) -drive file=$(OS_IMAGE),if=floppy,format=raw,readonly=on -boot a \
-	  -drive file=$(RUST_DATA_IMAGE),if=ide,format=raw,snapshot=on -serial stdio -m 128M
+run-rust: $(RUST_DATA_IMAGE)
+	$(QEMU) -drive file=$(RUST_DATA_IMAGE),if=ide,format=raw,snapshot=on -boot c \
+	  -serial stdio -m 128M
 
-test-rust: $(OS_IMAGE) $(RUST_DATA_IMAGE)
-	QEMU="$(QEMU)" python3 tools/test_rust_userland.py --image $(OS_IMAGE) \
-	  --data $(RUST_DATA_IMAGE) --out $(RUST_BUILD_DIR)/smoke
+test-rust: $(RUST_DATA_IMAGE)
+	QEMU="$(QEMU)" python3 tools/test_rust_userland.py --image $(RUST_DATA_IMAGE) \
+	  --out $(RUST_BUILD_DIR)/smoke
 
 $(BUILD_DIR)/%_image.bin: $(BUILD_DIR)/%.elf
 	cp $< $@
@@ -336,20 +357,22 @@ $(KERNEL_ELF): $(KERNEL_OBJS) $(BLOB_OBJS) linker.ld
 $(KERNEL_BIN): $(KERNEL_ELF)
 	$(OBJCOPY) -O binary $< $@
 
-# Boot floppy (1.44 MB), always written from scratch so no sectors from an
-# older build survive behind the kernel.
-# Layout:
-#   Sector 0:     Stage 1 (512 bytes)
-#   Sectors 1-32: Stage 2 (16KB)
-#   Sectors 33+:  Kernel; stage 2 reads its size from the header at offset 4
-#                 of kernel.bin ("GEMK" + byte count, kernel/entry.S)
-FLOPPY_SECTORS := 2880
+# System disk (16 MB), always written from scratch so nothing from an older
+# build survives (kernel/include/boot_layout.h):
+#   Sector 0:        Stage 1 (446 bytes) and the MBR partition table
+#   Sectors 1-32:    Stage 2 (16 KB)
+#   Sectors 33-8191: Kernel; stage 2 reads its size from the header at
+#                    offset 4 of kernel.bin ("GEMK" + byte count + version,
+#                    kernel/entry.S)
+#   Sector 8192-:    partition 1, GemFS (type 0x7F), made by tools/mkgemfs
+DISK_SECTORS := 32768
+BOOT_AREA_SECTORS := 8192
 KERNEL_START_SECTOR := $(shell sed -n 's/^KERNEL_START_SECTOR[[:space:]]*equ[[:space:]]*\([0-9][0-9]*\).*/\1/p' $(BOOT_DIR)/stage2/loader.asm)
 ifeq ($(KERNEL_START_SECTOR),)
     $(error Cannot read KERNEL_START_SECTOR from $(BOOT_DIR)/stage2/loader.asm)
 endif
 
-# kernel.bin must start with the header and fit on the floppy
+# kernel.bin must start with the header and fit in the boot area
 define check-kernel-image
 	@size=$$(wc -c < $(KERNEL_BIN)); \
 	magic=$$(od -An -c -j4 -N4 $(KERNEL_BIN) | tr -d ' '); \
@@ -359,62 +382,67 @@ define check-kernel-image
 	  echo "       kernel/entry.S must be linked first and linker.ld must end the image after .data." >&2; \
 	  exit 1; \
 	fi; \
-	max=$$(( ($(FLOPPY_SECTORS) - $(KERNEL_START_SECTOR)) * 512 )); \
+	max=$$(( ($(BOOT_AREA_SECTORS) - $(KERNEL_START_SECTOR)) * 512 )); \
 	if [ $$size -gt $$max ]; then \
-	  echo "error: $(KERNEL_BIN) is $$size bytes, the boot floppy has room for $$max." >&2; \
+	  echo "error: $(KERNEL_BIN) is $$size bytes, the boot area has room for $$max." >&2; \
 	  exit 1; \
 	fi
 endef
 
-$(OS_IMAGE): $(BOOT_STAGE1) $(BOOT_STAGE2) $(KERNEL_BIN)
+# Stage 1 keeps the partition table (bytes 446-509) and the signature
+define write-boot-area
+	dd if=$(BOOT_STAGE1) of=$(1) conv=notrunc bs=446 count=1 2>/dev/null
+	dd if=$(BOOT_STAGE2) of=$(1) conv=notrunc bs=512 seek=1 2>/dev/null
+	dd if=$(KERNEL_BIN) of=$(1) conv=notrunc bs=512 seek=$(KERNEL_START_SECTOR) 2>/dev/null
+endef
+
+$(OS_IMAGE): $(BOOT_STAGE1) $(BOOT_STAGE2) $(KERNEL_BIN) tools/mkgemfs
 	$(check-kernel-image)
 	@echo "Creating disk image..."
 	@rm -f $@ $@.tmp
-	dd if=/dev/zero of=$@.tmp bs=512 count=$(FLOPPY_SECTORS) 2>/dev/null
-	dd if=$(BOOT_STAGE1) of=$@.tmp conv=notrunc bs=512 count=1 2>/dev/null
-	dd if=$(BOOT_STAGE2) of=$@.tmp conv=notrunc bs=512 seek=1 2>/dev/null
-	dd if=$(KERNEL_BIN) of=$@.tmp conv=notrunc bs=512 seek=$(KERNEL_START_SECTOR) 2>/dev/null
+	tools/mkgemfs format $@.tmp --size $$(( $(DISK_SECTORS) * 512 )) \
+	  --boot-area $(BOOT_AREA_SECTORS) --label "GemOS" >/dev/null
+	$(call write-boot-area,$@.tmp)
 	@mv $@.tmp $@
 	@echo "Disk image created: $@"
 	@echo "  Stage 1: $$(wc -c < $(BOOT_STAGE1) | tr -d ' ') bytes"
 	@echo "  Stage 2: $$(wc -c < $(BOOT_STAGE2) | tr -d ' ') bytes"
-	@echo "  Kernel:  $$(wc -c < $(KERNEL_BIN) | tr -d ' ') bytes"
+	@echo "  Kernel:  $$(wc -c < $(KERNEL_BIN) | tr -d ' ') bytes (GemOS $(GEMOS_VERSION))"
 
-# Bootable hard disk image (16 MB) with the floppy's layout: stage 1 in the
-# MBR, stage 2 in sectors 1-32, the kernel from sector 33. Both stages read
-# it with the INT 13h extensions (LBA). GemFS mounts only a disk with its
-# own superblock, so it never writes to this one; the data disk goes second.
-HDD_SECTORS := 32768
+# The disk of make run: made once from the system disk; later only its boot
+# area is replaced, so the files on it stay. Delete it to start over.
+$(DISK_IMAGE): $(OS_IMAGE)
+	@if [ -f $@ ]; then \
+	  dd if=$(OS_IMAGE) of=$@ conv=notrunc bs=446 count=1 2>/dev/null && \
+	  dd if=$(OS_IMAGE) of=$@ conv=notrunc bs=512 skip=1 seek=1 \
+	    count=$$(( $(BOOT_AREA_SECTORS) - 1 )) 2>/dev/null && \
+	  echo "Boot area of $@ updated"; \
+	else cp $(OS_IMAGE) $@ && echo "Created $@"; fi
 
-$(HDD_IMAGE): $(BOOT_STAGE1) $(BOOT_STAGE2) $(KERNEL_BIN)
-	$(check-kernel-image)
-	@rm -f $@ $@.tmp
-	dd if=/dev/zero of=$@.tmp bs=512 count=$(HDD_SECTORS) 2>/dev/null
-	dd if=$(BOOT_STAGE1) of=$@.tmp conv=notrunc bs=512 count=1 2>/dev/null
-	dd if=$(BOOT_STAGE2) of=$@.tmp conv=notrunc bs=512 seek=1 2>/dev/null
-	dd if=$(KERNEL_BIN) of=$@.tmp conv=notrunc bs=512 seek=$(KERNEL_START_SECTOR) 2>/dev/null
-	@mv $@.tmp $@
-	@echo "Hard disk image created: $@"
+# The system package (tools/mkgpk) on a FAT12 floppy (tools/mkfloppy): what
+# Version Manager installs from drive A
+$(SYSTEM_PACKAGE): $(KERNEL_BIN) tools/mkgpk
+	tools/mkgpk system $@ $(KERNEL_BIN)
 
-# GemFS data disk (10 MB), made by tools/mkgemfs when it does not exist and
-# kept between runs. The kernel never formats a disk: an old or foreign
-# data.img is not mounted until "tools/mkgemfs format --force" remakes it.
-$(DATA_IMAGE): | $(BUILD_DIR)
-	tools/mkgemfs format $@ --size 10M
+$(UPDATE_IMAGE): $(SYSTEM_PACKAGE) tools/mkfloppy
+	tools/mkfloppy $@ $(SYSTEM_PACKAGE) --label "GEMOS" --force
 
-# Run in QEMU
-run: $(OS_IMAGE) $(DATA_IMAGE)
-	$(QEMU) -fda $(OS_IMAGE) -hda $(DATA_IMAGE) -serial stdio -m 128M
+# Run in QEMU. Drive A is there even without FLOPPY, empty, so the QEMU
+# monitor can put a floppy in later (change floppy0 build/update.img).
+ifneq ($(FLOPPY),)
+    FLOPPY_DRIVE := -drive file=$(FLOPPY),if=floppy,format=raw
+else
+    FLOPPY_DRIVE := -drive if=floppy,index=0
+endif
 
-run-hdd: $(HDD_IMAGE) $(DATA_IMAGE)
-	$(QEMU) -drive file=$(HDD_IMAGE),if=ide,index=0,format=raw \
-	  -drive file=$(DATA_IMAGE),if=ide,index=1,format=raw -boot c \
-	  -serial stdio -m 128M
+run: $(DISK_IMAGE)
+	$(QEMU) -drive file=$(DISK_IMAGE),if=ide,index=0,format=raw -boot c \
+	  $(FLOPPY_DRIVE) -serial stdio -m 128M
 
-# Debug mode (pause at start, enable GDB). Without the data disk the system
-# starts too, just without a file system.
-debug: $(OS_IMAGE) $(DATA_IMAGE)
-	$(QEMU) -fda $(OS_IMAGE) -hda $(DATA_IMAGE) -serial stdio -m 128M -S -s
+# Debug mode (pause at start, enable GDB)
+debug: $(DISK_IMAGE)
+	$(QEMU) -drive file=$(DISK_IMAGE),if=ide,index=0,format=raw -boot c \
+	  $(FLOPPY_DRIVE) -serial stdio -m 128M -S -s
 
 # Self-test image: the same build with SELFTEST=1 in build/selftest/
 selftest:

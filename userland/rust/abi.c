@@ -1,5 +1,6 @@
 #include <gemos/user_api.h>
 #include <gemos/fs_abi.h>
+#include <gemos/package_abi.h>
 #include <gemos/paths.h>
 #include <gemos/window_abi.h>
 #include <string.h>
@@ -72,7 +73,9 @@ _Static_assert(GEMOS_DRAW_LIMIT == 192 && sizeof(gemos_draw_command_t) == 156 &&
                    GEMOS_DRAW_TEXT == 3 && GEMOS_DRAW_ICON == 4,
                "Update the Rust draw commands");
 _Static_assert(GEMOS_ICON_FOLDER == 1 && GEMOS_ICON_TEXT == 2 &&
-                   GEMOS_ICON_PROGRAM == 3 && GEMOS_ICON_FILE == 4,
+                   GEMOS_ICON_PROGRAM == 3 && GEMOS_ICON_FILE == 4 &&
+                   GEMOS_ICON_PACKAGE == 5 && GEMOS_ICON_FLOPPY == 6 &&
+                   GEMOS_ICON_SYSTEM == 7 && GEMOS_ICON_VERSIONS == 8,
                "Update the Rust icon IDs");
 _Static_assert(GEMOS_MENU_LIMIT == 8 && sizeof(gemos_menu_item_t) == 36 &&
                    sizeof(gemos_window_menu_t) == 300,
@@ -130,6 +133,25 @@ int32_t gemos_rust_open_path(const char *path) {
 
 uint32_t gemos_rust_fs_generation(void) {
   return (uint32_t)gemos_syscall0(SYS_fs_generation);
+}
+
+_Static_assert(sizeof(gemos_package_info_t) == 92 &&
+                   __builtin_offsetof(gemos_package_info_t, file) == 72 &&
+                   __builtin_offsetof(gemos_package_info_t, kind) == 85 &&
+                   __builtin_offsetof(gemos_package_info_t, size) == 88 &&
+                   GEMOS_PACKAGE_LIST_MAX == 32 && GEMOS_PACKAGE_SYSTEM == 1 &&
+                   GEMOS_PACKAGE_APP == 2 && GEMOS_ERR_DENIED == -7 &&
+                   GEMOS_ERR_NO_DISK == -10 && GEMOS_ERR_IO == -11 &&
+                   GEMOS_ERR_FORMAT == -12,
+               "Update the Rust package ABI");
+
+int32_t gemos_rust_package_list(uint32_t source, gemos_package_info_t *out,
+                                uint32_t max) {
+  return gemos_syscall3(SYS_package_list, source, (uintptr_t)out, max);
+}
+
+int32_t gemos_rust_package_install(const char *file) {
+  return gemos_syscall1(SYS_package_install, (uintptr_t)file);
 }
 
 const char *gemos_rust_home(void) {
