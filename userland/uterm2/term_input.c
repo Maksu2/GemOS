@@ -16,6 +16,10 @@ term_input_action_t term_input_handle_event(term_model_t *model,
     model->dirty = 1;
     return TERM_INPUT_NONE;
   }
+  if (event->type == GEMOS_CONSOLE_EVENT_RESIZE) {
+    term_model_resize(model, event->key_code, event->character);
+    return TERM_INPUT_NONE;
+  }
   if (event->type != GEMOS_CONSOLE_EVENT_KEY) {
     return TERM_INPUT_NONE;
   }

@@ -29,11 +29,34 @@ static int wm_drag_offset_y = 0;
  * too, wherever it happens, so a drag inside the window always ends */
 static window_t *wm_press_window = NULL;
 
+/* Resizing: a press on an edge or corner of the focused, resizable window
+ * moves those edges with the pointer until the button is released. */
+enum {
+  WM_EDGE_LEFT = 1,
+  WM_EDGE_RIGHT = 2,
+  WM_EDGE_TOP = 4,
+  WM_EDGE_BOTTOM = 8,
+};
+static int wm_resize_edges = 0; /* the edges dragged, 0: no resize */
+static int wm_resize_start_x = 0;
+static int wm_resize_start_y = 0;
+static rect_t wm_resize_from;
+
 /* Placement */
 #define WM_CASCADE_STEP 24  /* a new window on another one's corner moves */
 #define WM_CASCADE_TRIES 8
 #define WM_CORNER_NEAR 8    /* corners closer than this are the same */
 #define WM_KEEP_VISIBLE 64  /* a dragged window keeps this much on screen */
+
+/* An edge can be grabbed this far inside the frame and outside it; on an
+ * edge this close to a corner the press takes the corner. The inside part
+ * stays clear of the title bar controls. */
+#define WM_RESIZE_INSIDE 3
+#define WM_RESIZE_OUTSIDE 4
+#define WM_RESIZE_CORNER 12
+/* The smallest frame of a resizable window that sets no minimum */
+#define WM_MIN_WIDTH 320
+#define WM_MIN_HEIGHT 200
 
 /* ===========================================================================
  * Window Decoration Constants
@@ -117,6 +140,7 @@ static void wm_set_focus(window_t *win) {
     menu_close_for_window(focused_window);
     focused_window->focused = false;
     wm_is_dragging = false;
+    wm_resize_edges = 0;
     wm_damage_frame(focused_window);
   }
   focused_window = win;
@@ -319,6 +343,156 @@ void wm_restore_window(window_t *win) {
 
 window_t *wm_get_focused_window(void) { return focused_window; }
 
+/* The window gets a new frame: what it covered and what it covers now are
+ * drawn again, and its app learns about a new size. */
+static void wm_set_frame(window_t *win, rect_t frame) {
+  bool resized = frame.w != win->width || frame.h != win->height;
+
+  if (!resized && frame.x == win->x && frame.y == win->y) {
+    return;
+  }
+  wm_damage_frame(win);
+  win->x = frame.x;
+  win->y = frame.y;
+  win->width = frame.w;
+  win->height = frame.h;
+  window_update_rects(win);
+  wm_damage_frame(win);
+  if (resized && win->app && win->app->handle_event) {
+    event_t event = {.type = EVENT_WINDOW_RESIZE};
+    win->app->handle_event(win, &event);
+  }
+}
+
+static bool wm_resizable(const window_t *win) {
+  return !(win->flags & WINDOW_FLAG_NO_RESIZE) && !win->maximized;
+}
+
+/* The edges of the window at (x, y), WM_EDGE_* */
+static int wm_edges_at(const window_t *win, int x, int y) {
+  rect_t frame = win->frame_rect;
+  int right = frame.x + frame.w;
+  int bottom = frame.y + frame.h;
+  int edges = 0;
+
+  if (x < frame.x - WM_RESIZE_OUTSIDE || x >= right + WM_RESIZE_OUTSIDE ||
+      y < frame.y - WM_RESIZE_OUTSIDE || y >= bottom + WM_RESIZE_OUTSIDE) {
+    return 0;
+  }
+  if (x < frame.x + WM_RESIZE_INSIDE) {
+    edges |= WM_EDGE_LEFT;
+  } else if (x >= right - WM_RESIZE_INSIDE) {
+    edges |= WM_EDGE_RIGHT;
+  }
+  if (y < frame.y + WM_RESIZE_INSIDE) {
+    edges |= WM_EDGE_TOP;
+  } else if (y >= bottom - WM_RESIZE_INSIDE) {
+    edges |= WM_EDGE_BOTTOM;
+  }
+  if (edges & (WM_EDGE_LEFT | WM_EDGE_RIGHT)) {
+    if (y < frame.y + WM_RESIZE_CORNER) {
+      edges |= WM_EDGE_TOP;
+    } else if (y >= bottom - WM_RESIZE_CORNER) {
+      edges |= WM_EDGE_BOTTOM;
+    }
+  }
+  if (edges & (WM_EDGE_TOP | WM_EDGE_BOTTOM)) {
+    if (x < frame.x + WM_RESIZE_CORNER) {
+      edges |= WM_EDGE_LEFT;
+    } else if (x >= right - WM_RESIZE_CORNER) {
+      edges |= WM_EDGE_RIGHT;
+    }
+  }
+  return edges;
+}
+
+/* The window whose edge or corner is at (x, y) in the work area, front to
+ * back: a window takes every point of its frame, so an edge never reaches
+ * through the window in front. */
+static window_t *wm_resize_target(int x, int y, int *edges) {
+  rect_t area = wm_work_area();
+
+  if (!rect_contains(&area, x, y)) {
+    return NULL;
+  }
+  for (window_t *win = windows_tail; win; win = win->prev) {
+    int found;
+
+    if (!wm_visible(win)) {
+      continue;
+    }
+    found = wm_resizable(win) ? wm_edges_at(win, x, y) : 0;
+    if (found) {
+      *edges = found;
+      return win;
+    }
+    if (rect_contains(&win->frame_rect, x, y)) {
+      return NULL;
+    }
+  }
+  return NULL;
+}
+
+static cursor_shape_t wm_edges_shape(int edges) {
+  bool across = (edges & (WM_EDGE_LEFT | WM_EDGE_RIGHT)) != 0;
+  bool along = (edges & (WM_EDGE_TOP | WM_EDGE_BOTTOM)) != 0;
+
+  if (across && along) {
+    return ((edges & WM_EDGE_LEFT) != 0) == ((edges & WM_EDGE_TOP) != 0)
+               ? CURSOR_RESIZE_NWSE
+               : CURSOR_RESIZE_NESW;
+  }
+  return across ? CURSOR_RESIZE_H : along ? CURSOR_RESIZE_V : CURSOR_ARROW;
+}
+
+cursor_shape_t wm_pointer_shape(int x, int y) {
+  int edges = 0;
+
+  if (wm_resize_edges) {
+    return wm_edges_shape(wm_resize_edges);
+  }
+  if (wm_is_dragging || wm_press_window || !wm_resize_target(x, y, &edges)) {
+    return CURSOR_ARROW;
+  }
+  return wm_edges_shape(edges);
+}
+
+bool wm_grabs_pointer(void) {
+  return (wm_is_dragging || wm_resize_edges) && focused_window;
+}
+
+static int wm_clamp(int value, int low, int high) {
+  return value < low ? low : (value > high ? high : value);
+}
+
+/* The dragged edges follow the pointer, which stays in the work area. The
+ * frame keeps its minimum size and is never larger than the work area. */
+static void wm_resize_to(window_t *win, int mx, int my) {
+  rect_t area = wm_work_area();
+  rect_t from = wm_resize_from;
+  int min_w = win->min_width > 0 ? win->min_width : WM_MIN_WIDTH;
+  int min_h = win->min_height > 0 ? win->min_height : WM_MIN_HEIGHT;
+  int left = from.x;
+  int top = from.y;
+  int right = from.x + from.w;
+  int bottom = from.y + from.h;
+  int dx = wm_clamp(mx, area.x, area.x + area.w - 1) - wm_resize_start_x;
+  int dy = wm_clamp(my, area.y, area.y + area.h - 1) - wm_resize_start_y;
+
+  if (wm_resize_edges & WM_EDGE_LEFT) {
+    left = wm_clamp(from.x + dx, right - area.w, right - min_w);
+  } else if (wm_resize_edges & WM_EDGE_RIGHT) {
+    right = wm_clamp(right + dx, left + min_w, left + area.w);
+  }
+  if (wm_resize_edges & WM_EDGE_TOP) {
+    top = wm_clamp(from.y + dy, area.y, bottom - min_h);
+    top = top < bottom - area.h ? bottom - area.h : top;
+  } else if (wm_resize_edges & WM_EDGE_BOTTOM) {
+    bottom = wm_clamp(bottom + dy, top + min_h, top + area.h);
+  }
+  wm_set_frame(win, (rect_t){left, top, right - left, bottom - top});
+}
+
 /* ===========================================================================
  * Rendering
  * =========================================================================*/
@@ -423,25 +597,19 @@ static window_t *wm_window_at(int x, int y) {
   return NULL;
 }
 
+/* A maximized window fills the work area; it cannot be dragged or resized
+ * until the button restores its old frame. */
 static void wm_toggle_maximize(window_t *win) {
   rect_t frame = win->restore_rect;
-  wm_damage_frame(win);
+
   if (!win->maximized) {
     win->restore_rect = win->frame_rect;
     frame = wm_work_area();
   }
-  win->x = frame.x;
-  win->y = frame.y;
-  win->width = frame.w;
-  win->height = frame.h;
   win->maximized = !win->maximized;
-  window_update_rects(win);
-  wm_damage_frame(win);
-  if (win->app && win->app->handle_event) {
-    event_t event = {.type = EVENT_WINDOW_RESIZE};
-    win->app->handle_event(win, &event);
-  }
-  serial_print("[WM] Toggle Maximize\n");
+  wm_set_frame(win, frame);
+  wm_log_rect(win->maximized ? "[WM] Maximized" : "[WM] Restored",
+              win->frame_rect);
 }
 
 static void wm_handle_click(event_t *event) {
@@ -449,7 +617,18 @@ static void wm_handle_click(event_t *event) {
   int y = event->data.mouse.y;
   window_t *win = wm_window_at(x, y);
 
+  int edges = 0;
+  window_t *resized = wm_resize_target(x, y, &edges);
+
   wm_press_window = NULL;
+  if (resized) {
+    wm_focus_window(resized);
+    wm_resize_edges = edges;
+    wm_resize_start_x = x;
+    wm_resize_start_y = y;
+    wm_resize_from = resized->frame_rect;
+    return;
+  }
   if (!win) {
     wm_set_focus(NULL);
     return;
@@ -484,7 +663,7 @@ static void wm_handle_click(event_t *event) {
 
   rect_t title = {win->x, win->y, win->width, BORDER_W + TITLE_BAR_H};
   if (rect_contains(&title, x, y)) {
-    wm_is_dragging = true;
+    wm_is_dragging = !win->maximized;
     wm_drag_offset_x = win->x - x;
     wm_drag_offset_y = win->y - y;
   } else if (rect_contains(&win->client_rect, x, y) && win->app &&
@@ -522,7 +701,9 @@ void wm_handle_event(event_t *event) {
       wm_handle_context_click(event);
     }
   } else if (event->type == EVENT_MOUSE_MOVE) {
-    if (wm_is_dragging && focused_window) {
+    if (wm_resize_edges && focused_window) {
+      wm_resize_to(focused_window, event->data.mouse.x, event->data.mouse.y);
+    } else if (wm_is_dragging && focused_window) {
       int mx = event->data.mouse.x;
       int my = event->data.mouse.y;
 
@@ -555,7 +736,11 @@ void wm_handle_event(event_t *event) {
     if (wm_is_dragging && focused_window) {
       wm_log_rect("[WM] Dropped", focused_window->frame_rect);
     }
+    if (wm_resize_edges && focused_window) {
+      wm_log_rect("[WM] Resized", focused_window->frame_rect);
+    }
     wm_is_dragging = false;
+    wm_resize_edges = 0;
     wm_press_window = NULL;
     if (pressed && pressed->app && pressed->app->handle_event) {
       pressed->app->handle_event(pressed, event);

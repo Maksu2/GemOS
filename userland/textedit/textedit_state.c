@@ -80,14 +80,36 @@ static void utextedit_state_sync_viewport(utextedit_state_t *state) {
   uint32_t cursor_row;
 
   utextedit_document_cursor_visual_position(&state->document,
-                                            UTEXTEDIT_BODY_COLS, &cursor_row,
+                                            utextedit_body_cols(state), &cursor_row,
                                             0);
   if (cursor_row < state->viewport_top_row) {
     state->viewport_top_row = cursor_row;
-  } else if (cursor_row >= state->viewport_top_row + UTEXTEDIT_BODY_ROWS) {
-    state->viewport_top_row = cursor_row - UTEXTEDIT_BODY_ROWS + 1U;
+  } else if (cursor_row >= state->viewport_top_row + utextedit_body_rows(state)) {
+    state->viewport_top_row = cursor_row - utextedit_body_rows(state) + 1U;
   }
   state->dirty = 1U;
+}
+
+/* A new grid: the text wraps at the new width. The view keeps the cursor
+ * and shows as much text as it can. */
+static void utextedit_state_resize(utextedit_state_t *state, uint32_t cols,
+                                   uint32_t rows) {
+  uint32_t total;
+
+  if (cols < GEMOS_CONSOLE_RESIZE_MIN_COLS || rows < GEMOS_CONSOLE_RESIZE_MIN_ROWS ||
+      cols > GEMOS_CONSOLE_MAX_COLS || rows > GEMOS_CONSOLE_MAX_ROWS) {
+    return;
+  }
+  state->cols = cols;
+  state->rows = rows;
+  total = utextedit_document_total_visual_rows(&state->document,
+                                               utextedit_body_cols(state));
+  if (state->viewport_top_row + utextedit_body_rows(state) > total) {
+    state->viewport_top_row = total > utextedit_body_rows(state)
+                                  ? total - utextedit_body_rows(state)
+                                  : 0U;
+  }
+  utextedit_state_sync_viewport(state);
 }
 
 static void utextedit_state_after_move(utextedit_state_t *state, int changed) {
@@ -435,7 +457,7 @@ static void utextedit_state_tab(utextedit_state_t *state) {
   uint32_t col;
 
   utextedit_document_cursor_visual_position(&state->document,
-                                            UTEXTEDIT_BODY_COLS, 0, &col);
+                                            utextedit_body_cols(state), 0, &col);
   utextedit_state_after_edit(
       state, utextedit_document_insert(&state->document, spaces, 4U - col % 4U),
       "No room: a document holds 128 KB");
@@ -452,7 +474,7 @@ static void utextedit_state_pointer_cell(utextedit_state_t *state, int32_t col,
   int32_t body_row = row - (int32_t)UTEXTEDIT_BODY_TOP_ROW;
   int32_t body_col = col - (int32_t)UTEXTEDIT_CONTENT_COL;
   uint32_t total = utextedit_document_total_visual_rows(&state->document,
-                                                         UTEXTEDIT_BODY_COLS);
+                                                         utextedit_body_cols(state));
 
   if (body_row < 0) {
     if (scroll && state->viewport_top_row > 0U) {
@@ -460,17 +482,17 @@ static void utextedit_state_pointer_cell(utextedit_state_t *state, int32_t col,
       state->dirty = 1U;
     }
     body_row = 0;
-  } else if (body_row >= (int32_t)UTEXTEDIT_BODY_ROWS) {
-    if (scroll && state->viewport_top_row + UTEXTEDIT_BODY_ROWS < total) {
+  } else if (body_row >= (int32_t)utextedit_body_rows(state)) {
+    if (scroll && state->viewport_top_row + utextedit_body_rows(state) < total) {
       state->viewport_top_row++;
       state->dirty = 1U;
     }
-    body_row = (int32_t)UTEXTEDIT_BODY_ROWS - 1;
+    body_row = (int32_t)utextedit_body_rows(state) - 1;
   }
   if (body_col < 0) {
     body_col = 0;
-  } else if (body_col >= (int32_t)UTEXTEDIT_BODY_COLS) {
-    body_col = (int32_t)UTEXTEDIT_BODY_COLS - 1;
+  } else if (body_col >= (int32_t)utextedit_body_cols(state)) {
+    body_col = (int32_t)utextedit_body_cols(state) - 1;
   }
   *visual_row = state->viewport_top_row + (uint32_t)body_row;
   *visual_col = (uint32_t)body_col;
@@ -495,7 +517,7 @@ static void utextedit_state_pointer(utextedit_state_t *state,
       utextedit_state_pointer_cell(state, col, row, 1, &visual_row,
                                    &visual_col);
       if (utextedit_document_move_to_visual(&state->document,
-                                            UTEXTEDIT_BODY_COLS, visual_row,
+                                            utextedit_body_cols(state), visual_row,
                                             visual_col, 1)) {
         state->dirty = 1U;
       }
@@ -505,7 +527,7 @@ static void utextedit_state_pointer(utextedit_state_t *state,
 
   /* a press, in the text: the cursor goes there */
   if (row < (int32_t)UTEXTEDIT_BODY_TOP_ROW ||
-      row >= (int32_t)(UTEXTEDIT_BODY_TOP_ROW + UTEXTEDIT_BODY_ROWS)) {
+      row >= (int32_t)(UTEXTEDIT_BODY_TOP_ROW + utextedit_body_rows(state))) {
     return;
   }
   uint32_t now = (uint32_t)gemos_ticks_ms();
@@ -514,7 +536,7 @@ static void utextedit_state_pointer(utextedit_state_t *state,
 
   utextedit_state_pointer_cell(state, col, row, 0, &visual_row, &visual_col);
   utextedit_document_move_to_visual(
-      &state->document, UTEXTEDIT_BODY_COLS, visual_row, visual_col,
+      &state->document, utextedit_body_cols(state), visual_row, visual_col,
       (event->modifiers & GEMOS_KEYMOD_SHIFT) != 0U);
   if (twice) {
     utextedit_document_select_word(&state->document);
@@ -624,6 +646,8 @@ void utextedit_state_init(utextedit_state_t *state) {
   state->input_length = 0U;
   state->find[0] = '\0';
   state->viewport_top_row = 0U;
+  state->cols = UTEXTEDIT_START_COLS;
+  state->rows = UTEXTEDIT_START_ROWS;
   state->prompt = UTEXTEDIT_PROMPT_NONE;
   state->next = UTEXTEDIT_NEXT_NONE;
   state->status_error = 0U;
@@ -669,6 +693,10 @@ void utextedit_state_handle_event(utextedit_state_t *state,
       event->type == GEMOS_CONSOLE_EVENT_POINTER_MOVE ||
       event->type == GEMOS_CONSOLE_EVENT_POINTER_RELEASE) {
     utextedit_state_pointer(state, event);
+    return;
+  }
+  if (event->type == GEMOS_CONSOLE_EVENT_RESIZE) {
+    utextedit_state_resize(state, event->key_code, event->character);
     return;
   }
   if (event->type != GEMOS_CONSOLE_EVENT_KEY) {
@@ -723,37 +751,37 @@ void utextedit_state_handle_event(utextedit_state_t *state,
     break;
   case GEMOS_KEY_UP:
     utextedit_state_after_move(
-        state, utextedit_document_move_up(document, UTEXTEDIT_BODY_COLS, 1U,
+        state, utextedit_document_move_up(document, utextedit_body_cols(state), 1U,
                                           extend));
     break;
   case GEMOS_KEY_DOWN:
     utextedit_state_after_move(
-        state, utextedit_document_move_down(document, UTEXTEDIT_BODY_COLS, 1U,
+        state, utextedit_document_move_down(document, utextedit_body_cols(state), 1U,
                                             extend));
     break;
   case GEMOS_KEY_PAGE_UP:
     if (state->viewport_top_row > 0U) {
       state->viewport_top_row =
-          state->viewport_top_row > UTEXTEDIT_BODY_ROWS - 1U
-              ? state->viewport_top_row - (UTEXTEDIT_BODY_ROWS - 1U)
+          state->viewport_top_row > utextedit_body_rows(state) - 1U
+              ? state->viewport_top_row - (utextedit_body_rows(state) - 1U)
               : 0U;
       state->dirty = 1U;
     }
     utextedit_state_after_move(
-        state, utextedit_document_move_up(document, UTEXTEDIT_BODY_COLS,
-                                          UTEXTEDIT_BODY_ROWS - 1U, extend));
+        state, utextedit_document_move_up(document, utextedit_body_cols(state),
+                                          utextedit_body_rows(state) - 1U, extend));
     break;
   case GEMOS_KEY_PAGE_DOWN: {
     uint32_t total =
-        utextedit_document_total_visual_rows(document, UTEXTEDIT_BODY_COLS);
+        utextedit_document_total_visual_rows(document, utextedit_body_cols(state));
 
-    if (state->viewport_top_row + UTEXTEDIT_BODY_ROWS < total) {
-      state->viewport_top_row += UTEXTEDIT_BODY_ROWS - 1U;
+    if (state->viewport_top_row + utextedit_body_rows(state) < total) {
+      state->viewport_top_row += utextedit_body_rows(state) - 1U;
       state->dirty = 1U;
     }
     utextedit_state_after_move(
-        state, utextedit_document_move_down(document, UTEXTEDIT_BODY_COLS,
-                                            UTEXTEDIT_BODY_ROWS - 1U, extend));
+        state, utextedit_document_move_down(document, utextedit_body_cols(state),
+                                            utextedit_body_rows(state) - 1U, extend));
     break;
   }
   case GEMOS_KEY_HOME:

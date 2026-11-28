@@ -11,7 +11,7 @@
 typedef struct {
   uint16_t length;
   uint8_t style;
-  char text[UTERM2_COLS + 1U];
+  char text[UTERM2_LINE_MAX + 1U];
 } term_line_t;
 
 typedef struct {
@@ -20,7 +20,8 @@ typedef struct {
   uint16_t line_count;
   char input[UTERM2_INPUT_MAX];
   uint16_t input_length;
-  uint16_t scroll_offset;
+  uint32_t cols; /* the console's grid */
+  uint32_t rows;
   uint8_t dirty;
   uint8_t should_exit;
   char history[UTERM2_HISTORY_MAX][UTERM2_INPUT_MAX];
@@ -31,6 +32,8 @@ typedef struct {
 } term_model_t;
 
 void term_model_init(term_model_t *model);
+/* The window got a new grid */
+void term_model_resize(term_model_t *model, uint32_t cols, uint32_t rows);
 void term_model_mark_clean(term_model_t *model);
 void term_model_append_text(term_model_t *model, uint8_t style,
                             const char *text);

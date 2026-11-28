@@ -2,6 +2,7 @@
 #define UI_CURSOR_H
 
 #include "../gfx/context.h"
+#include <stdbool.h>
 #include <stdint.h>
 
 /* Global Cursor State - Single Source of Truth */
@@ -15,6 +16,20 @@ extern cursor_state_t cursor;
 
 /* Initialize cursor system */
 void cursor_init(gfx_context_t *ctx);
+
+/* What the pointer looks like: the arrow, or a double arrow over a window
+ * edge or corner that resizes the window. */
+typedef enum {
+  CURSOR_ARROW = 0,
+  CURSOR_RESIZE_H,    /* left or right edge */
+  CURSOR_RESIZE_V,    /* top or bottom edge */
+  CURSOR_RESIZE_NWSE, /* top left or bottom right corner */
+  CURSOR_RESIZE_NESW, /* top right or bottom left corner */
+} cursor_shape_t;
+
+/* The shape drawn from the next frame on; true if it changed, and the
+ * cursor then has to be drawn again. */
+bool cursor_set_shape(cursor_shape_t shape);
 
 /* A full frame takes the cursor along: cursor_frame_begin() draws it into
  * the finished frame in the backbuffer, keeping the scene under it, and

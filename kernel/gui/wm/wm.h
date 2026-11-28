@@ -2,6 +2,7 @@
 #define WM_H
 
 #include "../../include/event.h"
+#include "../../ui/cursor.h"
 #include "../window/window.h"
 
 /* Initialize the Window Manager with the main screen context */
@@ -31,5 +32,13 @@ void wm_damage_app_clients(const struct app *app);
 /* Input */
 // Determine target window for event and dispatch
 void wm_handle_event(event_t *event);
+
+/* The cursor for the pointer at (x, y): a double arrow over an edge or a
+ * corner that resizes a window and while one is resized, else the arrow. */
+cursor_shape_t wm_pointer_shape(int x, int y);
+
+/* A window is dragged by its title bar or resized: the pointer's moves go
+ * to the window manager first, also over the dock. */
+bool wm_grabs_pointer(void);
 
 #endif /* WM_H */

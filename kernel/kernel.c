@@ -451,14 +451,21 @@ void kernel_main(const boot_info_t *loader_info) {
          * the open menu lights up the item under the pointer, and the
          * window manager (a window dragged) and the apps (hover) ask for a
          * frame themselves. */
-        if (!menu_handle_event(&ev)) {
-          if (dock_handle_event(&ev)) {
-            pending_redraw = true;
-          } else {
-            wm_handle_event(&ev);
-          }
-        }
+        bool over_menu = false;
 
+        if (wm_grabs_pointer()) {
+          wm_handle_event(&ev); /* a window dragged or resized, also over the dock */
+        } else if (menu_handle_event(&ev)) {
+          over_menu = true;
+        } else if (dock_handle_event(&ev)) {
+          pending_redraw = true;
+        } else {
+          wm_handle_event(&ev);
+        }
+        /* over a window edge the cursor shows which way it resizes */
+        cursor_set_shape(over_menu ? CURSOR_ARROW
+                                   : wm_pointer_shape(ev.data.mouse.x,
+                                                      ev.data.mouse.y));
         cursor_moved = true;
       } else if (ev.type == EVENT_MOUSE_CLICK ||
                  ev.type == EVENT_MOUSE_RELEASE) {

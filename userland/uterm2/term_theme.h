@@ -11,16 +11,17 @@
 #define UTERM2_FOOTER_HINT "help  echo  clear  exit  pid  ticks"
 #define UTERM2_FOOTER_CLOSE_HINT "Esc close"
 
-#define UTERM2_COLS 80U
-#define UTERM2_ROWS 25U
+/* The window opens with this grid; it can be resized (term_model_t's cols
+ * and rows), and the footer and the prompt are its last two rows. */
+#define UTERM2_START_COLS 80U
+#define UTERM2_START_ROWS 25U
 #define UTERM2_SCROLLBACK_LINES 32U
+#define UTERM2_LINE_MAX 128U /* a longer line is cut; the view wraps lines */
 #define UTERM2_INPUT_MAX 96U
 #define UTERM2_HISTORY_MAX 4U
 
 #define UTERM2_HEADER_ROW 0U
 #define UTERM2_TRANSCRIPT_ROW 2U
-#define UTERM2_FOOTER_ROW (UTERM2_ROWS - 2U)
-#define UTERM2_PROMPT_ROW (UTERM2_ROWS - 1U)
 #define UTERM2_CONTENT_COL GEMOS_APP_LAYOUT_MARGIN_X
 
 #define UTERM2_STATUS_STYLE GEMOS_APP_STYLE_STATUS

@@ -5,16 +5,17 @@
 
 static gemos_hosted_app_t textedit_app;
 static utextedit_state_t textedit_state;
-static gemos_console_cell_t
-    textedit_cells[UTEXTEDIT_ROWS * UTEXTEDIT_COLS];
+static gemos_console_cell_t textedit_cells[GEMOS_CONSOLE_MAX_CELLS];
 
 /* argv[1], when given, is the file to open (the File Explorer passes it). */
 int main(int argc, char **argv) {
   int32_t poll_result;
 
-  /* the mouse places the cursor and selects */
-  if (gemos_hosted_app_open(&textedit_app, UTEXTEDIT_TITLE, UTEXTEDIT_COLS,
-                            UTEXTEDIT_ROWS, GEMOS_CONSOLE_FLAG_POINTER) < 0) {
+  /* the mouse places the cursor and selects; the window can be resized */
+  if (gemos_hosted_app_open(&textedit_app, UTEXTEDIT_TITLE,
+                            UTEXTEDIT_START_COLS, UTEXTEDIT_START_ROWS,
+                            GEMOS_CONSOLE_FLAG_POINTER |
+                                GEMOS_CONSOLE_FLAG_RESIZABLE) < 0) {
     static const char open_failed[] = "UTEXTEDIT failed to open console\n";
     gemos_debug_write(open_failed, sizeof(open_failed) - 1U);
     return 1;

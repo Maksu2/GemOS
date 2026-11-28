@@ -3,6 +3,8 @@
 
 #include "textedit_document.h"
 
+#include "../common/app_theme.h"
+
 #include <gemos/console_abi.h>
 
 #include <stdint.h>
@@ -36,6 +38,8 @@ typedef struct {
   uint32_t input_length;
   char find[UTEXTEDIT_PATH_MAX]; /* the last text searched for */
   uint32_t viewport_top_row;
+  uint32_t cols; /* the console's grid */
+  uint32_t rows;
   utextedit_prompt_t prompt;
   utextedit_next_t next;
   uint8_t status_error;
@@ -47,6 +51,16 @@ typedef struct {
   int32_t last_click_row;
   uint32_t last_click_ms;
 } utextedit_state_t;
+
+/* The text area: what is left of the grid without the margins, the header
+ * (two rows) and the status line and shortcuts (the last two rows) */
+static inline uint32_t utextedit_body_cols(const utextedit_state_t *state) {
+  return state->cols - 2U * GEMOS_APP_LAYOUT_MARGIN_X;
+}
+
+static inline uint32_t utextedit_body_rows(const utextedit_state_t *state) {
+  return state->rows - 4U;
+}
 
 void utextedit_state_init(utextedit_state_t *state);
 /* The file the editor was started with (argv[1]). A file that does not
