@@ -20,6 +20,9 @@ void serial_init(void);
 /* Write a single character */
 void serial_putc(char c);
 
+/* Also hand every character to this (kernel/ui/textcon.c) */
+void serial_set_mirror(void (*mirror)(char c));
+
 /* Write a null-terminated string */
 void serial_print(const char *str);
 

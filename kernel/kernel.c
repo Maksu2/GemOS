@@ -9,6 +9,7 @@
 #include "../apps/versions/versions.h"
 #include "pkg/package.h"
 #include "setup/setup.h"
+#include "ui/textcon.h"
 #include "../drivers/ata.h"
 #include "console.h"
 #include "fpu.h"
@@ -166,12 +167,13 @@ void kernel_request_shutdown(void) { shutdown_requested = true; }
 /* The finished frame from the backbuffer to the screen */
 static void present_frame(void *backbuffer, void *vbe_buffer,
                           uint32_t buffer_size, int use_page_flip) {
+  (void)buffer_size;
   if (use_page_flip) {
     /* BGA: copy to the invisible back page, then flip atomically */
-    memcpy(vbe_get_back_page(), backbuffer, buffer_size);
+    vbe_put_screen(vbe_get_back_page(), backbuffer, screen_ctx.pitch);
     vbe_flip();
   } else {
-    memcpy(vbe_buffer, backbuffer, buffer_size);
+    vbe_put_screen(vbe_buffer, backbuffer, screen_ctx.pitch);
   }
 }
 
@@ -263,6 +265,7 @@ void kernel_main(const boot_info_t *loader_info) {
       __asm__ volatile("cli; hlt");
   }
   memcpy(&boot_info, loader_info, sizeof(boot_info));
+  textcon_init(); /* the log on the screen too, until the desktop */
   boot_info_log();
 
   gdt_init();
@@ -353,7 +356,9 @@ void kernel_main(const boot_info_t *loader_info) {
   /* DOUBLE BUFFERING SETUP */
   uint32_t screen_width = vbe_get_width();
   uint32_t screen_height = vbe_get_height();
-  uint32_t screen_pitch = vbe_get_pitch();
+  /* The backbuffer is always 32 bits a pixel; drivers/vbe.c converts it
+   * for a 24- or 16-bit screen on the way out. */
+  uint32_t screen_pitch = screen_width * 4U;
   uint32_t buffer_size = screen_height * screen_pitch;
 
   /* Allocate Backbuffer (needed for rendering even with page flip) */
@@ -383,7 +388,7 @@ void kernel_main(const boot_info_t *loader_info) {
 
   /* Initialize Context with BACKBUFFER */
   gfx_init_context(&screen_ctx, (uint32_t *)backbuffer, screen_width,
-                   screen_height, screen_pitch, vbe_get_bpp());
+                   screen_height, screen_pitch, 32);
 
   /* Clear screen to Desktop Color immediately */
   desktop_draw(&screen_ctx);
@@ -454,6 +459,10 @@ void kernel_main(const boot_info_t *loader_info) {
 #ifdef GEMOS_SELFTEST
   selftest_start();
 #endif
+
+  /* The desktop's first frame replaces the boot log on the screen; only a
+   * panic brings it back */
+  textcon_stop();
 
   /* Main kernel loop */
   event_t ev;
@@ -596,8 +605,8 @@ void kernel_main(const boot_info_t *loader_info) {
         }
         gfx_set_bound(&screen_ctx, NULL);
         for (int i = 0; i < count; ++i) {
-          gfx_copy_rect(&screen_ctx, screen, (const uint32_t *)backbuffer,
-                        parts[i]);
+          vbe_put_rect(screen, (const uint32_t *)backbuffer, screen_ctx.pitch,
+                       parts[i].x, parts[i].y, parts[i].w, parts[i].h);
         }
         cursor_move_on(screen);
         frames_partial++;

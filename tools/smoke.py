@@ -147,11 +147,20 @@ MATRIX = [
       r"\[GemFS\] Mounted GemFS v3 on [^\n]*\(partition from sector 8192\)",
       r"\[PROC\] Programs on GemFS: 4 seeded, 0 up to date"]),
     ("32M", ["--memory", "32"], [r"\[MEM\] Heap 0x"]),
+    # the CPU class of the Toshiba GemOS is meant for: no CMOV, no FXSR
+    ("pentium", ["--cpu", "pentium"],
+     [r"\[FPU\] Per-task state with FNSAVE"]),
     ("64M", ["--memory", "64"], [r"\[MEM\] Heap 0x"]),
     ("256M", ["--memory", "256"], [r"not used above 32 MB"]),
     ("no-data-disk", ["--no-data-disk", "--expect-unchanged", "data"],
      [r"\[GemFS\] [^\n]*: no GemFS partition, not mounted",
       r"\[GemFS\] No GemFS disk", r"No file system: programs run"]),
+    # 2 MB of VRAM, as on the Toshiba: 800x600 in 32 bits
+    ("vga-2M", ["--vga-mem", "2", "--resolution", "800x600"],
+     [r"Resolution: 800x600x32"]),
+    # 1 MB: 800x600 only fits in 16 bits (r5g6b5), converted on the way out
+    ("vga-1M", ["--vga-mem", "1", "--resolution", "800x600", "--bpp", "16"],
+     [r"Resolution: 800x600x16"]),
     ("vga-4M", ["--vga-mem", "4", "--resolution", "1280x800"],
      [r"Resolution: 1280x800x32", r"page flip unavailable, using memcpy"]),
     ("unsigned-disk", ["--data-disk", "unsigned", "--expect-unchanged", "data"],
@@ -272,8 +281,7 @@ class Window:
         """The columns of a console row whose cell differs from the background."""
         def inked(col):
             area = image.logical_area(self.console_cell(row, col))
-            return any(area[i:i + 3] != bytes(DESKTOP_RGB)
-                       for i in range(0, len(area), 3))
+            return not all_color(area, DESKTOP_RGB)
         return [col for col in cols if inked(col)]
 
     def console_rows(self, first, last):
@@ -325,6 +333,9 @@ LOG_VIEWER_MENU = (MENU_APPS, menu_item(130, 2))  # Apps -> Log Viewer
 
 
 EXPLORER_ROW_HEIGHT = 24
+
+# kernel/ui/textcon.c: the background of the panic screen
+PANIC_RGB = (0x8B, 0x2E, 0x1F)
 
 # --install: the empty disk GemOS Setup installs to
 INSTALL_DISK_SIZE = 64 * 1024 * 1024
@@ -666,6 +677,45 @@ def write_png(path, width, height, pixels):
         f.write(chunk(b"IEND", b""))
 
 
+# --bpp 16: the screen keeps 5 bits of red and blue and 6 of green, so
+# colours compare after the same rounding (drivers/vbe.c drops the low bits)
+COLOR_BITS = (8, 8, 8)
+
+
+def rounded(color):
+    return tuple(c >> (8 - bits) for c, bits in zip(color, COLOR_BITS))
+
+
+def all_color(data, color):
+    """Every pixel of raw screendump bytes has this colour (at the depth)."""
+    if COLOR_BITS == (8, 8, 8):
+        return data == bytes(color) * (len(data) // 3)
+    want = rounded(color)
+    return all(rounded(data[i:i + 3]) == want for i in range(0, len(data), 3))
+
+
+def has_color(data, color):
+    """Some pixel of raw screendump bytes has this colour (at the depth)."""
+    if COLOR_BITS == (8, 8, 8):
+        return bytes(color) in data
+    want = rounded(color)
+    return any(rounded(data[i:i + 3]) == want for i in range(0, len(data), 3))
+
+
+class Rgb(tuple):
+    """A pixel colour; == compares at the screen's colour depth."""
+
+    def __eq__(self, other):
+        if isinstance(other, tuple) and len(other) == 3:
+            return rounded(self) == rounded(other)
+        return tuple.__eq__(self, other)
+
+    def __ne__(self, other):
+        return not self.__eq__(other)
+
+    __hash__ = tuple.__hash__
+
+
 class Image:
     def __init__(self, width, height, pixels):
         self.width = width
@@ -674,7 +724,7 @@ class Image:
 
     def rgb(self, x, y):
         i = (y * self.width + x) * 3
-        return tuple(self.pixels[i:i + 3])
+        return Rgb(self.pixels[i:i + 3])
 
     def logical_rgb(self, point):
         return self.rgb(point[0] * UI_SCALE, point[1] * UI_SCALE)
@@ -1278,7 +1328,7 @@ class Smoke:
             row = image.pixels[y * stride:(y + 1) * stride]
             if y0 <= y < y1:
                 row = row[:x0 * 3] + row[x1 * 3:]
-            if row != bytes(DESKTOP_RGB) * (len(row) // 3):
+            if not all_color(row, DESKTOP_RGB):
                 bad.append(y // s)
         self.check(not bad, "frames: no trace of the cursor on the wallpaper",
                    "cursor-moved.png, %s" % (
@@ -2475,7 +2525,7 @@ class Smoke:
         issue, _ = self.watch_screen(
             "explorer-last-page",
             lambda image: None if image.logical_rgb((rail + 1, bottom - 12)) == FRAME_RGB
-            and bytes(INK_RGB) in image.logical_area(icon)
+            and has_color(image.logical_area(icon), INK_RGB)
             else "the last page has not appeared",
             self.args.app_timeout,
         )
@@ -2607,7 +2657,7 @@ class Smoke:
         _, y = explorer_entry(window, 1)  # Home initially contained only Work.
         icon = (window.x + 11, y - 8, window.x + 29, y + 8)
         self.explorer_screen("created-row", "the new folder appears without input",
-                             lambda image: bytes(INK_RGB) in image.logical_area(icon))
+                             lambda image: has_color(image.logical_area(icon), INK_RGB))
 
         self.explorer_context_action(explorer_entry(window, 0), 4, 1, "context-folder")
         self.explorer_name_screen(window, "rename-folder", "right-click Rename prefills the folder name",
@@ -2619,7 +2669,7 @@ class Smoke:
         y = explorer_list_y(window)
         first_icon = (window.x + 11, y + 4, window.x + 29, y + 20)
         self.explorer_screen("renamed-row", "the renamed folder appears without input",
-                             lambda image: bytes(INK_RGB) in image.logical_area(first_icon))
+                             lambda image: has_color(image.logical_area(first_icon), INK_RGB))
         self.explorer_enter_work(window)
         self.explorer_context_action(explorer_entry(window, 0), 4, 1, "context-file")
         self.explorer_name_screen(window, "rename-file", "right-click Rename prefills the file name",
@@ -2838,6 +2888,24 @@ class Smoke:
                    "guard page named, registers dumped" if panic else
                    "no double fault panic naming the guard page")
         self.check(self.qemu.poll() is None, "QEMU still running at the end")
+        if panic:
+            # kernel/ui/textcon.c: the panic on a red screen, in the VGA
+            # BIOS font, for a machine without a serial cable
+            shot = "panic" if boot == 1 else "panic-boot2"
+
+            def problem(image):
+                corner = image.rgb(SCREEN_SIZE[0] - 2, SCREEN_SIZE[1] - 2)
+                if corner != PANIC_RGB:
+                    return "corner pixel is #%02x%02x%02x" % corner
+                top = image.logical_area((0, 0, 200, 16))
+                if not has_color(top, (255, 255, 255)):
+                    return "no text in the first line"
+                return None
+
+            issue, _ = self.watch_screen(shot, problem, WINDOW_TIMEOUT)
+            self.check(issue is None, label + ": the panic is on the screen, "
+                       "white on red", "%s.png%s" % (shot, ", " + issue
+                                                    if issue else ""))
 
     def check_between_boots(self):
         """What the first self-test boot left on the GemFS disk, read on the
@@ -3218,12 +3286,16 @@ def main():
     parser.add_argument("--cpu", help="QEMU CPU model and feature flags")
     parser.add_argument("--resolution", default="1920x1080",
                         help="screen size the kernel should pick")
+    parser.add_argument("--bpp", type=int, choices=(16, 24, 32), default=32,
+                        help="colour depth the kernel should pick: colours "
+                        "compare at that depth")
     parser.add_argument("--expect-log", action="append", default=[],
                         metavar="REGEX", help="must match the serial log")
     args = parser.parse_args()
     if args.matrix:
         return run_matrix(args)
     set_resolution(*(int(v) for v in args.resolution.split("x")))
+    globals()["COLOR_BITS"] = (5, 6, 5) if args.bpp == 16 else (8, 8, 8)
 
     def on_signal(signum, _frame):
         raise SmokeError("interrupted by signal %d" % signum)

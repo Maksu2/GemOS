@@ -23,6 +23,7 @@
 #   make debug  - same as run, paused, with a GDB stub on :1234
 #   make selftest - build build/selftest/gemos.img, the kernel self-test
 #                 (kernel/selftest.c; run it with tools/smoke.sh --selftest)
+#   make check-cpu - the kernel and programs run on Pentium-class CPUs
 #   make clean  - remove build/
 #   make info   - show the toolchain and the object list
 #
@@ -68,6 +69,8 @@ CFLAGS += -Wall -Wextra -Werror
 CFLAGS += -O2 -g
 CFLAGS += -I. -Iinclude
 CFLAGS += -mno-sse -mno-sse2 -mno-mmx
+# Pentium-class code: K6, K6-2 and Pentium MMX have no CMOV or long NOPs
+CFLAGS += -march=i586
 USERLAND_CFLAGS := $(filter-out -g -O2,$(CFLAGS)) -Os
 
 # GemOS version: in the kernel header (kernel/entry.S) and the system package
@@ -123,7 +126,7 @@ KERNEL_C_SOURCES := kernel/kernel.c kernel/console.c kernel/gdt.c kernel/idt.c \
                     kernel/gui/desktop.c kernel/gui/user_draw.c kernel/gui/window/window.c \
                     kernel/gui/wm/wm.c kernel/gui/topbar/topbar.c \
                     kernel/ui/ui_scale.c kernel/ui/menu.c kernel/ui/dock/dock.c \
-                    kernel/ui/cursor.c kernel/ui/focus.c \
+                    kernel/ui/cursor.c kernel/ui/focus.c kernel/ui/textcon.c \
                     kernel/app/app_manager.c apps/testapp/testapp.c \
                     apps/about/uabout_launcher.c \
                     apps/terminal/terminal.c apps/terminal/uterm_launcher.c \
@@ -153,7 +156,7 @@ LIB_SOURCES := lib/string.c
 # state of the interrupted task is not saved on interrupt entry.
 IRQ_PATH_SOURCES := kernel/isr.c kernel/scheduler.c kernel/event.c \
                     drivers/pit.c drivers/pic.c drivers/keyboard.c \
-                    drivers/mouse.c drivers/serial.c
+                    drivers/mouse.c drivers/serial.c kernel/ui/textcon.c
 
 # Userland programs embedded into the kernel image
 USER_CRT0_SOURCE := $(USERLAND_DIR)/crt0.S
@@ -224,7 +227,7 @@ $(call obj,kernel/entry.S): VERSION
 # Targets
 # =============================================================================
 
-.PHONY: all clean run run-setup debug info selftest rust run-rust test-rust
+.PHONY: all clean run run-setup debug info selftest rust run-rust test-rust check-cpu
 
 # Keep intermediate files (e.g. build/uterm_image.bin) instead of deleting them
 .SECONDARY:
@@ -490,6 +493,13 @@ run: $(DISK_IMAGE)
 debug: $(DISK_IMAGE)
 	$(QEMU) -drive file=$(DISK_IMAGE),if=ide,index=0,format=raw -boot c \
 	  $(FLOPPY_DRIVE) -serial stdio -m 128M -S -s
+
+# The kernel and every program in the image run on a Pentium-class CPU:
+# no CMOV, FCMOV, FCOMI or long NOPs (tools/check-i586)
+check-cpu: $(KERNEL_ELF) $(BUILD_DIR)/usrsmoke.elf $(BUILD_DIR)/uterm.elf \
+           $(BUILD_DIR)/about.elf $(BUILD_DIR)/utextedit.elf \
+           $(BUILD_DIR)/explorer.elf $(BUILD_DIR)/versions.elf $(BUILD_DIR)/setup.elf
+	tools/check-i586 $^
 
 # Self-test image: the same build with SELFTEST=1 in build/selftest/
 selftest:

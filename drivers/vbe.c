@@ -11,6 +11,7 @@
 
 #include "vbe.h"
 #include <io.h>
+#include <string.h>
 
 /* Framebuffer state */
 static uint32_t *fb_addr = 0;
@@ -111,6 +112,49 @@ void vbe_flip(void) {
 int vbe_has_page_flip(void) { return bga_flip_enabled; }
 
 /* Getters */
+void vbe_put_rect(void *page, const uint32_t *src, uint32_t src_pitch, int x,
+                  int y, int w, int h) {
+  uint8_t *dst_row = (uint8_t *)page + (uint32_t)y * fb_pitch;
+  const uint8_t *src_row =
+      (const uint8_t *)src + (uint32_t)y * src_pitch + (uint32_t)x * 4U;
+
+  if (w <= 0 || h <= 0) {
+    return;
+  }
+  for (int row = 0; row < h; ++row) {
+    const uint32_t *in = (const uint32_t *)src_row;
+
+    if (fb_bpp == 32) {
+      memcpy(dst_row + (uint32_t)x * 4U, in, (size_t)w * 4U);
+    } else if (fb_bpp == 24) {
+      uint8_t *out = dst_row + (uint32_t)x * 3U;
+      for (int i = 0; i < w; ++i, out += 3) {
+        uint32_t p = in[i];
+        out[0] = (uint8_t)p;         /* blue */
+        out[1] = (uint8_t)(p >> 8);  /* green */
+        out[2] = (uint8_t)(p >> 16); /* red */
+      }
+    } else if (fb_bpp == 16) {
+      uint16_t *out = (uint16_t *)(dst_row + (uint32_t)x * 2U);
+      for (int i = 0; i < w; ++i) {
+        uint32_t p = in[i];
+        out[i] = (uint16_t)(((p >> 8) & 0xF800U) | ((p >> 5) & 0x07E0U) |
+                            ((p >> 3) & 0x001FU));
+      }
+    }
+    dst_row += fb_pitch;
+    src_row += src_pitch;
+  }
+}
+
+void vbe_put_screen(void *page, const uint32_t *src, uint32_t src_pitch) {
+  if (fb_bpp == 32 && src_pitch == fb_pitch) {
+    memcpy(page, src, (size_t)fb_pitch * fb_height);
+  } else {
+    vbe_put_rect(page, src, src_pitch, 0, 0, fb_width, fb_height);
+  }
+}
+
 uint16_t vbe_get_width(void) { return fb_width; }
 uint16_t vbe_get_height(void) { return fb_height; }
 uint8_t vbe_get_bpp(void) { return fb_bpp; }

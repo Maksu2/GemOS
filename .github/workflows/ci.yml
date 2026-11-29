@@ -35,6 +35,10 @@ jobs:
           make info
           make -j"$(nproc)" all 2>&1 | tee build/ci/build.log
 
+      # K6-2 and Pentium MMX: no CMOV, FCMOV, FCOMI or long NOPs
+      - name: Pentium-class code
+        run: make check-cpu
+
       - name: Smoke test
         shell: bash
         run: tools/smoke.sh --no-build 2>&1 | tee build/ci/smoke.log
@@ -299,7 +303,7 @@ jobs:
   matrix:
     name: make all + QEMU boot matrix
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
 

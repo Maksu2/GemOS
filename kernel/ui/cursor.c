@@ -1,4 +1,5 @@
 #include "cursor.h"
+#include "../../drivers/vbe.h"
 #include "../gfx/primitives.h"
 #include "../include/irq.h"
 #include "ui_scale.h"
@@ -187,16 +188,19 @@ void cursor_frame_end(void) {
 }
 
 void cursor_move_on(uint32_t *screen) {
-  int cx;
-  int cy;
-
   if (!cursor_ctx)
     return;
   if (shown.w > 0) {
-    /* the old arrow */
-    gfx_copy_rect(cursor_ctx, screen, cursor_ctx->framebuffer, shown);
+    /* the old arrow: that part of the frame again */
+    vbe_put_rect(screen, cursor_ctx->framebuffer, cursor_ctx->pitch, shown.x,
+                 shown.y, shown.w, shown.h);
   }
-  cursor_position(&cx, &cy);
-  paint(screen, cx, cy);
-  shown = cursor_rect_at(cx, cy);
+  /* the arrow into the backbuffer for a moment, that rectangle to the
+   * screen in its format, and the backbuffer back as it was */
+  cursor_frame_begin();
+  if (shown.w > 0) {
+    vbe_put_rect(screen, cursor_ctx->framebuffer, cursor_ctx->pitch, shown.x,
+                 shown.y, shown.w, shown.h);
+  }
+  cursor_frame_end();
 }

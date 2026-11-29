@@ -37,7 +37,7 @@
 # Environment:
 #   QEMU           emulator binary (default: qemu-system-i386)
 #   SMOKE_TIMEOUT  hard limit for the QEMU part in seconds
-#                  (default: 600, with --stress or --matrix 1800)
+#                  (default: 600, with --stress 1800, with --matrix 2700)
 #   SMOKE_OUT      artifacts directory (default: build/smoke, build/stress,
 #                  build/matrix, build/selftest-run, build/editor, build/explorer,
 #                  build/packages, build/install)
@@ -86,7 +86,7 @@ if [ "$selftest" -eq 1 ]; then
   target=selftest
 elif [ "$matrix" -eq 1 ]; then
   out="${SMOKE_OUT:-$root/build/matrix}"
-  limit="${SMOKE_TIMEOUT:-1800}"
+  limit="${SMOKE_TIMEOUT:-2700}"
 elif [ "$editor" -eq 1 ]; then
   out="${SMOKE_OUT:-$root/build/editor}"
   limit="${SMOKE_TIMEOUT:-600}"

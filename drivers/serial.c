@@ -6,6 +6,8 @@
 
 #include "serial.h"
 
+#include <stddef.h>
+
 /* Port offsets */
 #define DATA_REG 0        /* Data register (read/write) */
 #define INT_ENABLE_REG 1  /* Interrupt enable register */
@@ -128,11 +130,18 @@ static void serial_wait_tx_ready(void) {
   }
 }
 
+static void (*serial_mirror)(char c);
+
+void serial_set_mirror(void (*mirror)(char c)) { serial_mirror = mirror; }
+
 /* Write a single character */
 void serial_putc(char c) {
   serial_wait_tx_ready();
   outb(COM1 + DATA_REG, c);
   klog_putc(c); /* Also store in ring buffer */
+  if (serial_mirror != NULL) {
+    serial_mirror(c); /* the text console on the screen */
+  }
 }
 
 /* Wait until the last byte has left the UART (a missing UART reads 0xFF,

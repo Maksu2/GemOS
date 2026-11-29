@@ -61,14 +61,28 @@ stage2_start:
     mov si, msg_kernel_ok
     call print_string
     
-    ; Step 4: Set up VBE graphics mode
+    ; Step 4: the VGA BIOS 8x16 font, for the kernel's text console
+    ; (INT 10h AX=1130h BH=06h: ES:BP, CX = bytes per character)
+    push bp
+    mov ax, 0x1130
+    mov bh, 0x06
+    int 0x10
+    xor eax, eax
+    mov ax, es
+    shl eax, 4
+    movzx ebx, bp
+    add eax, ebx                ; 0 if the BIOS has none
+    mov [bi_font_8x16], eax
+    pop bp
+
+    ; Step 5: Set up VBE graphics mode
     xor ax, ax
     mov es, ax                  ; Reset ES for VBE calls (ES:DI)
     call setup_vbe
     mov si, msg_vbe_ok
     call print_string
     
-    ; Step 5: Switch to Protected Mode
+    ; Step 6: Switch to Protected Mode
     cli                         ; Disable interrupts
     lgdt [gdt_descriptor]       ; Load GDT
     
@@ -248,7 +262,11 @@ get_memory_map:
 
 ; =============================================================================
 ; VBE Graphics Mode Setup: the best mode from vbe_preferred that the card
-; offers with 32 bpp and a linear framebuffer
+; offers with a linear framebuffer and direct colour in one of the layouts
+; the kernel draws (drivers/vbe.c): 32 bpp (x8r8g8b8), 24 bpp (r8g8b8) or
+; 16 bpp (r5g6b5). Any 32-bit mode beats any 24-bit one, which beats any
+; 16-bit one; within a depth, the order of vbe_preferred decides. A 2 MB
+; card of the late 90s gets 800x600 in 32 bits, or 24, or 16.
 ; =============================================================================
 setup_vbe:
     mov dword [vbe_info], 'VBE2'    ; ask for the VBE 2.0+ info block
@@ -259,7 +277,7 @@ setup_vbe:
     jne .vbe_error
 
     mov word [vbe_best_mode], 0xFFFF
-    mov byte [vbe_best_rank], VBE_PREFERRED_COUNT
+    mov byte [vbe_best_rank], VBE_PREFERRED_COUNT * 3
 
     ; Offset 14: DWORD VideoModePtr (Far Pointer: Offset:Segment)
     mov si, [vbe_info + 14]
@@ -289,16 +307,43 @@ setup_vbe:
     and ax, 0x0081
     cmp ax, 0x0081
     jne .next_mode
-    ; Offset 25: BitsPerPixel
+    ; Offset 27: MemoryModel 6 = direct colour
+    cmp byte [vbe_mode_info + 27], 6
+    jne .next_mode
+    ; Offset 25: BitsPerPixel; offsets 31-36: red, green, blue mask size
+    ; and position. BL = the first rank of this depth.
+    mov si, vbe_layout_32
+    xor bl, bl
     cmp byte [vbe_mode_info + 25], 32
+    je .layout
+    mov si, vbe_layout_24
+    mov bl, VBE_PREFERRED_COUNT
+    cmp byte [vbe_mode_info + 25], 24
+    je .layout
+    mov si, vbe_layout_16
+    mov bl, VBE_PREFERRED_COUNT * 2
+    cmp byte [vbe_mode_info + 25], 16
+    jne .next_mode
+.layout:
+    push cx
+    push di
+    mov di, vbe_mode_info + 31
+    mov cx, 6
+    cld
+    repe cmpsb
+    pop di
+    pop cx
     jne .next_mode
 
-    ; Offsets 18/20: XResolution/YResolution. Rank = position in the list.
+    ; Offsets 18/20: XResolution/YResolution. Rank = first rank of the
+    ; depth + position in the list.
     mov ax, [vbe_mode_info + 18]
     mov dx, [vbe_mode_info + 20]
-    xor bx, bx
+    xor bh, bh
     mov di, vbe_preferred
 .rank_loop:
+    cmp di, vbe_preferred_end
+    jae .next_mode                  ; not a resolution in the list
     cmp bl, [vbe_best_rank]
     jae .next_mode                  ; no better than the best so far
     cmp ax, [di]
@@ -683,7 +728,13 @@ vbe_preferred:
     dw 1280, 720
     dw 1024, 768
     dw 800, 600
+vbe_preferred_end:
 VBE_PREFERRED_COUNT equ ($ - vbe_preferred) / 4
+
+; Red, green, blue: mask size and position (ModeInfoBlock offsets 31-36)
+vbe_layout_32:      db 8, 16, 8, 8, 8, 0
+vbe_layout_24:      db 8, 16, 8, 8, 8, 0
+vbe_layout_16:      db 5, 11, 6, 5, 5, 0
 
 vbe_list_seg:       dw 0
 vbe_best_mode:      dw 0
@@ -710,6 +761,7 @@ bi_vbe_mode:        dd 0            ; VBE mode number that was set
 bi_e820_count:      dd 0
 bi_e820:            times BOOT_INFO_E820_MAX * 24 db 0
 bi_vbe_mode_info:   times 256 db 0  ; ModeInfoBlock of bi_vbe_mode
+bi_font_8x16:       dd 0            ; VGA BIOS 8x16 font (linear), 0 = none
 
 ; Pad Stage 2 to fill allocated sectors
 times (STAGE2_SECTORS * 512) - ($ - $$) db 0

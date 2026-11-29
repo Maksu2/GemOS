@@ -8,7 +8,10 @@
 #define PAGE_TABLE_INDEX(addr) (((addr) >> 12) & 0x3FFU)
 #define PAGE_ALIGN_DOWN(value) ((value) & ~(PAGE_SIZE - 1U))
 #define PAGE_ALIGN_UP(value) (((value) + PAGE_SIZE - 1U) & ~(PAGE_SIZE - 1U))
-#define PAGING_STATIC_KERNEL_TABLES 12U
+/* 8 tables: RAM 0-32 MB; 5: the framebuffer, at least 16 MB from its start
+ * (two 1920x1080 pages for BGA page flipping are 15.8 MB) */
+#define PAGING_FRAMEBUFFER_TABLES 5U
+#define PAGING_STATIC_KERNEL_TABLES (8U + PAGING_FRAMEBUFFER_TABLES)
 #define PAGING_FRAME_POOL_MAX_PAGES \
   (PAGING_SHARED_KERNEL_END / PAGE_SIZE)
 
@@ -118,7 +121,11 @@ static void paging_install_static_kernel_table(uint32_t directory_index,
 static void paging_build_static_kernel_tables(void) {
   uint32_t physical_address = 0;
   uintptr_t framebuffer_start = (uintptr_t)vbe_get_framebuffer();
-  uintptr_t framebuffer_page = PAGE_ALIGN_DOWN(framebuffer_start);
+  /* The framebuffer is mapped 1:1 in whole page tables (4 MB each) from
+   * the 4 MB line below it: a table at directory index D covers D * 4 MB,
+   * so its entries must start there, wherever in those 4 MB the card put
+   * the framebuffer (QEMU with 1 MB of VRAM: 0xFEA00000). */
+  uintptr_t framebuffer_page = framebuffer_start & ~(uintptr_t)0x3FFFFFU;
 
   memset(&kernel_page_directory, 0, sizeof(kernel_page_directory));
   memset(&kernel_page_tables, 0, sizeof(kernel_page_tables));
@@ -134,8 +141,13 @@ static void paging_build_static_kernel_tables(void) {
     paging_install_static_kernel_table(directory_index, table);
   }
 
-  for (uint32_t table_index = 0; table_index < 4U; ++table_index) {
+  for (uint32_t table_index = 0; table_index < PAGING_FRAMEBUFFER_TABLES;
+       ++table_index) {
     page_table_t *table = &kernel_page_tables[8U + table_index];
+
+    if (framebuffer_page + table_index * 0x400000U < framebuffer_page) {
+      break; /* past 4 GB: the card's last 4 MB */
+    }
     uint32_t directory_index =
         PAGE_DIRECTORY_INDEX((uint32_t)(framebuffer_page + table_index * 0x400000U));
 

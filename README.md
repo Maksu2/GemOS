@@ -36,6 +36,10 @@ The first start makes the system disk, `gemos.img`, which holds GemOS and your f
 
 Launchers before 0.3.0 kept files in a separate `data.img`; 0.3.0 does not read it.
 
+### Real hardware
+
+GemOS targets Pentium-class PCs from the late 1990s (code for i586: Pentium, Pentium MMX, K6, K6-2) with a VESA 2.0 card that offers 800x600 or more in 32, 24 or 16 bits. While it starts, the kernel log runs on the screen; a kernel panic shows its reason and registers on a red screen. It has not run on a real machine yet; [docs/INSTALL.md](docs/INSTALL.md) describes how to put it on one, with a CompactFlash card or the install floppy.
+
 ### Install from a floppy
 
 `GemOS-*-install.img` is the install floppy. Started from it, GemOS opens **GemOS Setup**: choose an empty disk, confirm, and Setup copies the boot loader and the kernel to it and makes the rest of the disk GemFS; then take the floppy out and restart. In QEMU: `qemu-system-i386 -m 128M -boot order=ca -drive file=disk.img,if=ide,format=raw -drive file=GemOS-0.3.0-install.img,if=floppy,format=raw` with an empty `disk.img` of 16 MB or more. [docs/INSTALL.md](docs/INSTALL.md)

@@ -29,6 +29,7 @@ typedef struct {
   uint32_t e820_count;
   e820_entry_t e820[BOOT_INFO_E820_MAX];
   uint8_t vbe_mode_info[256]; /* VBE ModeInfoBlock of vbe_mode */
+  uint32_t font_8x16;         /* VGA BIOS 8x16 font, linear; 0 = none */
 } __attribute__((packed)) boot_info_t;
 
 /* The kernel's copy */

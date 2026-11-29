@@ -64,9 +64,41 @@ qemu-system-i386 -m 128M -boot order=ca \
 `tools/smoke.sh --install` does all of this headless and checks the disk on
 the host.
 
+## On a real computer
+
+GemOS is built for Pentium-class CPUs (i586: Pentium, Pentium MMX, K6,
+K6-2; `make check-cpu` keeps CMOV and other i686 instructions out) and a
+VESA 2.0 card with a linear framebuffer in 32, 24 or 16 bits at 800x600 or
+more. Two ways onto a machine such as a Toshiba Satellite 2060CDS (K6-2,
+S3 ViRGE/MX with 2 MB, 800x600):
+
+- **A spare disk, no floppy:** write the system disk straight to a
+  CompactFlash card (an IDE adapter in place of the hard disk) or to a
+  second hard disk, from another computer:
+
+  ```bash
+  diskutil list                        # macOS: find the card, /dev/diskN
+  diskutil unmountDisk /dev/diskN
+  sudo dd if=build/gemos.img of=/dev/rdiskN bs=1m
+  ```
+
+  The old disk, with its system, stays untouched in a drawer. GemFS is
+  then 12 MB; installing from the floppy onto the card gives it the whole
+  card instead.
+- **The install floppy:** a 3.5" HD (1.44 MB) disk, written the same way
+  (`dd if=GemOS-0.3.0-install.img of=/dev/rdiskN bs=512` with a USB floppy
+  drive). Setup erases the disk it installs to.
+
+What to expect: while GemOS starts, its log runs on the screen in the VGA
+BIOS font, and the desktop replaces it. If the kernel stops, the screen
+turns red with the reason and the registers (`kernel/ui/textcon.c`); a
+photo of it is enough to find the cause. A serial cable on COM1 (115200
+baud, 8N1) gives the whole log. Shutdown halts with "It is now safe to turn
+off the computer" where there is no ACPI to turn the machine off.
+
 ## Not yet
 
-- Real computers: GemOS has not been tried on one (see AGENTS.md).
+- GemOS has not run on a real computer yet.
 - A kernel larger than the floppy (about 1.4 MB) needs a second floppy or
   compression.
 - GemOS takes the whole disk; sharing it with another system (a boot
