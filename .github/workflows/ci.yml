@@ -50,8 +50,8 @@ jobs:
         shell: bash
         run: tools/smoke.sh --no-build --editor 2>&1 | tee build/ci/editor.log
 
-      # Version Manager: a new kernel and an app from a FAT12 floppy, a
-      # damaged package refused, then a restart into the new kernel
+      # Version Manager: a new kernel and an app from a CD, a damaged
+      # package on a FAT12 floppy refused, then a restart into the new kernel
       - name: Package test
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: bash
@@ -64,6 +64,14 @@ jobs:
         shell: bash
         run: tools/smoke.sh --no-build --install 2>&1 | tee build/ci/install.log
 
+      # The same from the install CD on a PC like the Toshiba Satellite
+      # 2060CDS (Pentium-class CPU, 160 MB, 2 MB VRAM): the CD drive opens
+      # after the install, Version Manager reads the CD at the next start
+      - name: Install from CD test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        run: tools/smoke.sh --no-build --install-cd 2>&1 | tee build/ci/install-cd.log
+
       - name: Preserve the tested boot image
         uses: actions/upload-artifact@v4
         with:
@@ -72,6 +80,7 @@ jobs:
             build/gemos.img
             build/update.img
             build/install.img
+            build/gemos.iso
           if-no-files-found: error
           retention-days: 1
 
@@ -94,6 +103,9 @@ jobs:
             build/install/*.png
             build/install/*.log
             build/install/*.txt
+            build/install-cd/*.png
+            build/install-cd/*.log
+            build/install-cd/*.txt
           if-no-files-found: ignore
 
   qemu-packages:
@@ -108,11 +120,6 @@ jobs:
           name: tested-qemu-image
           path: build/release-input
 
-      - name: Install ISO builder
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends genisoimage
-
       - name: Package the tested image
         shell: bash
         run: |
@@ -122,7 +129,8 @@ jobs:
           fi
           python3 tools/package_qemu.py --image build/release-input/gemos.img \
             --floppy build/release-input/update.img \
-            --install build/release-input/install.img --version "$version"
+            --install build/release-input/install.img \
+            --cd build/release-input/gemos.iso --version "$version"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -180,13 +188,13 @@ jobs:
       - name: Start the packaged launcher and check its saved data
         run: python tools/test_qemu_package.py
 
-      - name: Boot the packaged ISO and test Explorer
+      - name: Install GemOS from the packaged CD
         if: runner.os == 'Linux'
         shell: bash
         run: |
           iso=(build/release/*.iso)
-          python tools/smoke.py --boot cdrom --image "${iso[0]}" --out build/iso-smoke \
-            --explorer --expect-unchanged boot
+          python tools/smoke.py --install --boot cdrom --image "${iso[0]}" \
+            --out build/iso-smoke
 
       - name: Upload package test logs
         if: always()
@@ -433,7 +441,7 @@ jobs:
               'Explorer (both modes)' "$EXPLORER_RESULT" \
               'Boot matrix' "$MATRIX_RESULT" \
               'Kernel self-test' "$SELFTEST_RESULT" \
-              'Launchers and bootable ISO' "$PACKAGE_RESULT" \
+              'Launchers and install CD' "$PACKAGE_RESULT" \
               'Rust userland on x86 CPUs' "$RUST_RESULT"
           } >> "$GITHUB_STEP_SUMMARY"
           test "$SMOKE_EDITOR_RESULT" = success &&

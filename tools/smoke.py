@@ -50,14 +50,18 @@ kernel must not have written a single byte there.
 --install boots --image as the install floppy (make all: build/install.img)
 next to an empty 64 MB disk: GemOS runs in setup mode, GemOS Setup
 installs it on the disk (Enter, Enter), restarts, and the next start comes
-from the disk, with GemFS in its partition.
+from the disk, with GemFS in its partition. With --boot cdrom --image is
+the install CD (build/gemos.iso) in the CD drive of the secondary channel:
+the BIOS starts its floppy image, Setup reads the boot area from the CD
+and opens the drive after the install, and on the next start (the CD back
+in) Version Manager reads GEMOS.GPK from it.
 
---packages tests Version Manager (docs/PACKAGES.md): a FAT12 floppy with a
-system package (this kernel with another version in its header), an app
-and a damaged package. Version Manager lists them, installs the first two
-with Enter and refuses the third; the app starts from the Apps menu, an
-empty drive is reported, and after a restart the new kernel runs and the
-app is still in the menu.
+--packages tests Version Manager (docs/PACKAGES.md): a CD (tools/mkiso)
+with a system package (this kernel with another version in its header) and
+an app, and a FAT12 floppy with a damaged package. Version Manager lists
+them, installs the first two with Enter and refuses the third; the app
+starts from the Apps menu, empty drives are reported, and after a restart
+the new kernel runs and the app is still in the menu.
 
 With --matrix it runs the smoke test once per machine variant (32/64/256 MB
 of RAM, no GemFS partition, 4 MB of VRAM, a partition without GemFS or with a damaged superblock, a second boot, a slow
@@ -346,6 +350,8 @@ HELLO_MENU = (MENU_APPS, menu_item(130, 5))       # Apps -> Hello (installed)
 TEST_SYSTEM_VERSION = "9.9.9-smoke"
 MKGPK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mkgpk")
 MKFLOPPY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mkfloppy")
+MKISO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mkiso")
+CD_DRIVE = "file=%s,if=ide,index=2,media=cdrom,format=raw"  # secondary master
 
 
 def explorer_list_y(window):
@@ -882,10 +888,10 @@ class Smoke:
                 f.write(random_bytes(SPARE_DISK_SIZE, 0x5A5E))
 
     def prepare_packages(self):
-        """The floppy for --packages: GEMOS.GPK (the kernel of this disk
-        with TEST_SYSTEM_VERSION in its header), HELLO.GPK (ABOUT.ELF as
-        the app "hello" 1.0.0) and BROKEN.GPK ("hello" 1.1.0 with one byte
-        of its program changed, so its checksum fails)."""
+        """The CD for --packages: GEMOS.GPK (the kernel of this disk with
+        TEST_SYSTEM_VERSION in its header) and HELLO.GPK (ABOUT.ELF as the
+        app "hello" 1.0.0); the floppy: BROKEN.GPK ("hello" 1.1.0 with one
+        byte of its program changed, so its checksum fails)."""
         def tool(*args):
             result = subprocess.run([sys.executable] + list(args),
                                     capture_output=True)
@@ -911,9 +917,12 @@ class Smoke:
             byte = f.read(1)
             f.seek(-100, os.SEEK_END)
             f.write(bytes([byte[0] ^ 0xFF]))
+        self.disks["cd"] = os.path.join(self.out, "packages.iso")
+        tool(MKISO, self.disks["cd"], files["GEMOS.GPK"], files["HELLO.GPK"],
+             "--label", "PACKAGES")
         self.disks["floppy"] = os.path.join(self.out, "floppy.img")
-        tool(MKFLOPPY, self.disks["floppy"], files["GEMOS.GPK"],
-             files["HELLO.GPK"], files["BROKEN.GPK"], "--label", "PACKAGES")
+        tool(MKFLOPPY, self.disks["floppy"], files["BROKEN.GPK"],
+             "--label", "PACKAGES")
         with open(files["GEMOS.GPK"], "rb") as f:
             package = f.read()
         self.test_kernel = package[128 + 64:]  # one file, right after the table
@@ -961,6 +970,7 @@ class Smoke:
         """--install: GemOS Setup from the install floppy, then the
         installed disk on its own."""
         text = self.log_text()
+        cd = self.args.boot == "cdrom"
         if boot == 2:
             self.check(re.search(r"\[BOOT\] Boot drive 0x00000080", text),
                        "install: the next start comes from the hard disk")
@@ -972,10 +982,23 @@ class Smoke:
                        "[SETUP]" not in text,
                        "install: the installed system seeds its programs, no "
                        "setup mode")
+            if cd:
+                line = self.open_versions("from the CD")
+                self.check(re.search(r"\[VERSIONS\] CD: 1 package\(s\), 0 to "
+                                     r"install", self.log_text()),
+                           "install: Version Manager reads GEMOS.GPK from the "
+                           "CD: the version that runs", line)
             return
+        if cd:
+            self.check("[BOOT] Started from a CD (floppy emulation)" in text and
+                       re.search(r"\[ATAPI\] secondary master: [^\n]*, CD drive",
+                                 text),
+                       "install: the BIOS starts the CD as a floppy, the "
+                       "kernel finds the CD drive")
         self.check("[GemFS] Setup mode: no disk mounted" in text and
                    re.search(r"\[BOOT\] Boot drive 0x00000000", text),
-                   "install: started from the floppy, GemOS mounts no disk")
+                   "install: started from the %s, GemOS mounts no disk"
+                   % ("CD as drive A" if cd else "floppy"))
         found = self.wait_for(
             lambda t: re.search(r"\[WINDOW\] Opened PID=\d+ handle=\d+ " +
                                 Window.GEOMETRY, t) and
@@ -1002,6 +1025,22 @@ class Smoke:
         self.screendump("setup-confirm")
         key("ret", r"\[SETUP\] Installed GemOS [^ ]+ on QEMU HARDDISK: 64 MB, "
             r"GemFS 60 MB", "install: Enter installs GemOS on the disk", 120)
+        source = "the CD" if cd else "the floppy"
+        self.check(re.search(r"\[SETUP\] Installing GemOS [^ ]+ from %s on"
+                             % source, self.log_text()),
+                   "install: Setup reads the boot area from %s" % source)
+        if cd:
+            ejected = self.wait_for(
+                lambda t: "[SETUP] Ejected the install CD" in t,
+                self.args.app_timeout)
+            block = self.monitor.cmd("info block")
+            if isinstance(block, bytes):
+                block = block.decode(errors="replace")
+            tray = re.search(r"ide1-cd0[^\n]*\n(?:[ \t][^\n]*\n)*", block)
+            self.check(bool(ejected) and tray is not None and
+                       "tray open" in tray.group(0),
+                       "install: the CD drive opens after the install",
+                       tray.group(0).strip() if tray else block.strip())
         self.wait_for(lambda t: "[INSTALLER] Installed on" in t,
                       self.args.app_timeout)
         time.sleep(0.5)
@@ -1020,8 +1059,13 @@ class Smoke:
     def check_install(self):
         """On the host: the disk is a GemOS system disk."""
         disk = self.disks["data"]
-        with open(self.disks["boot"], "rb") as f:
-            floppy = f.read()
+        if self.args.boot == "cdrom":
+            floppy = subprocess.run([sys.executable, MKISO, "cat",
+                                     self.disks["boot"], "INSTALL.IMG"],
+                                    capture_output=True, check=True).stdout
+        else:
+            with open(self.disks["boot"], "rb") as f:
+                floppy = f.read()
         size = struct.unpack_from("<I", floppy, KERNEL_LBA * SECTOR + 8)[0]
         kernel = floppy[KERNEL_LBA * SECTOR:KERNEL_LBA * SECTOR + size]
         self.check(disk_kernel(disk) == kernel and
@@ -1029,7 +1073,7 @@ class Smoke:
                    floppy[SECTOR:KERNEL_LBA * SECTOR] and
                    boot_area(disk)[:446] == floppy[:446],
                    "install: the disk starts with the boot loader and the "
-                   "kernel of the floppy")
+                   "kernel of the install image")
         with open(disk, "rb") as f:
             first = f.read(SECTOR)
         start, count = struct.unpack_from("<II", first, 446 + 8)
@@ -1140,8 +1184,11 @@ class Smoke:
         sock = os.path.join(self.sockdir, "hmp.sock")
         cmd = [qemu]
         disk = "file=%s,if=ide,index=%d,format=raw"
-        if getattr(self.args, "install", False):
+        if getattr(self.args, "install", False) and self.args.boot == "cdrom":
             # the BIOS tries the disk first: empty at first, then installed
+            cmd += ["-drive", CD_DRIVE % self.disks["boot"], "-boot", "order=cd"]
+            names = ("data",)
+        elif getattr(self.args, "install", False):
             cmd += ["-drive", "file=%s,if=floppy,index=0,format=raw"
                     % self.disks["boot"], "-boot", "order=ca"]
             names = ("data",)
@@ -1164,6 +1211,8 @@ class Smoke:
         if "floppy" in self.disks:
             cmd += ["-drive", "file=%s,if=floppy,index=0,format=raw"
                     % self.disks["floppy"]]
+        if "cd" in self.disks:
+            cmd += ["-drive", CD_DRIVE % self.disks["cd"]]
         if self.args.no_acpi:
             # no ACPI power management, so no port turns the machine off
             cmd += ["-machine", "pc,acpi=off"]
@@ -2946,8 +2995,8 @@ class Smoke:
         self.check(self.qemu.poll() is None, "QEMU still running at the end")
 
     def open_versions(self, what):
-        """Open Version Manager from the Apps menu; it reads the floppy at
-        once. Returns its "[VERSIONS] Floppy: ..." line."""
+        """Open Version Manager from the Apps menu; it reads the CD and the
+        floppy at once. Returns its "[VERSIONS] Packages: ..." line."""
         since = len(self.log_text())
         self.pointer.home()
         self.pointer.move_to(VERSIONS_MENU[0])
@@ -2956,12 +3005,12 @@ class Smoke:
         self.pointer.move_to(VERSIONS_MENU[1])
         self.pointer.click()
         line = self.wait_for(
-            lambda t: re.search(r"\[VERSIONS\] Floppy: [^\n]*", t[since:]),
+            lambda t: re.search(r"\[VERSIONS\] Packages: [^\n]*", t[since:]),
             self.args.app_timeout)
         opened = re.search(r"\[WINDOW\] Opened PID=\d+ handle=\d+ " +
                            Window.GEOMETRY, self.log_text()[since:])
         self.check(bool(line) and bool(opened),
-                   "packages: Version Manager opens and reads the floppy (%s)"
+                   "packages: Version Manager opens and reads the drives (%s)"
                    % what, line.group(0) if line else "no [VERSIONS] line")
         if opened:
             self.versions_window = Window.parse(opened)
@@ -3003,9 +3052,12 @@ class Smoke:
         """Version Manager with the floppy of prepare_packages()."""
         if boot == 1:
             line = self.open_versions("first")
-            self.check("3 package(s), 3 to install" in line,
-                       "packages: the floppy has 3 packages to install "
-                       "(GemOS is newer)", line)
+            text = self.log_text()
+            self.check("Packages: 3, 3 to install" in line and
+                       "[VERSIONS] CD: 2 package(s), 2 to install" in text and
+                       "[VERSIONS] Floppy: 1 package(s), 1 to install" in text,
+                       "packages: 2 packages on the CD and 1 on the floppy to "
+                       "install (GemOS is newer)", line)
             self.versions_key(
                 "ret", r"\[PKG\] Installed GemOS %s: \d+ bytes of kernel"
                 % re.escape(TEST_SYSTEM_VERSION),
@@ -3028,9 +3080,14 @@ class Smoke:
             self.pointer.click()
             time.sleep(0.3)
             self.monitor.cmd("eject -f floppy0")
+            self.monitor.cmd("eject -f ide1-cd0")
+            since = len(self.log_text())
             self.versions_key(
                 "r", r"\[VERSIONS\] Floppy: No disk in drive A\.",
                 "packages: R with an empty drive says there is no disk")
+            self.check("[VERSIONS] CD: No CD in the drive." in
+                       self.log_text()[since:],
+                       "packages: ... and that the CD drive is empty")
         else:
             text = self.log_text()
             self.check(re.search(r"\[BOOT\] GemOS %s\r?\n"
@@ -3041,7 +3098,7 @@ class Smoke:
                        "packages: the installed app is found at boot")
             self.start_hello("after the restart")
             line = self.open_versions("second")
-            self.check("3 package(s), 1 to install" in line,
+            self.check("Packages: 3, 1 to install" in line,
                        "packages: after the restart only the damaged one "
                        "is offered", line)
 

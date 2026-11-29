@@ -1,11 +1,13 @@
 # Packages and Version Manager
 
-GemOS installs apps and new versions of itself from a floppy in drive A.
-A package is one GPK file ("GemOS PacKage"); the floppy is FAT12, so it can
-be made on any computer by copying files to it. **Apps → Version Manager**
-reads the floppy when it opens (and on **Check floppy** or `R`), shows
-what is installed and what the floppy offers, and installs a package with
-**Install**/**Update** or Enter.
+GemOS installs apps and new versions of itself from a CD or from a floppy
+in drive A. A package is one GPK file ("GemOS PacKage"), in the root
+directory of an ISO 9660 CD or a FAT12 floppy, so either can be made on
+any computer. **Apps → Version Manager** reads both when it opens (and on
+**Check drives** or `R`), shows what is installed and what the CD and the
+floppy offer (the CD's packages first, each with the icon of its drive),
+and installs a package with **Install**/**Update** or Enter. The install
+CD of a release holds `GEMOS.GPK`: put a newer one in the drive to update.
 
 ## The system disk
 
@@ -18,7 +20,7 @@ GemOS starts from one disk (`build/gemos.img`, 16 MB):
 | 33–8191 | the kernel image: `GEMK`, its size and the GemOS version in the header (`kernel/entry.S`) |
 | 8192– | partition 1, type `0x7F`: GemFS ([GEMFS.md](GEMFS.md)) |
 
-GemOS Setup makes such a disk from the install floppy, with GemFS filling
+GemOS Setup makes such a disk from the install CD or floppy, with GemFS filling
 the rest of the disk ([INSTALL.md](INSTALL.md)). The boot area holds a
 kernel of up to 4 MB. `kernel/include/boot_layout.h`,
 `boot/stage2/loader.asm` and `tools/mkgemfs` share these numbers. The
@@ -73,6 +75,22 @@ newer than `1.9.0`); a pre-release (`0.3.0-test.2`) comes before the same
 version without one. It offers **Update** for a newer version, **Install**
 for a new app, and shows **Installed**, **Older**, **Restart** (GemOS
 installed, not yet running) or **Not a package**.
+
+## CDs
+
+`drivers/atapi.c` reads the CD drive (ATAPI on an IDE channel, 2048-byte
+sectors, PIO), `kernel/fs/iso9660.c` the root directory, without Joliet or
+Rock Ridge: 8.3 names, which any CD burning program can write.
+`tools/mkiso` makes such a CD; without `--boot` it only holds files:
+
+```bash
+tools/mkiso apps.iso HELLO.GPK --label APPS
+tools/mkiso ls apps.iso
+qemu-system-i386 ... -drive file=apps.iso,if=ide,index=2,media=cdrom,format=raw
+```
+
+In the QEMU monitor, `change ide1-cd0 apps.iso` puts a CD in the drive and
+`eject ide1-cd0` takes it out.
 
 ## Floppies
 

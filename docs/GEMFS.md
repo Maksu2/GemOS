@@ -10,7 +10,7 @@ On the system disk GemOS starts from, GemFS is partition 1 (MBR type
 `0x7F`, from sector 8192) behind the boot area
 ([PACKAGES.md](PACKAGES.md)). A disk made with `tools/mkgemfs format`
 without `--boot-area` holds GemFS from sector 0, without a partition table
-(a data disk next to the ISO). The kernel mounts the first ATA disk that
+(a data disk). The kernel mounts the first ATA disk that
 has either. Below, LBA counts from the start of the file system.
 
 ## Layout

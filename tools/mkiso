@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Make the GemOS install CD: an ISO 9660 image that BIOSes start as a floppy.
 
-  mkiso OUTPUT --boot INSTALL.IMG [FILE | NAME=FILE ...] [--label GEMOS]
+  mkiso OUTPUT [--boot INSTALL.IMG] [FILE | NAME=FILE ...] [--label GEMOS]
   mkiso ls IMAGE
+  mkiso cat IMAGE NAME > FILE
 
 The boot image (the 1.44 MB install floppy, make: build/install.img) goes
 on the CD twice in one: El Torito floppy emulation starts it as drive A
@@ -10,7 +11,8 @@ on the CD twice in one: El Torito floppy emulation starts it as drive A
 also the file INSTALL.IMG, where GemOS Setup reads the boot area from
 (kernel/setup/setup.c). The other files (GEMOS.GPK for Version Manager,
 README.TXT, ...) go into the root directory, under their own names or
-the NAME given before "=".
+the NAME given before "=". Without --boot the CD only holds the files
+(packages for Version Manager).
 
 ISO 9660 level 1: 8.3 names in capitals, root directory only, no Joliet
 or Rock Ridge, so it reads the same everywhere. The dates come from
@@ -87,12 +89,14 @@ def sectors(size):
 
 
 def build(output, boot, files, label):
-    boot_data = boot.read_bytes()
-    if len(boot_data) != FLOPPY_BYTES or boot_data[510:512] != b"\x55\xaa":
-        raise ValueError("%s: the boot image must be a 1.44 MB floppy with a "
-                         "boot sector" % boot)
-    entries = {"INSTALL.IMG": boot_data}
-    paths = []
+    entries = {}
+    paths = [boot] if boot else []
+    if boot:
+        boot_data = boot.read_bytes()
+        if len(boot_data) != FLOPPY_BYTES or boot_data[510:512] != b"\x55\xaa":
+            raise ValueError("%s: the boot image must be a 1.44 MB floppy "
+                             "with a boot sector" % boot)
+        entries["INSTALL.IMG"] = boot_data
     for spec in files:
         name, _, source = str(spec).rpartition("=")
         path = Path(source)
@@ -105,8 +109,9 @@ def build(output, boot, files, label):
             raise ValueError("%s is on the CD twice" % name)
         entries[name] = path.read_bytes()
     epoch = os.environ.get("SOURCE_DATE_EPOCH")
-    stamp = int(epoch) if epoch else int(max(
-        p.stat().st_mtime for p in [boot] + paths))
+    if not entries:
+        raise ValueError("nothing to put on the CD")
+    stamp = int(epoch) if epoch else int(max(p.stat().st_mtime for p in paths))
 
     # 16 system sectors, the primary volume descriptor, the El Torito boot
     # record, the terminator, the two path tables, the root directory, the
@@ -118,7 +123,7 @@ def build(output, boot, files, label):
         [directory_record((n + ";1").encode(), 0, 0, 0, 0) for n in names])))
     catalog_lba = root_lba + root_size // SECTOR
     lba = catalog_lba + 1
-    order = ["INSTALL.IMG"] + [n for n in names if n != "INSTALL.IMG"]
+    order = sorted(names, key=lambda n: n != "INSTALL.IMG")
     places = {}
     for name in order:
         places[name] = lba
@@ -157,17 +162,19 @@ def build(output, boot, files, label):
     pvd[864:881] = volume_date(stamp)
     pvd[881] = 1
 
+    terminator = bytearray(SECTOR)
+    terminator[0] = 255
+    terminator[1:6] = b"CD001"
+    terminator[6] = 1
+
     boot_record = bytearray(SECTOR)
     boot_record[0] = 0
     boot_record[1:6] = b"CD001"
     boot_record[6] = 1
     boot_record[7:39] = b"EL TORITO SPECIFICATION".ljust(32, b"\0")
     boot_record[71:75] = struct.pack("<I", catalog_lba)
-
-    terminator = bytearray(SECTOR)
-    terminator[0] = 255
-    terminator[1:6] = b"CD001"
-    terminator[6] = 1
+    if not boot:
+        boot_record, terminator = terminator, bytearray(SECTOR)
 
     def path_table(pack):
         return (bytes([1, 0]) + pack(root_lba) + struct.pack(pack.order, 1) +
@@ -190,8 +197,9 @@ def build(output, boot, files, label):
     initial[0] = 0x88
     initial[1] = 0x02
     initial[6:8] = struct.pack("<H", 1)
-    initial[8:12] = struct.pack("<I", places["INSTALL.IMG"])
-    catalog = (bytes(validation) + bytes(initial)).ljust(SECTOR, b"\0")
+    initial[8:12] = struct.pack("<I", places.get("INSTALL.IMG", 0))
+    catalog = (bytes(validation) + bytes(initial)).ljust(SECTOR, b"\0") \
+        if boot else bytes(SECTOR)
 
     with open(output, "wb") as out:
         out.write(bytes(16 * SECTOR))
@@ -210,42 +218,57 @@ def build(output, boot, files, label):
         assert out.tell() == total * SECTOR
 
 
-def listing(image):
-    """The root directory of an ISO 9660 image, for tests and people."""
+def root_files(image):
+    """{NAME: bytes} of the root directory of an ISO 9660 image."""
     data = Path(image).read_bytes()
     pvd = data[16 * SECTOR:17 * SECTOR]
     if pvd[0] != 1 or pvd[1:6] != b"CD001":
         raise ValueError("%s: no ISO 9660 primary volume descriptor" % image)
-    root_lba, root_size = struct.unpack_from("<I", pvd, 158)[0], \
-        struct.unpack_from("<I", pvd, 166)[0]
+    root_lba = struct.unpack_from("<I", pvd, 158)[0]
+    root_size = struct.unpack_from("<I", pvd, 166)[0]
     root = data[root_lba * SECTOR:root_lba * SECTOR + root_size]
+    files = {}
     for start in range(0, len(root), SECTOR):
         at = start
         while at < start + SECTOR and root[at]:
             length = root[at]
             flags = root[at + 25]
             name = root[at + 33:at + 33 + root[at + 32]]
-            lba, size = struct.unpack_from("<I", root, at + 2)[0], \
-                struct.unpack_from("<I", root, at + 10)[0]
+            lba = struct.unpack_from("<I", root, at + 2)[0]
+            size = struct.unpack_from("<I", root, at + 10)[0]
             at += length
-            if flags & 2:
-                continue
-            print("%-12s %8d  sector %d" % (name.decode("ascii").split(";")[0],
-                                             size, lba))
+            if not flags & 2:
+                name = name.decode("ascii").split(";")[0].rstrip(".")
+                files[name] = (lba, data[lba * SECTOR:lba * SECTOR + size])
+    return files
 
 
 def main():
-    if len(sys.argv) > 1 and sys.argv[1] == "ls":
-        if len(sys.argv) != 3:
-            print("usage: mkiso ls IMAGE", file=sys.stderr)
+    if len(sys.argv) > 1 and sys.argv[1] in ("ls", "cat"):
+        command = sys.argv[1]
+        if len(sys.argv) != (3 if command == "ls" else 4):
+            print("usage: mkiso ls IMAGE | mkiso cat IMAGE NAME", file=sys.stderr)
             return 2
-        listing(sys.argv[2])
+        try:
+            files = root_files(sys.argv[2])
+        except (OSError, ValueError) as error:
+            print("mkiso: %s" % error, file=sys.stderr)
+            return 1
+        if command == "ls":
+            for name, (lba, data) in sorted(files.items()):
+                print("%-12s %8d  sector %d" % (name, len(data), lba))
+            return 0
+        name = sys.argv[3].upper()
+        if name not in files:
+            print("mkiso: no %s on the CD" % name, file=sys.stderr)
+            return 1
+        sys.stdout.buffer.write(files[name][1])
         return 0
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("output", type=Path)
     parser.add_argument("files", nargs="*")
-    parser.add_argument("--boot", type=Path, required=True,
-                        help="the 1.44 MB install floppy")
+    parser.add_argument("--boot", type=Path,
+                        help="the 1.44 MB install floppy, started by the BIOS")
     parser.add_argument("--label", default="GEMOS")
     args = parser.parse_args()
     if not re.fullmatch(r"[A-Z0-9_]{1,32}", args.label):
