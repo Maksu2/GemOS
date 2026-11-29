@@ -23,6 +23,7 @@ extern const icon_t icon_floppy;
 extern const icon_t icon_system;
 extern const icon_t icon_setup; /* GemOS Setup: an arrow down into a disk */
 extern const icon_t icon_disk;  /* a hard disk */
+extern const icon_t icon_cd;
 
 /* File explorer */
 extern const icon_t icon_folder;

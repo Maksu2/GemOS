@@ -92,6 +92,7 @@ pub enum Icon {
     Versions = 8,
     Setup = 9,
     Disk = 10,
+    Cd = 11,
 }
 
 #[repr(C)]

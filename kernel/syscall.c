@@ -576,7 +576,8 @@ static int syscall_package_list(uint32_t source, uintptr_t out, uint32_t max) {
   gemos_package_info_t *list;
   int result;
 
-  if (source != GEMOS_PACKAGE_INSTALLED && source != GEMOS_PACKAGE_FLOPPY) {
+  if (source != GEMOS_PACKAGE_INSTALLED && source != GEMOS_PACKAGE_FLOPPY &&
+      source != GEMOS_PACKAGE_CD) {
     return GEMOS_ERR_INVAL;
   }
   if (max > GEMOS_PACKAGE_LIST_MAX) {
@@ -586,9 +587,9 @@ static int syscall_package_list(uint32_t source, uintptr_t out, uint32_t max) {
   if (list == NULL) {
     return GEMOS_ERR_TOO_BIG;
   }
-  result = source == GEMOS_PACKAGE_FLOPPY
-               ? package_list_floppy(list, GEMOS_PACKAGE_LIST_MAX)
-               : package_list_installed(list, GEMOS_PACKAGE_LIST_MAX);
+  result = source == GEMOS_PACKAGE_INSTALLED
+               ? package_list_installed(list, GEMOS_PACKAGE_LIST_MAX)
+               : package_list_medium(source, list, GEMOS_PACKAGE_LIST_MAX);
   if (result > 0) {
     uint32_t copy = (uint32_t)result < max ? (uint32_t)result : max;
 
@@ -600,7 +601,7 @@ static int syscall_package_list(uint32_t source, uintptr_t out, uint32_t max) {
   return result;
 }
 
-static int syscall_package_install(uintptr_t file_ptr) {
+static int syscall_package_install(uintptr_t file_ptr, uint32_t source) {
   char file[GEMOS_PACKAGE_FILE_MAX];
 
   for (size_t i = 0; i < sizeof(file); ++i) {
@@ -608,7 +609,7 @@ static int syscall_package_install(uintptr_t file_ptr) {
       return GEMOS_ERR_FAULT;
     }
     if (file[i] == '\0') {
-      return package_install(file);
+      return package_install(source, file);
     }
   }
   return GEMOS_ERR_INVAL;
@@ -736,7 +737,7 @@ void syscall_interrupt_handler(registers_t *regs) {
     regs->eax = (uint32_t)syscall_package_list(regs->ebx, regs->ecx, regs->edx);
     break;
   case SYS_package_install:
-    regs->eax = (uint32_t)syscall_package_install(regs->ebx);
+    regs->eax = (uint32_t)syscall_package_install(regs->ebx, regs->ecx);
     break;
   case SYS_disk_list:
     regs->eax = (uint32_t)syscall_disk_list(regs->ebx, regs->ecx);

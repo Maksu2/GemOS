@@ -30,6 +30,7 @@ typedef struct {
   e820_entry_t e820[BOOT_INFO_E820_MAX];
   uint8_t vbe_mode_info[256]; /* VBE ModeInfoBlock of vbe_mode */
   uint32_t font_8x16;         /* VGA BIOS 8x16 font, linear; 0 = none */
+  uint32_t boot_cd; /* 1: boot_drive is a CD in El Torito floppy emulation */
 } __attribute__((packed)) boot_info_t;
 
 /* The kernel's copy */

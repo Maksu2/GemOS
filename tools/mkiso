@@ -1,0 +1,262 @@
+#!/usr/bin/env python3
+"""Make the GemOS install CD: an ISO 9660 image that BIOSes start as a floppy.
+
+  mkiso OUTPUT --boot INSTALL.IMG [FILE | NAME=FILE ...] [--label GEMOS]
+  mkiso ls IMAGE
+
+The boot image (the 1.44 MB install floppy, make: build/install.img) goes
+on the CD twice in one: El Torito floppy emulation starts it as drive A
+(the way Windows 98 CDs start, which old BIOSes handle best), and it is
+also the file INSTALL.IMG, where GemOS Setup reads the boot area from
+(kernel/setup/setup.c). The other files (GEMOS.GPK for Version Manager,
+README.TXT, ...) go into the root directory, under their own names or
+the NAME given before "=".
+
+ISO 9660 level 1: 8.3 names in capitals, root directory only, no Joliet
+or Rock Ridge, so it reads the same everywhere. The dates come from
+SOURCE_DATE_EPOCH, or else from the newest input file, so the same files
+make the same image. Standard library only.
+"""
+
+import argparse
+import os
+from pathlib import Path
+import re
+import struct
+import sys
+import time
+
+SECTOR = 2048
+FLOPPY_BYTES = 1440 * 1024
+NAME = re.compile(r"[A-Z0-9_]{1,8}(\.[A-Z0-9_]{0,3})?")
+PAD_SECTORS = 150  # old drives misread the last sectors of a disc
+
+
+def both16(value):
+    return struct.pack("<H", value) + struct.pack(">H", value)
+
+
+def both32(value):
+    return struct.pack("<I", value) + struct.pack(">I", value)
+
+
+def text(value, size):
+    data = value.encode("ascii")
+    if len(data) > size:
+        raise ValueError("%r is longer than %d bytes" % (value, size))
+    return data + b" " * (size - len(data))
+
+
+def record_date(stamp):
+    t = time.gmtime(stamp)
+    return bytes([t.tm_year - 1900, t.tm_mon, t.tm_mday, t.tm_hour, t.tm_min,
+                  t.tm_sec, 0])
+
+
+def volume_date(stamp):
+    return time.strftime("%Y%m%d%H%M%S00", time.gmtime(stamp)).encode() + b"\0"
+
+
+def directory_record(identifier, lba, size, flags, stamp):
+    length = 33 + len(identifier)
+    length += length % 2
+    record = bytearray(length)
+    record[0] = length
+    record[2:10] = both32(lba)
+    record[10:18] = both32(size)
+    record[18:25] = record_date(stamp)
+    record[25] = flags
+    record[28:32] = both16(1)
+    record[32] = len(identifier)
+    record[33:33 + len(identifier)] = identifier
+    return bytes(record)
+
+
+def directory(records):
+    """Records packed into sectors; none crosses a sector boundary."""
+    sectors = [bytearray()]
+    for record in records:
+        if len(sectors[-1]) + len(record) > SECTOR:
+            sectors.append(bytearray())
+        sectors[-1] += record
+    return b"".join(bytes(s) + bytes(SECTOR - len(s)) for s in sectors)
+
+
+def sectors(size):
+    return (size + SECTOR - 1) // SECTOR
+
+
+def build(output, boot, files, label):
+    boot_data = boot.read_bytes()
+    if len(boot_data) != FLOPPY_BYTES or boot_data[510:512] != b"\x55\xaa":
+        raise ValueError("%s: the boot image must be a 1.44 MB floppy with a "
+                         "boot sector" % boot)
+    entries = {"INSTALL.IMG": boot_data}
+    paths = []
+    for spec in files:
+        name, _, source = str(spec).rpartition("=")
+        path = Path(source)
+        name = (name or path.name).upper()
+        paths.append(path)
+        if not NAME.fullmatch(name):
+            raise ValueError("%s: not an 8.3 name in capitals, digits and _"
+                             % path.name)
+        if name in entries:
+            raise ValueError("%s is on the CD twice" % name)
+        entries[name] = path.read_bytes()
+    epoch = os.environ.get("SOURCE_DATE_EPOCH")
+    stamp = int(epoch) if epoch else int(max(
+        p.stat().st_mtime for p in [boot] + paths))
+
+    # 16 system sectors, the primary volume descriptor, the El Torito boot
+    # record, the terminator, the two path tables, the root directory, the
+    # boot catalog, then the files: the boot image first
+    names = sorted(entries)
+    root_lba = 21
+    root_size = SECTOR * sectors(len(directory(
+        [b"\0" * 34, b"\0" * 34] +
+        [directory_record((n + ";1").encode(), 0, 0, 0, 0) for n in names])))
+    catalog_lba = root_lba + root_size // SECTOR
+    lba = catalog_lba + 1
+    order = ["INSTALL.IMG"] + [n for n in names if n != "INSTALL.IMG"]
+    places = {}
+    for name in order:
+        places[name] = lba
+        lba += max(1, sectors(len(entries[name])))
+    total = lba + PAD_SECTORS
+
+    root = directory(
+        [directory_record(b"\0", root_lba, root_size, 0x02, stamp),
+         directory_record(b"\1", root_lba, root_size, 0x02, stamp)] +
+        [directory_record((n + ";1").encode(), places[n], len(entries[n]), 0,
+                          stamp) for n in names])
+    assert len(root) == root_size
+
+    pvd = bytearray(SECTOR)
+    pvd[0] = 1
+    pvd[1:6] = b"CD001"
+    pvd[6] = 1
+    pvd[8:40] = text("", 32)
+    pvd[40:72] = text(label, 32)
+    pvd[80:88] = both32(total)
+    pvd[120:124] = both16(1)
+    pvd[124:128] = both16(1)
+    pvd[128:132] = both16(SECTOR)
+    pvd[132:140] = both32(10)  # one path table entry: the root
+    pvd[140:144] = struct.pack("<I", 19)
+    pvd[148:152] = struct.pack(">I", 20)
+    pvd[156:190] = directory_record(b"\0", root_lba, root_size, 0x02, stamp)
+    pvd[190:318] = text("", 128)
+    pvd[318:446] = text("", 128)
+    pvd[446:574] = text("", 128)
+    pvd[574:702] = text("GEMOS MKISO", 128)
+    pvd[702:813] = text("", 111)
+    pvd[813:830] = volume_date(stamp)
+    pvd[830:847] = volume_date(stamp)
+    pvd[847:864] = b"0" * 16 + b"\0"
+    pvd[864:881] = volume_date(stamp)
+    pvd[881] = 1
+
+    boot_record = bytearray(SECTOR)
+    boot_record[0] = 0
+    boot_record[1:6] = b"CD001"
+    boot_record[6] = 1
+    boot_record[7:39] = b"EL TORITO SPECIFICATION".ljust(32, b"\0")
+    boot_record[71:75] = struct.pack("<I", catalog_lba)
+
+    terminator = bytearray(SECTOR)
+    terminator[0] = 255
+    terminator[1:6] = b"CD001"
+    terminator[6] = 1
+
+    def path_table(pack):
+        return (bytes([1, 0]) + pack(root_lba) + struct.pack(pack.order, 1) +
+                b"\0\0").ljust(SECTOR, b"\0")
+    little = lambda v: struct.pack("<I", v)
+    little.order = "<H"
+    big = lambda v: struct.pack(">I", v)
+    big.order = ">H"
+
+    # boot catalog: the validation entry (its words add up to 0), then the
+    # initial entry: bootable, 1.44 MB floppy emulation, one sector loaded
+    validation = bytearray(32)
+    validation[0] = 1
+    validation[4:28] = b"GEMOS".ljust(24, b"\0")
+    validation[30] = 0x55
+    validation[31] = 0xAA
+    checksum = -sum(struct.unpack("<16H", bytes(validation))) & 0xFFFF
+    validation[28:30] = struct.pack("<H", checksum)
+    initial = bytearray(32)
+    initial[0] = 0x88
+    initial[1] = 0x02
+    initial[6:8] = struct.pack("<H", 1)
+    initial[8:12] = struct.pack("<I", places["INSTALL.IMG"])
+    catalog = (bytes(validation) + bytes(initial)).ljust(SECTOR, b"\0")
+
+    with open(output, "wb") as out:
+        out.write(bytes(16 * SECTOR))
+        out.write(pvd)
+        out.write(boot_record)
+        out.write(terminator)
+        out.write(path_table(little))
+        out.write(path_table(big))
+        out.write(root)
+        out.write(catalog)
+        for name in order:
+            data = entries[name]
+            out.write(data)
+            out.write(bytes(max(1, sectors(len(data))) * SECTOR - len(data)))
+        out.write(bytes(PAD_SECTORS * SECTOR))
+        assert out.tell() == total * SECTOR
+
+
+def listing(image):
+    """The root directory of an ISO 9660 image, for tests and people."""
+    data = Path(image).read_bytes()
+    pvd = data[16 * SECTOR:17 * SECTOR]
+    if pvd[0] != 1 or pvd[1:6] != b"CD001":
+        raise ValueError("%s: no ISO 9660 primary volume descriptor" % image)
+    root_lba, root_size = struct.unpack_from("<I", pvd, 158)[0], \
+        struct.unpack_from("<I", pvd, 166)[0]
+    root = data[root_lba * SECTOR:root_lba * SECTOR + root_size]
+    for start in range(0, len(root), SECTOR):
+        at = start
+        while at < start + SECTOR and root[at]:
+            length = root[at]
+            flags = root[at + 25]
+            name = root[at + 33:at + 33 + root[at + 32]]
+            lba, size = struct.unpack_from("<I", root, at + 2)[0], \
+                struct.unpack_from("<I", root, at + 10)[0]
+            at += length
+            if flags & 2:
+                continue
+            print("%-12s %8d  sector %d" % (name.decode("ascii").split(";")[0],
+                                             size, lba))
+
+
+def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "ls":
+        if len(sys.argv) != 3:
+            print("usage: mkiso ls IMAGE", file=sys.stderr)
+            return 2
+        listing(sys.argv[2])
+        return 0
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("output", type=Path)
+    parser.add_argument("files", nargs="*")
+    parser.add_argument("--boot", type=Path, required=True,
+                        help="the 1.44 MB install floppy")
+    parser.add_argument("--label", default="GEMOS")
+    args = parser.parse_args()
+    if not re.fullmatch(r"[A-Z0-9_]{1,32}", args.label):
+        parser.error("the label is up to 32 capitals, digits and _")
+    try:
+        build(args.output, args.boot, args.files, args.label)
+    except (OSError, ValueError) as error:
+        print("mkiso: %s" % error, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

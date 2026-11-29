@@ -39,6 +39,7 @@ enum {
   GEMOS_ICON_VERSIONS = 8, /* Version Manager: a parcel and an arrow up */
   GEMOS_ICON_SETUP = 9,    /* GemOS Setup: an arrow down into a disk */
   GEMOS_ICON_DISK = 10,    /* a hard disk */
+  GEMOS_ICON_CD = 11,      /* a CD */
 };
 
 typedef struct {

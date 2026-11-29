@@ -1,13 +1,13 @@
 #![no_std]
 
-//! GemOS Setup: installs GemOS from the install floppy onto an ATA disk
-//! (include/gemos/setup_abi.h, docs/INSTALL.md). It opens by itself when
-//! GemOS starts from the floppy: choose a disk, confirm that everything on
-//! it goes, wait, restart.
+//! GemOS Setup: installs GemOS from the install floppy or CD onto an ATA
+//! disk (include/gemos/setup_abi.h, docs/INSTALL.md). It opens by itself
+//! when GemOS starts from one: choose a disk, confirm that everything on it
+//! goes, wait, restart.
 
 use core::ffi::c_char;
 use gemos::package::{self, LIST_MAX as PACKAGES_MAX, PackageInfo, Source};
-use gemos::setup::{self, Disk, LIST_MAX};
+use gemos::setup::{self, Disk, Installed, LIST_MAX};
 use gemos::window::{Event, Frame, Icon, Key, Rect, Window, text_width};
 use gemos::{Result, debug_write};
 
@@ -90,13 +90,22 @@ fn contents_text(disk: &Disk) -> (&'static [u8], u32) {
     }
 }
 
+/// What to do with the install medium before the restart.
+fn take_out(installed: Installed) -> &'static [u8] {
+    match installed {
+        Installed::Floppy => b"Take the floppy out of drive A, then restart the computer.",
+        Installed::Cd => b"Take the CD out of its drive, then restart the computer.",
+        Installed::CdEjected => b"The CD drive has opened: take the CD out and restart.",
+    }
+}
+
 fn problem_text(code: i32) -> &'static [u8] {
     match code {
         -4 => b"The disk is too small for GemOS.",
-        -7 => b"GemOS did not start from the install floppy.",
-        package::NO_DISK => b"Put the install floppy back in drive A.",
-        package::FORMAT => b"The floppy in drive A is not the install floppy.",
-        package::IO => b"The floppy or the disk could not be read or written.",
+        -7 => b"GemOS did not start from the install floppy or CD.",
+        package::NO_DISK => b"Put the install floppy or CD back in.",
+        package::FORMAT => b"The floppy or CD is not the GemOS install disk.",
+        package::IO => b"The floppy, the CD or the disk could not be read or written.",
         _ => b"Something went wrong.",
     }
 }
@@ -114,6 +123,7 @@ struct Setup {
     count: usize,
     selected: Option<usize>,
     step: Step,
+    installed: Installed,
     version: Text,
     status: Text,
     status_error: bool,
@@ -166,6 +176,7 @@ impl Setup {
             count: 0,
             selected: None,
             step: Step::Choose,
+            installed: Installed::Floppy,
             version: Text::EMPTY,
             status: Text::EMPTY,
             status_error: false,
@@ -227,10 +238,11 @@ impl Setup {
         let _ = self.render(window);
         let mut line = Text::EMPTY;
         match setup::install(disk.index) {
-            Ok(()) => {
+            Ok(installed) => {
                 self.step = Step::Done;
+                self.installed = installed;
                 line.push(b"Installed on ").push(disk.model());
-                self.set_status(false, &[b"Take the floppy out of drive A and restart."]);
+                self.set_status(false, &[take_out(installed)]);
             }
             Err(error) => {
                 self.step = Step::Choose;
@@ -371,7 +383,7 @@ impl Setup {
                     frame.text(38, TOOLBAR + 24, layout.width - 50, 14, INK, done.get());
                 }
                 frame.text(38, TOOLBAR + 52, layout.width - 50, FONT, MUTED,
-                           b"Take the floppy out of drive A, then restart the computer.");
+                           take_out(self.installed));
                 frame.text(38, TOOLBAR + 74, layout.width - 50, FONT, MUTED,
                            b"New versions and apps come later through Version Manager.");
                 button(frame, layout.primary, Icon::System, b"Restart", ACCENT);

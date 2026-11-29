@@ -152,8 +152,8 @@ int32_t gemos_rust_package_list(uint32_t source, gemos_package_info_t *out,
   return gemos_syscall3(SYS_package_list, source, (uintptr_t)out, max);
 }
 
-int32_t gemos_rust_package_install(const char *file) {
-  return gemos_syscall1(SYS_package_install, (uintptr_t)file);
+int32_t gemos_rust_package_install(const char *file, uint32_t source) {
+  return gemos_syscall2(SYS_package_install, (uintptr_t)file, source);
 }
 
 _Static_assert(sizeof(gemos_disk_info_t) == 56 && GEMOS_DISK_LIST_MAX == 4 &&

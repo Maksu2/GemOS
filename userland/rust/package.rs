@@ -21,7 +21,8 @@ pub struct PackageInfo {
     file: [u8; FILE_BYTES],
     pub kind: u8,
     pub valid: u8,
-    reserved: u8,
+    /// Where it was found: `Source::Floppy` or `Source::Cd` as a number.
+    pub source: u8,
     pub size: u32,
 }
 
@@ -33,27 +34,30 @@ fn text(field: &[u8]) -> &[u8] {
 impl PackageInfo {
     pub const EMPTY: Self = Self {
         name: [0; 16], title: [0; 32], version: [0; 24], file: [0; FILE_BYTES],
-        kind: 0, valid: 0, reserved: 0, size: 0,
+        kind: 0, valid: 0, source: 0, size: 0,
     };
 
     pub fn name(&self) -> &[u8] { text(&self.name) }
     pub fn title(&self) -> &[u8] { text(&self.title) }
     pub fn version(&self) -> &[u8] { text(&self.version) }
-    /// The file on the floppy ("RUSTDEMO.GPK"); empty for an installed one.
+    /// The file on the floppy or CD ("RUSTDEMO.GPK"); empty for an
+    /// installed one.
     pub fn file(&self) -> &[u8] { text(&self.file) }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum Source {
     /// GemOS itself first, then the installed apps.
     Installed = 0,
     /// The *.GPK files on the floppy in drive A (reads the disk).
     Floppy = 1,
+    /// The *.GPK files on the CD in the CD drive (reads the disc).
+    Cd = 2,
 }
 
 unsafe extern "C" {
     fn gemos_rust_package_list(source: u32, out: *mut PackageInfo, max: u32) -> i32;
-    fn gemos_rust_package_install(file: *const c_char) -> i32;
+    fn gemos_rust_package_install(file: *const c_char, source: u32) -> i32;
 }
 
 /// Fill `out`; returns how many entries it holds.
@@ -65,12 +69,12 @@ pub fn list(source: Source, out: &mut [PackageInfo; LIST_MAX]) -> Result<usize> 
     Ok((count as usize).min(LIST_MAX))
 }
 
-/// Install the package `file` from the floppy.
-pub fn install(file: &[u8]) -> Result<()> {
+/// Install the package `file` from the floppy or the CD.
+pub fn install(source: Source, file: &[u8]) -> Result<()> {
     if file.is_empty() || file.len() >= FILE_BYTES {
         return Err(Error(-1));
     }
     let mut name = [0u8; FILE_BYTES];
     name[..file.len()].copy_from_slice(file);
-    syscall_result(unsafe { gemos_rust_package_install(name.as_ptr().cast()) }).map(|_| ())
+    syscall_result(unsafe { gemos_rust_package_install(name.as_ptr().cast(), source as u32) }).map(|_| ())
 }

@@ -6,8 +6,9 @@
 
 /*
  * Setup mode and the installer (include/gemos/setup_abi.h). GemOS started
- * from a floppy (boot drive below 0x80) is the install floppy: it mounts
- * no disk, opens GemOS Setup and lets it make an ATA disk a system disk.
+ * from a floppy (boot drive below 0x80: the install floppy, or the install
+ * CD in El Torito floppy emulation) mounts no disk, opens GemOS Setup and
+ * lets it make an ATA disk a system disk.
  */
 
 int setup_mode(void);

@@ -2,21 +2,26 @@
  * The installer (kernel/setup/setup.h, docs/INSTALL.md).
  *
  * The install floppy has the layout of the boot area: stage 1 in sector 0,
- * stage 2 in sectors 1-32 and the kernel from sector 33. Installing copies
- * that to the same sectors of the chosen disk, formats GemFS in a
- * partition from sector 8192 to the end of the disk (at most 4 GB), and
- * writes the boot sector with the partition table last: a disk where the
- * install stopped half way does not look like a GemOS disk.
+ * stage 2 in sectors 1-32 and the kernel from sector 33. The install CD
+ * (tools/mkiso) starts that floppy through El Torito floppy emulation and
+ * holds it as the file INSTALL.IMG. Installing copies the boot area, from
+ * the medium GemOS started from, to the same sectors of the chosen disk,
+ * formats GemFS in a partition from sector 8192 to the end of the disk (at
+ * most 4 GB), and writes the boot sector with the partition table last: a
+ * disk where the install stopped half way does not look like a GemOS disk.
+ * Then the CD comes out of its drive, so the next start is from the disk.
  */
 
 #include "setup.h"
 
 #include "../../drivers/ata.h"
+#include "../../drivers/atapi.h"
 #include "../../drivers/floppy.h"
 #include "../../drivers/power.h"
 #include "../../drivers/serial.h"
 #include "../app/app_manager.h"
 #include "../fs/gemfs.h"
+#include "../fs/iso9660.h"
 #include "../gfx/icons.h"
 #include "../gui/topbar/topbar.h"
 #include "../include/boot_info.h"
@@ -32,6 +37,7 @@
 #define STAGE2_SECTORS 32U
 #define CHUNK_SECTORS 64U
 #define GEMFS_MAX_SECTORS ((1U << 20) * 8U) /* 4 GB */
+#define INSTALL_FILE "INSTALL.IMG"
 
 extern uint8_t _binary_setup_image_bin_start[];
 extern uint8_t _binary_setup_image_bin_end[];
@@ -61,7 +67,11 @@ void setup_init(void) {
   }
   app_register(&setup);
   topbar_add_system_item("Install GemOS", setup_action);
-  serial_print("[SETUP] Started from a floppy: setup mode, no disk mounted\n");
+  serial_print(boot_info.boot_cd
+                   ? "[SETUP] Started from the install CD: setup mode, no "
+                     "disk mounted\n"
+                   : "[SETUP] Started from a floppy: setup mode, no disk "
+                     "mounted\n");
   setup_open();
 }
 
@@ -123,10 +133,26 @@ int setup_list_disks(gemos_disk_info_t *out, uint32_t max) {
 
 /* -- installing -------------------------------------------------------------- */
 
+/* The kernel header in sector BOOT_KERNEL_LBA of an install image:
+ * GEMOS_OK and the sectors of the whole boot area, or GEMOS_ERR_FORMAT. */
+static int boot_area_sectors(const uint8_t *header, uint32_t image_sectors,
+                             uint32_t *sectors) {
+  uint32_t kernel_bytes;
+
+  memcpy(&kernel_bytes, header + KERNEL_HEADER_SIZE_OFFSET,
+         sizeof(kernel_bytes));
+  *sectors = BOOT_KERNEL_LBA + (kernel_bytes + SECTOR - 1U) / SECTOR;
+  if (memcmp(header + KERNEL_HEADER_MAGIC_OFFSET, "GEMK", 4) != 0 ||
+      kernel_bytes == 0U || *sectors > image_sectors ||
+      *sectors > BOOT_AREA_SECTORS) {
+    return GEMOS_ERR_FORMAT;
+  }
+  return GEMOS_OK;
+}
+
 /* The boot area from the floppy: stage 1, stage 2 and the kernel, in one
  * block of the heap (*size bytes, whole sectors). */
 static int read_floppy(uint8_t **image, uint32_t *size) {
-  uint32_t kernel_bytes;
   uint32_t sectors;
   int result = floppy_begin(); /* on an error it has ended by itself */
 
@@ -145,12 +171,7 @@ static int read_floppy(uint8_t **image, uint32_t *size) {
                ? GEMOS_ERR_NO_DISK
                : GEMOS_ERR_IO;
   }
-  memcpy(&kernel_bytes, sector_buf + KERNEL_HEADER_SIZE_OFFSET,
-         sizeof(kernel_bytes));
-  sectors = BOOT_KERNEL_LBA + (kernel_bytes + SECTOR - 1U) / SECTOR;
-  if (memcmp(sector_buf + KERNEL_HEADER_MAGIC_OFFSET, "GEMK", 4) != 0 ||
-      kernel_bytes == 0U || sectors > FLOPPY_SECTORS ||
-      sectors > BOOT_AREA_SECTORS) {
+  if (boot_area_sectors(sector_buf, FLOPPY_SECTORS, &sectors) != GEMOS_OK) {
     floppy_end();
     serial_print("[SETUP] The floppy in drive A is not the install floppy\n");
     return GEMOS_ERR_FORMAT;
@@ -170,6 +191,95 @@ static int read_floppy(uint8_t **image, uint32_t *size) {
   }
   *size = sectors * SECTOR;
   return GEMOS_OK;
+}
+
+static int cd_status(int error) {
+  switch (error) {
+  case ATAPI_ERR_NO_DRIVE:
+  case ATAPI_ERR_NO_DISC:
+    return GEMOS_ERR_NO_DISK;
+  case ISO_ERR_FORMAT:
+  case ISO_ERR_NOENT:
+    return GEMOS_ERR_FORMAT;
+  case ISO_ERR_NOMEM:
+    return GEMOS_ERR_TOO_BIG;
+  default:
+    return GEMOS_ERR_IO;
+  }
+}
+
+/* The same from INSTALL.IMG on the install CD; *drive is its CD drive. */
+static int read_cd(uint8_t **image, uint32_t *size, int *drive) {
+  iso_file_t file;
+  uint32_t sectors;
+  int result = iso_open(drive);
+
+  *image = NULL;
+  if (result == ISO_OK) {
+    result = iso_find(INSTALL_FILE, &file);
+    if (result == ISO_OK) {
+      result = iso_read(&file, BOOT_KERNEL_LBA * SECTOR, sector_buf, SECTOR);
+      result = result == (int)SECTOR ? ISO_OK
+               : result < 0          ? result
+                                     : ISO_ERR_FORMAT;
+    }
+    if (result != ISO_OK) {
+      iso_close();
+    }
+  }
+  if (result != ISO_OK) {
+    serial_print("[SETUP] The install CD cannot be read: ");
+    serial_print(iso_error(result));
+    serial_print("\n");
+    return cd_status(result);
+  }
+  if (boot_area_sectors(sector_buf, file.size / SECTOR, &sectors) !=
+      GEMOS_OK) {
+    iso_close();
+    serial_print("[SETUP] " INSTALL_FILE " on the CD holds no GemOS kernel\n");
+    return GEMOS_ERR_FORMAT;
+  }
+  *image = (uint8_t *)kalloc(sectors * SECTOR);
+  if (*image == NULL) {
+    iso_close();
+    return GEMOS_ERR_TOO_BIG;
+  }
+  result = iso_read(&file, 0, *image, sectors * SECTOR);
+  iso_close();
+  if (result != (int)(sectors * SECTOR) || (*image)[510] != 0x55U ||
+      (*image)[511] != 0xAAU) {
+    kfree(*image);
+    *image = NULL;
+    serial_print("[SETUP] The install CD cannot be read\n");
+    return result < 0 ? cd_status(result) : GEMOS_ERR_FORMAT;
+  }
+  *size = sectors * SECTOR;
+  return GEMOS_OK;
+}
+
+/* From the medium GemOS started from; from the other one if that has no
+ * install image (a BIOS that does not say it started a CD). *drive is the
+ * CD drive, or -1 for the floppy. */
+static int read_boot_area(uint8_t **image, uint32_t *size, int *drive) {
+  int from_cd = boot_info.boot_cd != 0U;
+  int result = GEMOS_ERR_NO_DISK;
+
+  for (int attempt = 0; attempt < 2; ++attempt, from_cd = !from_cd) {
+    int tried;
+
+    *drive = -1;
+    tried = from_cd ? read_cd(image, size, drive) : read_floppy(image, size);
+    if (attempt == 0) {
+      result = tried;
+    }
+    if (tried == GEMOS_OK) {
+      return GEMOS_OK;
+    }
+    if (tried != GEMOS_ERR_NO_DISK && tried != GEMOS_ERR_FORMAT) {
+      return attempt == 0 ? tried : result;
+    }
+  }
+  return result;
 }
 
 static int write_sectors(int index, uint32_t lba, const uint8_t *data,
@@ -199,7 +309,8 @@ static void print_mb(uint32_t sectors) {
 int setup_install(uint32_t index) {
   const ata_device_t *dev = ata_get_device((int)index);
   uint8_t *image;
-  uint32_t size;
+  uint32_t size = 0;
+  int cd_drive;
   uint32_t partition;
   uint8_t *entry;
   char version[KERNEL_VERSION_MAX + 1];
@@ -217,7 +328,7 @@ int setup_install(uint32_t index) {
     serial_print(" is too small for GemOS\n");
     return GEMOS_ERR_TOO_BIG;
   }
-  result = read_floppy(&image, &size);
+  result = read_boot_area(&image, &size, &cd_drive);
   if (result != GEMOS_OK) {
     return result;
   }
@@ -234,6 +345,8 @@ int setup_install(uint32_t index) {
   ata_allow_writes((int)index); /* the disk the person chose */
   serial_print("[SETUP] Installing GemOS ");
   serial_print(version);
+  serial_print(" from ");
+  serial_print(cd_drive >= 0 ? "the CD" : "the floppy");
   serial_print(" on ");
   serial_print(dev->model);
   serial_print("\n");
@@ -277,7 +390,19 @@ int setup_install(uint32_t index) {
   serial_print(", GemFS ");
   print_mb(partition);
   serial_print("\n");
-  return GEMOS_OK;
+  if (cd_drive < 0) {
+    return GEMOS_INSTALLED_FROM_FLOPPY;
+  }
+  /* the next start must come from the disk, not the CD again */
+  result = atapi_eject(cd_drive);
+  serial_print(result == ATAPI_OK ? "[SETUP] Ejected the install CD\n"
+                                  : "[SETUP] Could not eject the CD: ");
+  if (result != ATAPI_OK) {
+    serial_print(atapi_error(result));
+    serial_print("\n");
+  }
+  return result == ATAPI_OK ? GEMOS_INSTALLED_FROM_CD_EJECTED
+                            : GEMOS_INSTALLED_FROM_CD;
 }
 
 int setup_restart(void) {

@@ -1,5 +1,5 @@
 //! The installer (include/gemos/setup_abi.h): only GemOS started from the
-//! install floppy may install and restart.
+//! install floppy or CD may install and restart.
 
 use super::{Result, syscall_result};
 
@@ -49,9 +49,24 @@ pub fn disks(out: &mut [Disk; LIST_MAX]) -> Result<usize> {
     Ok((count as usize).min(LIST_MAX))
 }
 
-/// Erase that disk and install GemOS from the floppy in drive A.
-pub fn install(index: u32) -> Result<()> {
-    syscall_result(unsafe { gemos_rust_install(index) }).map(|_| ())
+/// Where the installed system came from (GEMOS_INSTALLED_*).
+#[derive(Clone, Copy, PartialEq)]
+pub enum Installed {
+    /// The install floppy in drive A.
+    Floppy,
+    /// The install CD, which is still in its drive.
+    Cd,
+    /// The install CD, and its drive has opened.
+    CdEjected,
+}
+
+/// Erase that disk and install GemOS from the install floppy or CD.
+pub fn install(index: u32) -> Result<Installed> {
+    Ok(match syscall_result(unsafe { gemos_rust_install(index) })? {
+        1 => Installed::Cd,
+        2 => Installed::CdEjected,
+        _ => Installed::Floppy,
+    })
 }
 
 /// Restart the machine. Returns only when it is refused.

@@ -41,6 +41,7 @@ stage2_start:
     ; Save boot drive number (passed in DL from Stage 1)
     mov [boot_drive_saved], dl
     mov [bi_boot_drive], dl
+    call check_cd
     
     ; Print welcome message
     mov si, msg_stage2
@@ -400,6 +401,29 @@ setup_vbe:
     jmp halt
 
 ; =============================================================================
+; A CD that the BIOS starts as a floppy (El Torito floppy emulation) answers
+; INT 13h AX=4B01h for the emulated drive with its specification packet
+; (13h bytes, the first one is the size). A real floppy or a BIOS without
+; El Torito returns CF set. The kernel then reads the install files from
+; the CD instead of drive A.
+; =============================================================================
+check_cd:
+    cmp byte [boot_drive_saved], 0x80
+    jae .done                   ; hard disks are never emulated here
+    mov byte [cd_spec], 0
+    mov ax, 0x4B01
+    mov dl, [boot_drive_saved]
+    mov si, cd_spec
+    stc
+    int 0x13
+    jc .done
+    cmp byte [cd_spec], 0x13
+    jne .done
+    mov dword [bi_boot_cd], 1
+.done:
+    ret
+
+; =============================================================================
 ; Disk access: INT 13h extensions (LBA) if the BIOS has them for the boot
 ; drive (hard disks), CHS with the geometry from AH=08h otherwise (floppies)
 ; =============================================================================
@@ -424,14 +448,22 @@ disk_init:
     mov es, di
     int 0x13
     pop es
-    jc disk_error
+    jc .floppy
     and cx, 0x3F                ; CL[5:0] = sectors per track
-    jz disk_error
+    jz .floppy
     mov [disk_spt], cx
     mov dl, dh                  ; DH = last head
     xor dh, dh
     inc dx
     mov [disk_heads], dx
+    ret
+.floppy:
+    ; some BIOSes do not answer AH=08h for a floppy emulated from a CD:
+    ; a floppy drive without an answer is a 1.44 MB one
+    cmp byte [boot_drive_saved], 0x80
+    jae disk_error
+    mov word [disk_spt], 18
+    mov word [disk_heads], 2
     ret
 
 ; Read CX sectors (1..CHUNK_SECTORS) starting at LBA EAX into BUFFER_SEG:0.
@@ -697,6 +729,7 @@ msg_kernel_fail:    db '  Kernel FAILED!', 0x0D, 0x0A, 0
 msg_bad_header:     db '  Bad kernel header!', 0x0D, 0x0A, 0
 
 ; disk access state (disk_init)
+cd_spec:            times 0x13 db 0 ; El Torito specification packet
 disk_use_lba:       db 0
 disk_spt:           dw 0
 disk_heads:         dw 0
@@ -762,6 +795,7 @@ bi_e820_count:      dd 0
 bi_e820:            times BOOT_INFO_E820_MAX * 24 db 0
 bi_vbe_mode_info:   times 256 db 0  ; ModeInfoBlock of bi_vbe_mode
 bi_font_8x16:       dd 0            ; VGA BIOS 8x16 font (linear), 0 = none
+bi_boot_cd:         dd 0            ; 1: a CD in El Torito floppy emulation
 
 ; Pad Stage 2 to fill allocated sectors
 times (STAGE2_SECTORS * 512) - ($ - $$) db 0

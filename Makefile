@@ -10,10 +10,12 @@
 #
 # Targets:
 #   make all    - build build/gemos.img (system disk: boot area + GemFS),
-#                 build/update.img (FAT12 floppy with the system package)
-#                 and build/install.img (the install floppy)
+#                 build/update.img (FAT12 floppy with the system package),
+#                 build/install.img (the install floppy) and build/gemos.iso
+#                 (the install CD: that floppy and the system package)
 #   make run-setup - install GemOS from the install floppy onto an empty
 #                 disk in QEMU (build/setup-disk.img), then start it
+#   make run-cd - the same from the install CD
 #   make run    - boot build/disk.img in QEMU: a copy of the system disk
 #                 that keeps its files; each run puts the new boot loader
 #                 and kernel in front of them. FLOPPY=image puts a floppy in
@@ -98,6 +100,7 @@ DISK_IMAGE := $(BUILD_DIR)/disk.img
 UPDATE_IMAGE := $(BUILD_DIR)/update.img
 INSTALL_IMAGE := $(BUILD_DIR)/install.img
 SYSTEM_PACKAGE := $(BUILD_DIR)/GEMOS.GPK
+CD_IMAGE := $(BUILD_DIR)/gemos.iso
 RUST_SDK := $(RUST_BUILD_DIR)/libgemos.rlib
 RUST_DEMO_LIB := $(RUST_BUILD_DIR)/librustdemo.a
 RUST_EXPLORER_LIB := $(RUST_BUILD_DIR)/libexplorer.a
@@ -133,6 +136,7 @@ KERNEL_C_SOURCES := kernel/kernel.c kernel/console.c kernel/gdt.c kernel/idt.c \
                     apps/textedit/utextedit_launcher.c \
                     apps/explorer/explorer.c apps/versions/versions.c \
                     kernel/fs/gemfs.c kernel/fs/crc32.c kernel/fs/fat12.c \
+                    kernel/fs/iso9660.c \
                     kernel/pkg/package.c kernel/setup/setup.c \
                     kernel/font/aa.c kernel/font/truetype.c kernel/font/scanline.c \
                     kernel/font/font_cache.c kernel/font/font_mem.c
@@ -148,7 +152,7 @@ endif
 
 DRIVER_SOURCES := drivers/serial.c drivers/vbe.c drivers/pic.c drivers/pit.c \
                   drivers/keyboard.c drivers/mouse.c drivers/ata.c drivers/rtc.c \
-                  drivers/power.c drivers/floppy.c
+                  drivers/power.c drivers/floppy.c drivers/atapi.c
 
 LIB_SOURCES := lib/string.c
 
@@ -227,12 +231,12 @@ $(call obj,kernel/entry.S): VERSION
 # Targets
 # =============================================================================
 
-.PHONY: all clean run run-setup debug info selftest rust run-rust test-rust check-cpu
+.PHONY: all clean run run-setup run-cd debug info selftest rust run-rust test-rust check-cpu
 
 # Keep intermediate files (e.g. build/uterm_image.bin) instead of deleting them
 .SECONDARY:
 
-all: $(OS_IMAGE) $(UPDATE_IMAGE) $(INSTALL_IMAGE)
+all: $(OS_IMAGE) $(UPDATE_IMAGE) $(INSTALL_IMAGE) $(CD_IMAGE)
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
@@ -466,6 +470,17 @@ $(INSTALL_IMAGE): $(BOOT_STAGE1) $(BOOT_STAGE2) $(KERNEL_BIN)
 	@mv $@.tmp $@
 	@echo "Install floppy created: $@"
 
+# The install CD (docs/INSTALL.md, tools/mkiso): BIOSes start the install
+# floppy from it (El Torito floppy emulation); GemOS Setup reads the boot
+# area from its INSTALL.IMG, Version Manager the system package.
+CD_FILES := $(SYSTEM_PACKAGE) README.TXT=tools/release/cd-readme.txt \
+            LICENSE.TXT=LICENSE OFL.TXT=assets/OFL.txt
+
+$(CD_IMAGE): $(INSTALL_IMAGE) $(SYSTEM_PACKAGE) tools/mkiso \
+             tools/release/cd-readme.txt LICENSE assets/OFL.txt
+	tools/mkiso $@ --boot $(INSTALL_IMAGE) $(CD_FILES)
+	@echo "Install CD created: $@"
+
 # Install GemOS in QEMU: the install floppy and an empty 64 MB disk
 # (build/setup-disk.img, kept). The BIOS tries the disk first, so once
 # GemOS is installed the same command starts it from the disk.
@@ -476,6 +491,15 @@ run-setup: $(INSTALL_IMAGE)
 	$(QEMU) -drive file=$(SETUP_DISK),if=ide,index=0,format=raw \
 	  -drive file=$(INSTALL_IMAGE),if=floppy,index=0,format=raw \
 	  -boot order=ca -serial stdio -m 128M
+
+# The same from the install CD, on the secondary channel like a laptop's
+# CD drive. Setup opens the drive after the install, so the next start
+# comes from the disk.
+run-cd: $(CD_IMAGE)
+	@[ -f $(SETUP_DISK) ] || { truncate -s 64M $(SETUP_DISK) && echo "Created $(SETUP_DISK)"; }
+	$(QEMU) -drive file=$(SETUP_DISK),if=ide,index=0,format=raw \
+	  -drive file=$(CD_IMAGE),if=ide,index=2,media=cdrom,format=raw \
+	  -boot order=cd -serial stdio -m 128M
 
 # Run in QEMU. Drive A is there even without FLOPPY, empty, so the QEMU
 # monitor can put a floppy in later (change floppy0 build/update.img).

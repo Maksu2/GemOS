@@ -223,6 +223,9 @@ static void boot_info_log(void) {
   serial_print(" bytes, VBE mode 0x");
   serial_print_hex(boot_info.vbe_mode);
   serial_print("\n");
+  if (boot_info.boot_cd) {
+    serial_print("[BOOT] Started from a CD (floppy emulation)\n");
+  }
 
   for (uint32_t i = 0; i < boot_info.e820_count; ++i) {
     const e820_entry_t *entry = &boot_info.e820[i];

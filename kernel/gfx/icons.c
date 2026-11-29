@@ -324,6 +324,7 @@ const icon_t icon_floppy = {0, 0, 0};
 const icon_t icon_system = {0, 0, 0};
 const icon_t icon_setup = {0, 0, 0};
 const icon_t icon_disk = {0, 0, 0};
+const icon_t icon_cd = {0, 0, 0};
 
 /* A hard disk seen from the front: case, a slot and the activity light */
 static void outline_disk(gfx_context_t *ctx, int x, int y, int top,
@@ -346,6 +347,17 @@ void icon_draw_outline(gfx_context_t *ctx, int x, int y, const icon_t *icon,
                        uint32_t ink) {
   if (icon == &icon_disk) {
     outline_disk(ctx, x, y, 4, ink);
+  } else if (icon == &icon_cd) {
+    /* a disc: the rim as an octagon, the hole in the middle */
+    gfx_draw_line(ctx, x + 5, y + 1, x + 10, y + 1, ink);
+    gfx_draw_line(ctx, x + 10, y + 1, x + 14, y + 5, ink);
+    gfx_draw_line(ctx, x + 14, y + 5, x + 14, y + 10, ink);
+    gfx_draw_line(ctx, x + 14, y + 10, x + 10, y + 14, ink);
+    gfx_draw_line(ctx, x + 10, y + 14, x + 5, y + 14, ink);
+    gfx_draw_line(ctx, x + 5, y + 14, x + 1, y + 10, ink);
+    gfx_draw_line(ctx, x + 1, y + 10, x + 1, y + 5, ink);
+    gfx_draw_line(ctx, x + 1, y + 5, x + 5, y + 1, ink);
+    gfx_draw_rect(ctx, x + 6, y + 6, 4, 4, ink);
   } else if (icon == &icon_setup) {
     /* an arrow going down into a disk */
     gfx_draw_line(ctx, x + 8, y + 1, x + 8, y + 7, ink);
