@@ -57,7 +57,8 @@ list.
 The installed disk is the same as `build/gemos.img`, only with more room
 for files: at the first start GemOS puts its programs on GemFS and creates
 `/Home`. Later versions and apps come through Version Manager
-([PACKAGES.md](PACKAGES.md)): a newer GemOS CD in the drive, or a floppy.
+([PACKAGES.md](PACKAGES.md)): a USB stick with the `.gpk` files, a newer
+GemOS CD in the drive, or a floppy.
 
 ## In QEMU
 
@@ -137,7 +138,8 @@ does not read the ACPI tables of a real machine yet).
 ## Not yet
 
 - GemOS has not run on a real computer yet.
-- No USB: packages come from a CD or a floppy.
+- USB is only for sticks with packages, read only, plugged straight into
+  the computer (no hubs), on an OHCI controller.
 - A kernel larger than the floppy (about 1.4 MB) does not fit in the
   install image, on the floppy or the CD.
 - GemOS takes the whole disk; sharing it with another system (a boot

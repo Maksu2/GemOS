@@ -56,12 +56,14 @@ the BIOS starts its floppy image, Setup reads the boot area from the CD
 and opens the drive after the install, and on the next start (the CD back
 in) Version Manager reads GEMOS.GPK from it.
 
---packages tests Version Manager (docs/PACKAGES.md): a CD (tools/mkiso)
-with a system package (this kernel with another version in its header) and
-an app, and a FAT12 floppy with a damaged package. Version Manager lists
-them, installs the first two with Enter and refuses the third; the app
-starts from the Apps menu, empty drives are reported, and after a restart
-the new kernel runs and the app is still in the menu.
+--packages tests Version Manager (docs/PACKAGES.md): a USB stick on an
+OHCI controller (tools/mkstick: FAT32 in an MBR partition, with the "._"
+files a Mac leaves) with a system package (this kernel with another
+version in its header), a CD (tools/mkiso) with an app, and a FAT12 floppy
+with a damaged package. Version Manager lists them, installs the first two
+with Enter and refuses the third; the app starts from the Apps menu, empty
+drives are reported, and after a restart the new kernel runs and the app
+is still in the menu.
 
 With --matrix it runs the smoke test once per machine variant (32/64/256 MB
 of RAM, no GemFS partition, 4 MB of VRAM, a partition without GemFS or with a damaged superblock, a second boot, a slow
@@ -351,6 +353,7 @@ TEST_SYSTEM_VERSION = "9.9.9-smoke"
 MKGPK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mkgpk")
 MKFLOPPY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mkfloppy")
 MKISO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mkiso")
+MKSTICK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mkstick")
 CD_DRIVE = "file=%s,if=ide,index=2,media=cdrom,format=raw"  # secondary master
 
 
@@ -888,10 +891,11 @@ class Smoke:
                 f.write(random_bytes(SPARE_DISK_SIZE, 0x5A5E))
 
     def prepare_packages(self):
-        """The CD for --packages: GEMOS.GPK (the kernel of this disk with
-        TEST_SYSTEM_VERSION in its header) and HELLO.GPK (ABOUT.ELF as the
-        app "hello" 1.0.0); the floppy: BROKEN.GPK ("hello" 1.1.0 with one
-        byte of its program changed, so its checksum fails)."""
+        """The USB stick for --packages: GEMOS.GPK (the kernel of this disk
+        with TEST_SYSTEM_VERSION in its header) and the Mac's "._" file
+        next to it; the CD: HELLO.GPK (ABOUT.ELF as the app "hello" 1.0.0);
+        the floppy: BROKEN.GPK ("hello" 1.1.0 with one byte of its program
+        changed, so its checksum fails)."""
         def tool(*args):
             result = subprocess.run([sys.executable] + list(args),
                                     capture_output=True)
@@ -917,9 +921,10 @@ class Smoke:
             byte = f.read(1)
             f.seek(-100, os.SEEK_END)
             f.write(bytes([byte[0] ^ 0xFF]))
+        self.disks["stick"] = os.path.join(self.out, "stick.img")
+        tool(MKSTICK, self.disks["stick"], files["GEMOS.GPK"], "--mac-junk")
         self.disks["cd"] = os.path.join(self.out, "packages.iso")
-        tool(MKISO, self.disks["cd"], files["GEMOS.GPK"], files["HELLO.GPK"],
-             "--label", "PACKAGES")
+        tool(MKISO, self.disks["cd"], files["HELLO.GPK"], "--label", "PACKAGES")
         self.disks["floppy"] = os.path.join(self.out, "floppy.img")
         tool(MKFLOPPY, self.disks["floppy"], files["BROKEN.GPK"],
              "--label", "PACKAGES")
@@ -1213,6 +1218,12 @@ class Smoke:
                     % self.disks["floppy"]]
         if "cd" in self.disks:
             cmd += ["-drive", CD_DRIVE % self.disks["cd"]]
+        if "stick" in self.disks:
+            # the Toshiba's USB controller is an OHCI one too
+            cmd += ["-device", "pci-ohci,id=ohci",
+                    "-drive", "if=none,id=stick,format=raw,file=%s"
+                    % self.disks["stick"],
+                    "-device", "usb-storage,bus=ohci.0,drive=stick,id=stickdev"]
         if self.args.no_acpi:
             # no ACPI power management, so no port turns the machine off
             cmd += ["-machine", "pc,acpi=off"]
@@ -3054,10 +3065,14 @@ class Smoke:
             line = self.open_versions("first")
             text = self.log_text()
             self.check("Packages: 3, 3 to install" in line and
-                       "[VERSIONS] CD: 2 package(s), 2 to install" in text and
+                       "[VERSIONS] USB: 1 package(s), 1 to install" in text and
+                       "[VERSIONS] CD: 1 package(s), 1 to install" in text and
                        "[VERSIONS] Floppy: 1 package(s), 1 to install" in text,
-                       "packages: 2 packages on the CD and 1 on the floppy to "
-                       "install (GemOS is newer)", line)
+                       "packages: one package to install on the USB stick (the "
+                       "Mac's ._ file left out), the CD and the floppy each "
+                       "(GemOS is newer)", line)
+            self.check(re.search(r"\[USB\] Port 1: [^\n]*, \d+ MB", text),
+                       "packages: the USB stick is found and ready")
             self.versions_key(
                 "ret", r"\[PKG\] Installed GemOS %s: \d+ bytes of kernel"
                 % re.escape(TEST_SYSTEM_VERSION),
@@ -3081,13 +3096,18 @@ class Smoke:
             time.sleep(0.3)
             self.monitor.cmd("eject -f floppy0")
             self.monitor.cmd("eject -f ide1-cd0")
+            self.monitor.cmd("device_del stickdev")
+            time.sleep(0.5)
             since = len(self.log_text())
             self.versions_key(
                 "r", r"\[VERSIONS\] Floppy: No disk in drive A\.",
                 "packages: R with an empty drive says there is no disk")
             self.check("[VERSIONS] CD: No CD in the drive." in
+                       self.log_text()[since:] and
+                       "[VERSIONS] USB: No USB stick." in
                        self.log_text()[since:],
-                       "packages: ... and that the CD drive is empty")
+                       "packages: ... and that the CD drive is empty and the "
+                       "USB stick is out")
         else:
             text = self.log_text()
             self.check(re.search(r"\[BOOT\] GemOS %s\r?\n"

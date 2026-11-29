@@ -1,13 +1,18 @@
 # Packages and Version Manager
 
-GemOS installs apps and new versions of itself from a CD or from a floppy
-in drive A. A package is one GPK file ("GemOS PacKage"), in the root
-directory of an ISO 9660 CD or a FAT12 floppy, so either can be made on
-any computer. **Apps → Version Manager** reads both when it opens (and on
-**Check drives** or `R`), shows what is installed and what the CD and the
-floppy offer (the CD's packages first, each with the icon of its drive),
-and installs a package with **Install**/**Update** or Enter. The install
-CD of a release holds `GEMOS.GPK`: put a newer one in the drive to update.
+GemOS installs apps and new versions of itself from a USB stick, a CD or
+a floppy in drive A. A package is one GPK file ("GemOS PacKage"), in the
+root directory of a FAT stick, an ISO 9660 CD or a FAT12 floppy, so any
+computer can make one. **Apps → Version Manager** reads all three when it
+opens (and on **Check drives** or `R`), shows what is installed and what
+the drives offer (the stick's packages first, then the CD's and the
+floppy's, each with the icon of its drive), and installs a package with
+**Install**/**Update** or Enter.
+
+To update GemOS: copy `GemOS-*.gpk` of a newer release (or `GEMOS.GPK`
+from `make all`) to a USB stick, plug it in, open Version Manager,
+**Update**, restart. The install CD of a release holds the same package,
+so a newer CD in the drive does it too.
 
 ## The system disk
 
@@ -75,6 +80,31 @@ newer than `1.9.0`); a pre-release (`0.3.0-test.2`) comes before the same
 version without one. It offers **Update** for a newer version, **Install**
 for a new app, and shows **Installed**, **Older**, **Restart** (GemOS
 installed, not yet running) or **Not a package**.
+
+## USB sticks
+
+`drivers/ohci.c` drives the USB controller: OHCI, the kind of the late
+1990s (the Toshiba Satellite 2060CDS has an NEC one; QEMU: `-device
+pci-ohci`), found on PCI (`drivers/pci.c`), polled, taken over from the
+BIOS if it was using it. `drivers/usb.c` resets the ports when a caller
+wants a stick, sets up the first mass storage device (Bulk-Only, SCSI
+commands, 512-byte sectors) and reads it; hubs, UHCI/EHCI controllers and
+writing are not there. `kernel/fs/fat.c` reads FAT12/16/32 from the whole
+stick or its first FAT partition, root directory only, and leaves out
+hidden files and the `._NAME` files a Mac writes next to every file.
+
+On a Mac: Disk Utility → the stick → Erase, format **MS-DOS (FAT)**,
+scheme **Master Boot Record**; then copy the `.gpk` files into it (any
+name ending in `.gpk`). Windows and Linux (`mkfs.vfat`) make the same.
+On the host for QEMU:
+
+```bash
+tools/mkstick stick.img build/GEMOS.GPK --mac-junk   # FAT32 in an MBR partition
+tools/mkstick ls stick.img
+qemu-system-i386 ... -device pci-ohci,id=ohci \
+  -drive if=none,id=stick,format=raw,file=stick.img \
+  -device usb-storage,bus=ohci.0,drive=stick
+```
 
 ## CDs
 

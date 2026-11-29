@@ -577,7 +577,7 @@ static int syscall_package_list(uint32_t source, uintptr_t out, uint32_t max) {
   int result;
 
   if (source != GEMOS_PACKAGE_INSTALLED && source != GEMOS_PACKAGE_FLOPPY &&
-      source != GEMOS_PACKAGE_CD) {
+      source != GEMOS_PACKAGE_CD && source != GEMOS_PACKAGE_USB) {
     return GEMOS_ERR_INVAL;
   }
   if (max > GEMOS_PACKAGE_LIST_MAX) {

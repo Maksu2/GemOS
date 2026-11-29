@@ -53,6 +53,8 @@ pub enum Source {
     Floppy = 1,
     /// The *.GPK files on the CD in the CD drive (reads the disc).
     Cd = 2,
+    /// The *.GPK files on the USB stick (FAT).
+    Usb = 3,
 }
 
 unsafe extern "C" {

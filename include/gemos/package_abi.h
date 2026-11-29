@@ -17,9 +17,13 @@
  *   GEMOS_PACKAGE_CD: the same from the root directory of the ISO 9660 CD
  *     in the first CD drive that has one. GEMOS_ERR_NO_DISK without a CD
  *     drive or a CD, GEMOS_ERR_FORMAT for a CD without ISO 9660.
+ *   GEMOS_PACKAGE_USB: the same from the first USB stick (FAT12/16/32, on
+ *     the whole stick or in its first FAT partition). GEMOS_ERR_NO_DISK
+ *     without a USB controller GemOS knows (OHCI) or a stick,
+ *     GEMOS_ERR_FORMAT for a stick without FAT.
  *
  * SYS_package_install (const char *file, source): installs that package
- * from the floppy (GEMOS_PACKAGE_FLOPPY) or the CD (GEMOS_PACKAGE_CD). An
+ * from the floppy (GEMOS_PACKAGE_FLOPPY), the CD (_CD) or the stick (_USB). An
  * app goes to /Apps/<name>/ and into the Apps menu; GemOS itself replaces
  * the kernel on the system disk and runs after the next start.
  * GEMOS_ERR_FORMAT for a damaged package, GEMOS_ERR_DENIED when GemOS does
@@ -29,6 +33,7 @@
 #define GEMOS_PACKAGE_INSTALLED 0U
 #define GEMOS_PACKAGE_FLOPPY 1U
 #define GEMOS_PACKAGE_CD 2U
+#define GEMOS_PACKAGE_USB 3U
 
 #define GEMOS_PACKAGE_NAME_MAX 16    /* with the NUL */
 #define GEMOS_PACKAGE_TITLE_MAX 32
@@ -45,10 +50,10 @@ typedef struct {
   char name[GEMOS_PACKAGE_NAME_MAX]; /* "gemos", "rustdemo" */
   char title[GEMOS_PACKAGE_TITLE_MAX];
   char version[GEMOS_PACKAGE_VERSION_MAX]; /* "0.3.0", "1.2.0-test.1" */
-  char file[GEMOS_PACKAGE_FILE_MAX];       /* on the floppy or CD, else "" */
+  char file[GEMOS_PACKAGE_FILE_MAX];       /* on the drive, else "" */
   uint8_t kind;   /* GEMOS_PACKAGE_*, 0 when not valid */
   uint8_t valid;  /* 1: a package header that makes sense */
-  uint8_t source; /* GEMOS_PACKAGE_FLOPPY / _CD; 0 when installed */
+  uint8_t source; /* GEMOS_PACKAGE_FLOPPY / _CD / _USB; 0 when installed */
   uint32_t size; /* bytes of the package file */
 } gemos_package_info_t;
 

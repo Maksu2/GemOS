@@ -53,6 +53,12 @@ int paging_is_user_range_mapped(page_directory_t *directory, uintptr_t address,
  * share the kernel page tables); used for guard pages. */
 void paging_unmap_kernel_page(uintptr_t address);
 
+/* Map device registers 1:1 and uncached in the kernel's tables (4 MB at a
+ * time; already mapped regions, such as the framebuffer, stay as they
+ * are). Only before process_init: every process's page directory is a
+ * copy of the kernel's. 1 when mapped. */
+int paging_map_mmio(uintptr_t physical, uint32_t size);
+
 uintptr_t page_frame_alloc(void);
 void page_frame_free(uintptr_t frame);
 #ifdef GEMOS_SELFTEST

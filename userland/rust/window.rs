@@ -93,6 +93,7 @@ pub enum Icon {
     Setup = 9,
     Disk = 10,
     Cd = 11,
+    Usb = 12,
 }
 
 #[repr(C)]

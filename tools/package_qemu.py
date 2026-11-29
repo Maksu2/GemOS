@@ -5,9 +5,10 @@ Every launcher carries the system disk (made once in the user's folder and
 kept, with the files on it) and the update floppy (put in drive A at every
 start: Version Manager installs a newer GemOS from it). The release also
 gets the update floppy on its own, the install floppy (GemOS Setup puts
-GemOS on an empty disk, docs/INSTALL.md), and the install CD (make:
+GemOS on an empty disk, docs/INSTALL.md), the install CD (make:
 build/gemos.iso, tools/mkiso): BIOSes start the install floppy from it,
-Setup installs from it, and Version Manager updates from its GEMOS.GPK."""
+Setup installs from it, and Version Manager updates from its GEMOS.GPK,
+and the system package on its own, to copy to a USB stick."""
 
 import argparse
 import base64
@@ -53,7 +54,7 @@ def write_package(directory, platform, version, values):
     return archive
 
 
-def package(image, floppy, install, cd, output, version):
+def package(image, floppy, install, cd, gpk, output, version):
     image_bytes = image.read_bytes()
     if image_bytes[510:512] != b"\x55\xaa" or image_bytes[446 + 4] != 0x7F or \
             image_bytes[33 * 512 + 4:33 * 512 + 8] != b"GEMK":
@@ -68,6 +69,8 @@ def package(image, floppy, install, cd, output, version):
     if cd_bytes[16 * 2048 + 1:16 * 2048 + 6] != b"CD001" or \
             cd_bytes[17 * 2048 + 7:17 * 2048 + 30] != b"EL TORITO SPECIFICATION":
         raise ValueError("expected the install CD (ISO 9660 with El Torito)")
+    if gpk.read_bytes()[:4] != b"GPK1":
+        raise ValueError("expected the system package (GPK)")
 
     mit = (ROOT / "LICENSE").read_text(encoding="utf-8")
     ofl = (ROOT / "assets" / "OFL.txt").read_text(encoding="utf-8")
@@ -93,6 +96,9 @@ def package(image, floppy, install, cd, output, version):
         iso = directory / f"GemOS-{version}.iso"
         shutil.copyfile(cd, iso)
         assets.append(iso)
+        system = directory / f"GemOS-{version}.gpk"
+        shutil.copyfile(gpk, system)
+        assets.append(system)
 
         checksums = directory / "SHA256SUMS.txt"
         checksums.write_text("".join(
@@ -110,12 +116,14 @@ def main():
     parser.add_argument("--floppy", type=Path, default=ROOT / "build" / "update.img")
     parser.add_argument("--install", type=Path, default=ROOT / "build" / "install.img")
     parser.add_argument("--cd", type=Path, default=ROOT / "build" / "gemos.iso")
+    parser.add_argument("--gpk", type=Path, default=ROOT / "build" / "GEMOS.GPK")
     parser.add_argument("--out", type=Path, default=ROOT / "build" / "release")
     parser.add_argument("--version", required=True)
     args = parser.parse_args()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.version):
         parser.error("version must be safe to use in a file name")
-    package(args.image, args.floppy, args.install, args.cd, args.out, args.version)
+    package(args.image, args.floppy, args.install, args.cd, args.gpk, args.out,
+            args.version)
 
 
 if __name__ == "__main__":

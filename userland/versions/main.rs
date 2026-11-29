@@ -1,9 +1,9 @@
 #![no_std]
 
 //! Version Manager: GemOS and the installed apps with their versions, and
-//! the packages on the CD and on the floppy in drive A that can be
+//! the packages on a USB stick, a CD and the floppy in drive A that can be
 //! installed or are newer (include/gemos/package_abi.h, docs/PACKAGES.md).
-//! It reads both when it opens and on Check drives (or R).
+//! It reads all three when it opens and on Check drives (or R).
 
 use core::cmp::Ordering;
 use core::ffi::c_char;
@@ -134,10 +134,10 @@ fn compare_versions(a: &[u8], b: &[u8]) -> Ordering {
     }
 }
 
-/// Packages found on the CD and the floppy together.
-const FOUND_MAX: usize = 2 * LIST_MAX;
+/// Packages found on the stick, the CD and the floppy together.
+const FOUND_MAX: usize = 3 * LIST_MAX;
 
-/// What can be done with a package on the CD or the floppy.
+/// What can be done with a package on a drive.
 #[derive(Clone, Copy, PartialEq)]
 enum Offer {
     Install,
@@ -158,10 +158,11 @@ struct Manager {
     frame: Frame,
     installed: [PackageInfo; LIST_MAX],
     installed_count: usize,
-    /// The CD's packages first, then the floppy's.
+    /// The stick's packages first, then the CD's, then the floppy's.
     found: [PackageInfo; FOUND_MAX],
     found_count: usize,
     scratch: [PackageInfo; LIST_MAX],
+    usb_problem: Option<i32>,
     cd_problem: Option<i32>,
     floppy_problem: Option<i32>,
     selected: Option<usize>,
@@ -182,6 +183,7 @@ impl Manager {
             found: [PackageInfo::EMPTY; FOUND_MAX],
             found_count: 0,
             scratch: [PackageInfo::EMPTY; LIST_MAX],
+            usb_problem: None,
             cd_problem: None,
             floppy_problem: None,
             selected: None,
@@ -263,22 +265,25 @@ impl Manager {
     }
 
     fn check_drives(&mut self, window: &Window) {
-        self.set_status(false, &[b"Reading the CD and the floppy in drive A..."]);
+        self.set_status(false, &[b"Reading the USB stick, the CD and the floppy..."]);
         self.found_count = 0;
         self.selected = None;
         let _ = self.render(window);
+        self.usb_problem = self.read_medium(Source::Usb);
         self.cd_problem = self.read_medium(Source::Cd);
         self.floppy_problem = self.read_medium(Source::Floppy);
         let count = self.found_count;
         let ready = self.ready(0);
         let mut line = Text::EMPTY;
         line.push(b"Packages: ").number(count).push(b", ").number(ready).push(b" to install");
-        if count == 0 && self.cd_problem.is_some() && self.floppy_problem.is_some() {
-            self.set_status(false, &[b"Put in a CD or a floppy with packages, then Check drives."]);
+        if count == 0 && self.usb_problem.is_some() && self.cd_problem.is_some() &&
+            self.floppy_problem.is_some()
+        {
+            self.set_status(false, &[b"Plug in a USB stick with packages, then Check drives."]);
         } else if count == 0 {
-            self.set_status(false, &[b"No packages on the CD or the floppy."]);
+            self.set_status(false, &[b"No packages on the drives."]);
         } else if ready == 0 {
-            self.set_status(false, &[b"Everything on the CD and the floppy is installed."]);
+            self.set_status(false, &[b"Everything on the drives is installed."]);
         } else {
             self.set_status(false, &[b"Choose Install or Update, or press Enter."]);
         }
@@ -291,7 +296,7 @@ impl Manager {
         if !self.offer(&package).can_install() {
             return;
         }
-        let source = if package.source == Source::Cd as u8 { Source::Cd } else { Source::Floppy };
+        let source = source_of(&package);
         self.set_status(false, &[b"Installing ", package.title(), b" ", package.version(), b"..."]);
         let _ = self.render(window);
         let mut line = Text::EMPTY;
@@ -392,7 +397,7 @@ impl Manager {
         }
         frame.icon(12, 10, Icon::System, ACCENT);
         frame.text(36, 10, layout.check.x - 44, 14, INK, heading.get());
-        icon_button(frame, layout.check, Icon::Cd, b"Check drives", INK);
+        icon_button(frame, layout.check, Icon::Usb, b"Check drives", INK);
         frame.fill(Rect::new(0, TOOLBAR - 1, layout.width, 1), RULE);
 
         section(frame, &layout, layout.installed_header, None, b"Installed", b"Version");
@@ -410,10 +415,13 @@ impl Manager {
             frame.fill(Rect::new(10, row.y + ROW - 1, layout.width - 20, 1), HEADER_PAPER);
         }
 
-        section(frame, &layout, layout.found_header, Some(Icon::Cd),
-                b"On the CD and the floppy (drive A)", b"Version");
+        section(frame, &layout, layout.found_header, Some(Icon::Usb),
+                b"On the USB stick, the CD and the floppy", b"Version");
         if self.found_count == 0 {
             let mut note = Text::EMPTY;
+            if let Some(code) = self.usb_problem {
+                note.push(problem_text(Source::Usb, code)).push(b" ");
+            }
             if let Some(code) = self.cd_problem {
                 note.push(problem_text(Source::Cd, code)).push(b" ");
             }
@@ -439,7 +447,11 @@ impl Manager {
             let name = if info.valid != 0 { info.title() } else { info.file() };
             frame.icon(12, row.y + 5, kind_icon(info), if info.valid != 0 { INK } else { MUTED });
             frame.text(38, row.y + 5, layout.version_x - 72, FONT, INK, name);
-            let medium = if info.source == Source::Cd as u8 { Icon::Cd } else { Icon::Floppy };
+            let medium = match source_of(info) {
+                Source::Usb => Icon::Usb,
+                Source::Cd => Icon::Cd,
+                _ => Icon::Floppy,
+            };
             frame.icon(layout.version_x - 26, row.y + 5, medium, MUTED);
             frame.text(layout.version_x, row.y + 5, layout.action_x - layout.version_x - 8,
                        FONT, INK, if info.valid != 0 { info.version() } else { b"" });
@@ -466,23 +478,39 @@ impl Manager {
     }
 }
 
+fn source_of(info: &PackageInfo) -> Source {
+    match info.source {
+        3 => Source::Usb,
+        2 => Source::Cd,
+        _ => Source::Floppy,
+    }
+}
+
 fn medium_name(source: Source) -> &'static [u8] {
-    if source == Source::Cd { b"CD" } else { b"Floppy" }
+    match source {
+        Source::Usb => b"USB",
+        Source::Cd => b"CD",
+        _ => b"Floppy",
+    }
 }
 
 fn problem_text(source: Source, code: i32) -> &'static [u8] {
-    match (code, source == Source::Cd) {
-        (package::NO_DISK, true) => b"No CD in the drive.",
-        (package::NO_DISK, false) => b"No disk in drive A.",
-        (package::IO, true) => b"The CD could not be read.",
-        (package::IO, false) => b"The floppy could not be read.",
-        (package::FORMAT, true) => b"Not a data CD, or a damaged package.",
-        (package::FORMAT, false) => b"Not a FAT12 floppy, or a damaged package.",
+    match (code, source) {
+        (package::NO_DISK, Source::Usb) => b"No USB stick.",
+        (package::NO_DISK, Source::Cd) => b"No CD in the drive.",
+        (package::NO_DISK, _) => b"No disk in drive A.",
+        (package::IO, Source::Usb) => b"The USB stick could not be read.",
+        (package::IO, Source::Cd) => b"The CD could not be read.",
+        (package::IO, _) => b"The floppy could not be read.",
+        (package::FORMAT, Source::Usb) => b"Not a FAT USB stick, or a damaged package.",
+        (package::FORMAT, Source::Cd) => b"Not a data CD, or a damaged package.",
+        (package::FORMAT, _) => b"Not a FAT12 floppy, or a damaged package.",
         (package::DENIED, _) => b"GemOS does not start from the disk it would change.",
         (-4, _) => b"Not enough free space on the disk.",
         (-9, _) => b"There is no GemOS disk to install to.",
-        (-5, true) => b"The CD drive is busy.",
-        (-5, false) => b"The floppy drive is busy.",
+        (-5, Source::Usb) => b"The USB stick is busy.",
+        (-5, Source::Cd) => b"The CD drive is busy.",
+        (-5, _) => b"The floppy drive is busy.",
         _ => b"Something went wrong.",
     }
 }

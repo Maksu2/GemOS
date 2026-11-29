@@ -29,10 +29,10 @@
 #              like the Toshiba Satellite 2060CDS: a Pentium-class CPU,
 #              160 MB, 2 MB of VRAM (800x600); the CD drive opens after the
 #              install, and Version Manager reads the CD on the next start
-#   --packages Version Manager with a CD and a FAT12 floppy: install a new
-#              kernel and an app from the CD, refuse a damaged package on
-#              the floppy, start the app from the Apps menu, then restart
-#              into the new kernel
+#   --packages Version Manager with a USB stick, a CD and a FAT12 floppy:
+#              install a new kernel from the stick and an app from the CD,
+#              refuse a damaged package on the floppy, start the app from
+#              the Apps menu, then restart into the new kernel
 #   --selftest build and boot the self-test image (make selftest):
 #              heap, pool, ELF loader, GemFS and the file syscalls, FPU
 #              state, every exception from Ring 3, and a kernel stack

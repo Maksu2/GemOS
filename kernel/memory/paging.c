@@ -11,7 +11,12 @@
 /* 8 tables: RAM 0-32 MB; 5: the framebuffer, at least 16 MB from its start
  * (two 1920x1080 pages for BGA page flipping are 15.8 MB) */
 #define PAGING_FRAMEBUFFER_TABLES 5U
-#define PAGING_STATIC_KERNEL_TABLES (8U + PAGING_FRAMEBUFFER_TABLES)
+/* device registers (paging_map_mmio): one 4 MB table each */
+#define PAGING_MMIO_TABLES 2U
+#define PAGING_STATIC_KERNEL_TABLES \
+  (8U + PAGING_FRAMEBUFFER_TABLES + PAGING_MMIO_TABLES)
+#define PAGE_WRITE_THROUGH 0x08U
+#define PAGE_CACHE_DISABLE 0x10U
 #define PAGING_FRAME_POOL_MAX_PAGES \
   (PAGING_SHARED_KERNEL_END / PAGE_SIZE)
 
@@ -20,6 +25,7 @@ static page_directory_t kernel_page_directory
 static page_table_t kernel_page_tables[PAGING_STATIC_KERNEL_TABLES]
     __attribute__((aligned(PAGE_SIZE)));
 static int paging_initialized = 0;
+static uint32_t mmio_tables_used = 0;
 static uintptr_t frame_pool_start = 0;
 static uintptr_t frame_pool_end = 0;
 static uint8_t frame_pool_used[PAGING_FRAME_POOL_MAX_PAGES];
@@ -160,6 +166,41 @@ static void paging_build_static_kernel_tables(void) {
 
     paging_install_static_kernel_table(directory_index, table);
   }
+}
+
+int paging_map_mmio(uintptr_t physical, uint32_t size) {
+  uintptr_t first = physical & ~(uintptr_t)0x3FFFFFU;
+  uintptr_t last = (physical + size - 1U) & ~(uintptr_t)0x3FFFFFU;
+
+  if (size == 0U || physical + size - 1U < physical) {
+    return 0;
+  }
+  for (uintptr_t region = first;; region += 0x400000U) {
+    uint32_t directory_index = PAGE_DIRECTORY_INDEX((uint32_t)region);
+
+    if ((kernel_page_directory.entries[directory_index] & PAGE_PRESENT) == 0U) {
+      page_table_t *table;
+
+      if (mmio_tables_used >= PAGING_MMIO_TABLES) {
+        serial_print("[PAGING] No page table left for device registers\n");
+        return 0;
+      }
+      table = &kernel_page_tables[8U + PAGING_FRAMEBUFFER_TABLES +
+                                  mmio_tables_used++];
+      /* 1:1, uncached: reads and writes reach the device as they are */
+      for (uint32_t i = 0; i < PAGE_TABLE_ENTRIES; ++i) {
+        table->entries[i] =
+            ((uint32_t)(region + (uintptr_t)i * PAGE_SIZE) & PAGE_FRAME_MASK) |
+            PAGE_PRESENT | PAGE_WRITABLE | PAGE_WRITE_THROUGH |
+            PAGE_CACHE_DISABLE;
+      }
+      paging_install_static_kernel_table(directory_index, table);
+    }
+    if (region == last) {
+      break;
+    }
+  }
+  return 1;
 }
 
 void paging_unmap_kernel_page(uintptr_t address) {

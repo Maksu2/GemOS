@@ -1,4 +1,5 @@
 #include "../drivers/keyboard.h"
+#include "../drivers/usb.h"
 #include "../drivers/mouse.h"
 #include "../drivers/pic.h"
 #include "../drivers/pit.h"
@@ -353,6 +354,9 @@ void kernel_main(const boot_info_t *loader_info) {
                         (uint32_t)kstack_double_fault_top(),
                         isr_double_fault_task);
   idt_set_gate(8, 0, GDT_DOUBLE_FAULT_TSS_SEL, 0x85); /* task gate */
+  /* USB: its controller's registers go into the kernel's page tables
+   * before process_init, which copies them into every process */
+  usb_init();
   process_init();
 
   /* Initialize Graphics Context */

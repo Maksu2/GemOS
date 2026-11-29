@@ -136,7 +136,7 @@ KERNEL_C_SOURCES := kernel/kernel.c kernel/console.c kernel/gdt.c kernel/idt.c \
                     apps/textedit/utextedit_launcher.c \
                     apps/explorer/explorer.c apps/versions/versions.c \
                     kernel/fs/gemfs.c kernel/fs/crc32.c kernel/fs/fat12.c \
-                    kernel/fs/iso9660.c \
+                    kernel/fs/iso9660.c kernel/fs/fat.c \
                     kernel/pkg/package.c kernel/setup/setup.c \
                     kernel/font/aa.c kernel/font/truetype.c kernel/font/scanline.c \
                     kernel/font/font_cache.c kernel/font/font_mem.c
@@ -152,7 +152,8 @@ endif
 
 DRIVER_SOURCES := drivers/serial.c drivers/vbe.c drivers/pic.c drivers/pit.c \
                   drivers/keyboard.c drivers/mouse.c drivers/ata.c drivers/rtc.c \
-                  drivers/power.c drivers/floppy.c drivers/atapi.c
+                  drivers/power.c drivers/floppy.c drivers/atapi.c drivers/pci.c \
+                  drivers/ohci.c drivers/usb.c
 
 LIB_SOURCES := lib/string.c
 

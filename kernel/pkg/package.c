@@ -1,6 +1,6 @@
 /*
  * Packages: listing, checking and installing GPK files (kernel/pkg/gpk.h)
- * from the FAT12 floppy in drive A or an ISO 9660 CD.
+ * from a USB stick (FAT), an ISO 9660 CD or the FAT12 floppy in drive A.
  *
  * Installing an app writes everything to /Apps/<name>.new first, then
  * deletes the old /Apps/<name> and renames the new directory: until the
@@ -13,9 +13,11 @@
 #include "package.h"
 
 #include "../../drivers/atapi.h"
+#include "../../drivers/usb.h"
 #include "../../drivers/floppy.h"
 #include "../../drivers/serial.h"
 #include "../fs/crc32.h"
+#include "../fs/fat.h"
 #include "../fs/fat12.h"
 #include "../fs/iso9660.h"
 #include "../fs/gemfs.h"
@@ -382,18 +384,21 @@ int package_list_installed(gemos_package_info_t *out, uint32_t max) {
 
 /* -- the floppy and the CD -------------------------------------------------- */
 
-/* A file on either: the error codes of the floppy (FLOPPY_ERR_*), FAT12
- * (FAT12_ERR_*), the CD drive (ATAPI_ERR_*) and ISO 9660 (ISO_ERR_*) do
- * not overlap. */
+/* A file on any of them: the error codes of the floppy (FLOPPY_ERR_*),
+ * FAT12 (FAT12_ERR_*), the CD drive (ATAPI_ERR_*), ISO 9660 (ISO_ERR_*),
+ * USB (USB_ERR_*) and FAT (FAT_ERR_*) do not overlap. */
 typedef struct {
   char name[GEMOS_PACKAGE_FILE_MAX];
   uint32_t size;
   fat12_file_t fat;
   iso_file_t iso;
+  fat_file_t usb;
 } medium_file_t;
 
 static const char *medium_name(uint32_t source) {
-  return source == GEMOS_PACKAGE_CD ? "CD" : "Floppy";
+  return source == GEMOS_PACKAGE_USB  ? "USB"
+         : source == GEMOS_PACKAGE_CD ? "CD"
+                                      : "Floppy";
 }
 
 static int medium_status(int error) {
@@ -402,19 +407,27 @@ static int medium_status(int error) {
   case FLOPPY_ERR_NO_DISK:
   case ATAPI_ERR_NO_DRIVE:
   case ATAPI_ERR_NO_DISC:
+  case USB_ERR_NO_CONTROLLER:
+  case USB_ERR_NO_DEVICE:
+  case USB_ERR_UNSUPPORTED:
     return GEMOS_ERR_NO_DISK;
   case FLOPPY_ERR_BUSY:
   case ATAPI_ERR_BUSY:
+  case USB_ERR_BUSY:
     return GEMOS_ERR_BUSY;
   case FAT12_ERR_FORMAT:
   case FAT12_ERR_CORRUPT:
   case ISO_ERR_FORMAT:
+  case FAT_ERR_FORMAT:
+  case FAT_ERR_CORRUPT:
     return GEMOS_ERR_FORMAT;
   case FAT12_ERR_NOENT:
   case ISO_ERR_NOENT:
+  case FAT_ERR_NOENT:
     return GEMOS_ERR_NOENT;
   case FAT12_ERR_NOMEM:
   case ISO_ERR_NOMEM:
+  case FAT_ERR_NOMEM:
     return GEMOS_ERR_TOO_BIG;
   default:
     return GEMOS_ERR_IO;
@@ -424,6 +437,15 @@ static int medium_status(int error) {
 static const char *medium_problem(uint32_t source, int error) {
   if (source == GEMOS_PACKAGE_CD) {
     return iso_error(error);
+  }
+  if (source == GEMOS_PACKAGE_USB) {
+    switch (error) {
+    case FAT_ERR_FORMAT: return "no FAT file system on the USB stick";
+    case FAT_ERR_CORRUPT: return "the FAT file system is damaged";
+    case FAT_ERR_NOENT: return "no such file on the USB stick";
+    case FAT_ERR_NOMEM: return "no memory";
+    default: return usb_error(error);
+    }
   }
   switch (error) {
   case FAT12_ERR_FORMAT: return "no FAT12 file system on the floppy";
@@ -447,6 +469,14 @@ static int medium_open(uint32_t source) {
 
   if (source == GEMOS_PACKAGE_CD) {
     result = iso_open(NULL);
+  } else if (source == GEMOS_PACKAGE_USB) {
+    result = usb_disk_begin();
+    if (result == USB_OK) {
+      result = fat_mount(usb_disk_read, usb_disk_sectors());
+      if (result != FAT_OK) {
+        usb_disk_end();
+      }
+    }
   } else {
     result = floppy_begin();
     if (result == FLOPPY_OK) {
@@ -465,6 +495,9 @@ static int medium_open(uint32_t source) {
 static void medium_close(uint32_t source) {
   if (source == GEMOS_PACKAGE_CD) {
     iso_close();
+  } else if (source == GEMOS_PACKAGE_USB) {
+    fat_unmount();
+    usb_disk_end();
   } else {
     fat12_unmount();
     floppy_end();
@@ -508,6 +541,15 @@ static void collect_floppy(void *ctx, const fat12_file_t *found) {
   }
 }
 
+static void collect_usb(void *ctx, const fat_file_t *found) {
+  medium_file_t *file = next_file((medium_files_t *)ctx, found->name,
+                                  found->size);
+
+  if (file != NULL) {
+    file->usb = *found;
+  }
+}
+
 static void collect_cd(void *ctx, const iso_file_t *found) {
   medium_file_t *file = next_file((medium_files_t *)ctx, found->name,
                                   found->size);
@@ -519,8 +561,9 @@ static void collect_cd(void *ctx, const iso_file_t *found) {
 
 static int medium_list(uint32_t source, medium_files_t *list) {
   list->count = 0;
-  return source == GEMOS_PACKAGE_CD ? iso_list(collect_cd, list)
-                                    : fat12_list(collect_floppy, list);
+  return source == GEMOS_PACKAGE_USB  ? fat_list(collect_usb, list)
+         : source == GEMOS_PACKAGE_CD ? iso_list(collect_cd, list)
+                                      : fat12_list(collect_floppy, list);
 }
 
 static int medium_find(uint32_t source, const char *name,
@@ -531,6 +574,9 @@ static int medium_find(uint32_t source, const char *name,
   if (source == GEMOS_PACKAGE_CD) {
     result = iso_find(name, &file->iso);
     file->size = file->iso.size;
+  } else if (source == GEMOS_PACKAGE_USB) {
+    result = fat_find(name, &file->usb);
+    file->size = file->usb.size;
   } else {
     result = fat12_find(name, &file->fat);
     file->size = file->fat.size;
@@ -540,8 +586,9 @@ static int medium_find(uint32_t source, const char *name,
 
 static int medium_read(uint32_t source, const medium_file_t *file, void *buf,
                        uint32_t len) {
-  return source == GEMOS_PACKAGE_CD ? iso_read(&file->iso, 0, buf, len)
-                                    : fat12_read(&file->fat, buf, len);
+  return source == GEMOS_PACKAGE_USB  ? fat_read(&file->usb, buf, len)
+         : source == GEMOS_PACKAGE_CD ? iso_read(&file->iso, 0, buf, len)
+                                      : fat12_read(&file->fat, buf, len);
 }
 
 int package_list_medium(uint32_t source, gemos_package_info_t *out,
@@ -714,7 +761,8 @@ int package_install(uint32_t source, const char *file) {
   const char *problem;
   int result;
 
-  if (source != GEMOS_PACKAGE_FLOPPY && source != GEMOS_PACKAGE_CD) {
+  if (source != GEMOS_PACKAGE_FLOPPY && source != GEMOS_PACKAGE_CD &&
+      source != GEMOS_PACKAGE_USB) {
     return GEMOS_ERR_INVAL;
   }
   result = medium_open(source);
@@ -724,19 +772,24 @@ int package_install(uint32_t source, const char *file) {
   result = medium_find(source, file, &entry);
   if (result == 0 &&
       (entry.size < GPK_HEADER_SIZE || entry.size > MAX_PACKAGE_SIZE)) {
-    result = source == GEMOS_PACKAGE_CD ? ISO_ERR_FORMAT : FAT12_ERR_FORMAT;
+    result = source == GEMOS_PACKAGE_USB  ? FAT_ERR_FORMAT
+             : source == GEMOS_PACKAGE_CD ? ISO_ERR_FORMAT
+                                          : FAT12_ERR_FORMAT;
   }
   data = result == 0 ? (uint8_t *)kalloc(entry.size) : NULL;
   if (result == 0 && data == NULL) {
-    result = source == GEMOS_PACKAGE_CD ? ISO_ERR_NOMEM : FAT12_ERR_NOMEM;
+    result = source == GEMOS_PACKAGE_USB  ? FAT_ERR_NOMEM
+             : source == GEMOS_PACKAGE_CD ? ISO_ERR_NOMEM
+                                          : FAT12_ERR_NOMEM;
   }
   if (result == 0) {
     result = medium_read(source, &entry, data, entry.size);
     result = result == (int)entry.size
                  ? 0
                  : (result < 0 ? result
-                    : source == GEMOS_PACKAGE_CD ? ATAPI_ERR_IO
-                                                 : FAT12_ERR_CORRUPT);
+                    : source == GEMOS_PACKAGE_USB ? FAT_ERR_CORRUPT
+                    : source == GEMOS_PACKAGE_CD  ? ATAPI_ERR_IO
+                                                  : FAT12_ERR_CORRUPT);
   }
   medium_close(source);
   if (result != 0) {
