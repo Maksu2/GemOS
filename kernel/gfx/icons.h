@@ -15,6 +15,13 @@ extern const icon_t icon_textedit;
 /* Dock fallback for apps without an icon */
 extern const icon_t icon_missing;
 
+/* Version Manager and packages: drawn only as outlines, like every icon
+ * on screen (icon_draw_outline); they have no bitmap */
+extern const icon_t icon_versions;
+extern const icon_t icon_package;
+extern const icon_t icon_floppy;
+extern const icon_t icon_system;
+
 /* File explorer */
 extern const icon_t icon_folder;
 extern const icon_t icon_textfile;

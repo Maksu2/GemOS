@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Make and inspect GemOS packages (GPK v1, docs/PACKAGES.md).
+
+  mkgpk system OUT KERNEL.BIN [--version V]
+  mkgpk app    OUT --name NAME --title TITLE --version V --program FILE.ELF
+               FILE [FILE...]
+  mkgpk info   PACKAGE
+
+system packs a kernel image (build/kernel.bin); the version is the one in
+its header (kernel/entry.S). --version writes another one into the header
+of the packed copy (for tests). app packs program files; the Apps menu
+starts --program, and the files go to /Apps/NAME/ on the system disk.
+Standard library only.
+"""
+
+import argparse
+import os
+import struct
+import sys
+import zlib
+
+MAGIC = b"GPK1"
+HEADER = struct.Struct("<4sIIIBBH16s32s24s16s20s")   # 128 bytes
+ENTRY = struct.Struct("<48sIIII")                     # 64 bytes
+CRC_START = 16
+KIND_SYSTEM, KIND_APP = 1, 2
+MAX_FILES = 16
+KERNEL_VERSION = slice(12, 36)   # kernel/include/boot_layout.h
+NAME_CHARS = set(b"abcdefghijklmnopqrstuvwxyz0123456789-")
+VERSION_CHARS = set(b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                    b"0123456789.-+")
+
+
+class PackageError(Exception):
+    pass
+
+
+def field(text, size, what, allowed=None):
+    raw = text.encode("ascii") if isinstance(text, str) else bytes(text)
+    if not raw or len(raw) >= size:
+        raise PackageError("%s must be 1..%d characters" % (what, size - 1))
+    if any(c < 0x20 or c >= 0x7F for c in raw) or \
+            (allowed is not None and not set(raw) <= allowed):
+        raise PackageError("%s has characters a package cannot hold: %r"
+                           % (what, text))
+    return raw
+
+
+def build(kind, name, title, version, program, files):
+    """files: [(name, bytes)]"""
+    if not 1 <= len(files) <= MAX_FILES:
+        raise PackageError("a package holds 1..%d files" % MAX_FILES)
+    names = [field(n, 48, "a file name") for n, _ in files]
+    if len(set(names)) != len(names):
+        raise PackageError("two files have the same name")
+    for raw in names:
+        if b"/" in raw or raw in (b".", b"..") or raw == b"PACKAGE.INF":
+            raise PackageError("bad file name: %r" % raw)
+    table_end = HEADER.size + len(files) * ENTRY.size
+    offset = table_end
+    table = b""
+    data = b""
+    for raw, (_, content) in zip(names, files):
+        table += ENTRY.pack(raw, offset, len(content), zlib.crc32(content), 0)
+        data += content
+        offset += len(content)
+    header = HEADER.pack(MAGIC, HEADER.size, offset, 0, kind, len(files), 0,
+                         field(name, 16, "the name", NAME_CHARS),
+                         field(title, 32, "the title"),
+                         field(version, 24, "the version", VERSION_CHARS),
+                         program, bytes(20))
+    body = header[CRC_START:] + table + data
+    return header[:12] + struct.pack("<I", zlib.crc32(body)) + body
+
+
+def kernel_version(image):
+    if image[4:8] != b"GEMK" or struct.unpack_from("<I", image, 8)[0] != len(image):
+        raise PackageError("not a GemOS kernel image (no GEMK header)")
+    return image[KERNEL_VERSION].rstrip(b"\0").decode("ascii")
+
+
+def system_package(kernel, version=None):
+    image = bytearray(kernel)
+    current = kernel_version(bytes(image))
+    if version is not None:
+        raw = field(version, 24, "the version", VERSION_CHARS)
+        image[KERNEL_VERSION] = raw.ljust(24, b"\0")
+        current = version
+    return build(KIND_SYSTEM, "gemos", "GemOS", current, bytes(16),
+                 [("KERNEL.BIN", bytes(image))])
+
+
+def parse(data):
+    """(header fields dict, [(name, bytes)]); raises on any damage."""
+    if len(data) < HEADER.size:
+        raise PackageError("shorter than a package header")
+    (magic, size, total, crc, kind, count, _, name, title, version, program,
+     _) = HEADER.unpack_from(data)
+    if magic != MAGIC or size != HEADER.size or total != len(data):
+        raise PackageError("not a GPK v1 package")
+    if zlib.crc32(data[CRC_START:]) != crc:
+        raise PackageError("checksum mismatch")
+    files = []
+    for n in range(count):
+        raw, offset, length, file_crc, _ = ENTRY.unpack_from(
+            data, HEADER.size + n * ENTRY.size)
+        content = data[offset:offset + length]
+        if len(content) != length or zlib.crc32(content) != file_crc:
+            raise PackageError("file %d is damaged" % n)
+        files.append((raw.rstrip(b"\0").decode("ascii"), content))
+    text = lambda raw: raw.rstrip(b"\0").decode("ascii")
+    return {"kind": kind, "name": text(name), "title": text(title),
+            "version": text(version), "program": text(program)}, files
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description=__doc__.splitlines()[0],
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="\n".join(__doc__.splitlines()[1:]))
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("system")
+    p.add_argument("out")
+    p.add_argument("kernel")
+    p.add_argument("--version")
+    p = sub.add_parser("app")
+    p.add_argument("out")
+    p.add_argument("files", nargs="+")
+    p.add_argument("--name", required=True)
+    p.add_argument("--title", required=True)
+    p.add_argument("--version", required=True)
+    p.add_argument("--program", required=True)
+    p = sub.add_parser("info")
+    p.add_argument("package")
+    args = parser.parse_args()
+
+    try:
+        if args.command == "system":
+            with open(args.kernel, "rb") as f:
+                package = system_package(f.read(), args.version)
+        elif args.command == "app":
+            files = []
+            for path in args.files:
+                with open(path, "rb") as f:
+                    files.append((os.path.basename(path), f.read()))
+            program = field(args.program, 16, "the program")
+            if args.program not in [n for n, _ in files] or \
+                    not args.program.upper().endswith(".ELF"):
+                raise PackageError("--program must be one of the files, a .ELF")
+            package = build(KIND_APP, args.name, args.title, args.version,
+                            program, files)
+        else:
+            with open(args.package, "rb") as f:
+                info, files = parse(f.read())
+            print("%s %s (%s), %s%s" % (
+                info["name"], info["version"], info["title"],
+                "system" if info["kind"] == KIND_SYSTEM else "app",
+                ", starts " + info["program"] if info["program"] else ""))
+            for name, content in files:
+                print("  %8d  %s" % (len(content), name))
+            return 0
+        temporary = args.out + ".tmp"
+        with open(temporary, "wb") as f:
+            f.write(package)
+        os.replace(temporary, args.out)
+        return 0
+    except (PackageError, OSError, UnicodeError) as exc:
+        print("mkgpk: %s" % exc, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

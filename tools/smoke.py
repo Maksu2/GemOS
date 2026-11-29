@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """GemOS QEMU smoke test.
 
-Boots build/gemos.img headless (floppy + fresh IDE data disk, 128 MB, serial
-log to a file, HMP monitor on a unix socket) and drives the desktop through
-the monitor:
+Boots a copy of build/gemos.img headless (the system disk: boot area and
+a fresh GemFS partition, 128 MB, serial log to a file, HMP monitor on a
+unix socket) and drives the desktop through the monitor:
 
   * the kernel reaches "[BOOT] Window Manager Active",
   * the desktop screendump is a rendered 1920x1080 frame,
@@ -28,12 +28,14 @@ the monitor:
     on a GemFS disk the kernel found nothing to reclaim at mount,
   * GemOS -> Shutdown turns the machine off (QEMU exits by itself) after
     the kernel has stopped GemFS; every mode but --selftest ends this way,
-  * after QEMU has stopped, tools/mkgemfs check finds the GemFS data disk
+  * after QEMU has stopped, tools/mkgemfs check finds GemFS on the disk
     consistent.
 
-The data disk is a fresh GemFS disk (tools/mkgemfs format), or with
---data-disk "unsigned" (random bytes) or "damaged" (a GemFS superblock with
-a wrong checksum). --preboot boots once on the new disks and shuts down
+GemFS on the system disk is fresh, or with --data-disk "unsigned" (its
+partition holds random bytes) or "damaged" (a GemFS superblock with a
+wrong checksum); --no-data-disk takes the partition out of the partition
+table. With --boot cdrom the image is an ISO and the data disk a separate
+GemFS disk (tools/mkgemfs format). --preboot boots once on the new disks and shuts down
 before the test, which then runs on a second boot. --leftovers then adds
 files that must survive and what a crash in the middle of writes and
 deletes can leave: blocks and inodes that nothing uses. A boot during which
@@ -41,12 +43,19 @@ the blocks of one file cannot be mapped must free none of them and write
 nothing; the test runs on the next boot, which must free exactly them,
 after which tools/mkgemfs check finds nothing wrong. --slow-writes N lets
 QEMU write only N requests per second to the data disk. --expect-unchanged
-data|boot compares the SHA-256 of that disk image before and after the
-test: the kernel must not have written a single byte.
+data|boot compares the SHA-256 of the disk image ("data") or of its boot
+area in front of the partition ("boot") before and after the test: the
+kernel must not have written a single byte there.
+
+--packages tests Version Manager (docs/PACKAGES.md): a FAT12 floppy with a
+system package (this kernel with another version in its header), an app
+and a damaged package. Version Manager lists them, installs the first two
+with Enter and refuses the third; the app starts from the Apps menu, an
+empty drive is reported, and after a restart the new kernel runs and the
+app is still in the menu.
 
 With --matrix it runs the smoke test once per machine variant (32/64/256 MB
-of RAM, no data disk, 4 MB of VRAM, boot from the hard disk image, a data
-disk without GemFS or with a damaged superblock, a second boot, a slow
+of RAM, no GemFS partition, 4 MB of VRAM, a partition without GemFS or with a damaged superblock, a second boot, a slow
 disk, a machine without ACPI, which Shutdown cannot turn off: the kernel
 halts and says so on the screen, and a disk after a crash); each variant
 also checks log lines that show which path the kernel took.
@@ -127,21 +136,19 @@ def set_resolution(width, height):
 # Machine variants for --matrix: name, extra arguments, log lines that
 # must appear (regular expressions).
 MATRIX = [
-    ("floppy-128M", [], [r"\[GFX\] BGA page flipping enabled",
-                         r"\[GemFS\] Mounted GemFS v3",
-                         r"\[PROC\] Programs on GemFS: 4 seeded, 0 up to "
-                         r"date"]),
+    ("disk-128M", ["--expect-unchanged", "boot"],
+     [r"\[GFX\] BGA page flipping enabled",
+      r"\[BOOT\] Boot drive 0x00000080",
+      r"\[GemFS\] Mounted GemFS v3 on [^\n]*\(partition from sector 8192\)",
+      r"\[PROC\] Programs on GemFS: 4 seeded, 0 up to date"]),
     ("32M", ["--memory", "32"], [r"\[MEM\] Heap 0x"]),
     ("64M", ["--memory", "64"], [r"\[MEM\] Heap 0x"]),
     ("256M", ["--memory", "256"], [r"not used above 32 MB"]),
-    ("no-data-disk", ["--no-data-disk"],
-     [r"\[GemFS\] No GemFS disk", r"No file system: programs run"]),
+    ("no-data-disk", ["--no-data-disk", "--expect-unchanged", "data"],
+     [r"\[GemFS\] [^\n]*: no GemFS partition, not mounted",
+      r"\[GemFS\] No GemFS disk", r"No file system: programs run"]),
     ("vga-4M", ["--vga-mem", "4", "--resolution", "1280x800"],
      [r"Resolution: 1280x800x32", r"page flip unavailable, using memcpy"]),
-    ("hdd-boot", ["--boot", "hdd", "--expect-unchanged", "boot"],
-     [r"\[BOOT\] Boot drive 0x00000080",
-      r"\[GemFS\] [^\n]*: no GemFS signature, not mounted",
-      r"\[GemFS\] Mounted GemFS v3"]),
     ("unsigned-disk", ["--data-disk", "unsigned", "--expect-unchanged", "data"],
      [r"\[GemFS\] [^\n]*: no GemFS signature, not mounted",
       r"\[GemFS\] No GemFS disk"]),
@@ -313,6 +320,13 @@ LOG_VIEWER_MENU = (MENU_APPS, menu_item(130, 2))  # Apps -> Log Viewer
 
 
 EXPLORER_ROW_HEIGHT = 24
+
+# --packages: Version Manager and the apps the packages put in the menu
+VERSIONS_MENU = (MENU_APPS, menu_item(130, 4))    # Apps -> Version Manager
+HELLO_MENU = (MENU_APPS, menu_item(130, 5))       # Apps -> Hello (installed)
+TEST_SYSTEM_VERSION = "9.9.9-smoke"
+MKGPK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mkgpk")
+MKFLOPPY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mkfloppy")
 
 
 def explorer_list_y(window):
@@ -525,6 +539,51 @@ def make_data_disk(path, kind):
             byte = f.read(1)
             f.seek(48)
             f.write(bytes([byte[0] ^ 0x20]))
+
+
+# The system disk (kernel/include/boot_layout.h): the boot area in front
+# of the GemFS partition, and where the kernel image starts
+BOOT_AREA_SECTORS = 8192
+KERNEL_LBA = 33
+SECTOR = 512
+
+
+def prepare_system_disk(path, kind, no_fs):
+    """GemFS on a copy of the system disk as a test wants it: fresh (as
+    built), its partition random bytes ("unsigned"), its superblock
+    checksum wrong ("damaged"), or no partition at all (no_fs)."""
+    with open(path, "r+b") as f:
+        if no_fs:
+            f.seek(446)
+            f.write(bytes(64))  # the partition table; the signature stays
+            return
+        f.seek(446 + 8)
+        start, count = struct.unpack("<II", f.read(8))
+        if kind == "unsigned":
+            f.seek(start * SECTOR)
+            f.write(random_bytes(count * SECTOR, 0x6E05))
+        elif kind == "damaged":
+            f.seek(start * SECTOR + 48)  # first byte of the label
+            byte = f.read(1)
+            f.seek(start * SECTOR + 48)
+            f.write(bytes([byte[0] ^ 0x20]))
+
+
+def boot_area(path):
+    with open(path, "rb") as f:
+        return f.read(BOOT_AREA_SECTORS * SECTOR)
+
+
+def disk_kernel(path):
+    """The kernel image in the boot area of a system disk."""
+    with open(path, "rb") as f:
+        f.seek(KERNEL_LBA * SECTOR)
+        header = f.read(12)
+        if header[4:8] != b"GEMK":
+            raise SmokeError("%s has no kernel in its boot area" % path)
+        size = struct.unpack_from("<I", header, 8)[0]
+        f.seek(KERNEL_LBA * SECTOR)
+        return f.read(size)
 
 
 def sha256(path):
@@ -741,14 +800,62 @@ class Smoke:
         self.disks["boot"] = os.path.join(self.out,
                                           os.path.basename(self.args.image))
         shutil.copyfile(self.args.image, self.disks["boot"])
-        if not self.args.no_data_disk:
-            self.disks["data"] = os.path.join(self.out, "data.img")
-            make_data_disk(self.disks["data"], self.args.data_disk)
+        if self.args.boot == "cdrom":
+            # the CD is read only: GemFS lives on a disk of its own
+            if not self.args.no_data_disk:
+                self.disks["data"] = os.path.join(self.out, "data.img")
+                make_data_disk(self.disks["data"], self.args.data_disk)
+        else:
+            # one disk: the boot area and GemFS in its partition
+            prepare_system_disk(self.disks["boot"], self.args.data_disk,
+                                self.args.no_data_disk)
+            self.disks["data"] = self.disks["boot"]
+        if getattr(self.args, "packages", False):
+            self.prepare_packages()
         if self.args.selftest:
             # a disk without GemFS: the ATA driver must refuse to write it
             self.disks["spare"] = os.path.join(self.out, "spare.img")
             with open(self.disks["spare"], "wb") as f:
                 f.write(random_bytes(SPARE_DISK_SIZE, 0x5A5E))
+
+    def prepare_packages(self):
+        """The floppy for --packages: GEMOS.GPK (the kernel of this disk
+        with TEST_SYSTEM_VERSION in its header), HELLO.GPK (ABOUT.ELF as
+        the app "hello" 1.0.0) and BROKEN.GPK ("hello" 1.1.0 with one byte
+        of its program changed, so its checksum fails)."""
+        def tool(*args):
+            result = subprocess.run([sys.executable] + list(args),
+                                    capture_output=True)
+            if result.returncode:
+                raise SmokeError(result.stderr.decode(errors="replace").strip())
+
+        kernel = os.path.join(self.out, "kernel.bin")
+        with open(kernel, "wb") as f:
+            f.write(disk_kernel(self.disks["boot"]))
+        program = os.path.join(self.out, "HELLO.ELF")
+        shutil.copyfile(os.path.join(os.path.dirname(self.args.image),
+                                     "about.elf"), program)
+        files = {name: os.path.join(self.out, name)
+                 for name in ("GEMOS.GPK", "HELLO.GPK", "BROKEN.GPK")}
+        tool(MKGPK, "system", files["GEMOS.GPK"], kernel,
+             "--version", TEST_SYSTEM_VERSION)
+        for name, version in (("HELLO.GPK", "1.0.0"), ("BROKEN.GPK", "1.1.0")):
+            tool(MKGPK, "app", files[name], program, "--name", "hello",
+                 "--title", "Hello", "--version", version,
+                 "--program", "HELLO.ELF")
+        with open(files["BROKEN.GPK"], "r+b") as f:
+            f.seek(-100, os.SEEK_END)
+            byte = f.read(1)
+            f.seek(-100, os.SEEK_END)
+            f.write(bytes([byte[0] ^ 0xFF]))
+        self.disks["floppy"] = os.path.join(self.out, "floppy.img")
+        tool(MKFLOPPY, self.disks["floppy"], files["GEMOS.GPK"],
+             files["HELLO.GPK"], files["BROKEN.GPK"], "--label", "PACKAGES")
+        with open(files["GEMOS.GPK"], "rb") as f:
+            package = f.read()
+        self.test_kernel = package[128 + 64:]  # one file, right after the table
+        with open(program, "rb") as f:
+            self.hello_program = f.read()
 
     def prepare_explorer_directory(self):
         disk = self.disks.get("data")
@@ -787,8 +894,16 @@ class Smoke:
                 stream.write(data)
             mkgemfs("put", disk, source, EXPLORER_HOME + "/Work/" + name).check_returncode()
 
+    def disk_hash(self, name):
+        """SHA-256 of a disk image; "boot" on the system disk is only its
+        boot area (GemFS behind it changes in every run)."""
+        path = self.disks[name]
+        if name == "boot" and self.args.boot != "cdrom":
+            return hashlib.sha256(boot_area(path)).hexdigest()
+        return sha256(path)
+
     def snapshot_disks(self):
-        self.hashes = {name: sha256(path) for name, path in self.disks.items()}
+        self.hashes = {name: self.disk_hash(name) for name in self.disks}
 
     def check_gemfs(self, when):
         if self.args.no_data_disk or self.args.data_disk != "gemfs":
@@ -820,7 +935,7 @@ class Smoke:
                 self.check(False, "disk: %s image unchanged" % name,
                            "no %s disk in this run" % name)
                 continue
-            after = sha256(self.disks[name])
+            after = self.disk_hash(name)
             self.check(after == self.hashes[name],
                        "disk: %s image unchanged" % name,
                        "sha256 %s" % after[:16] if after == self.hashes[name]
@@ -879,26 +994,25 @@ class Smoke:
         sock = os.path.join(self.sockdir, "hmp.sock")
         cmd = [qemu]
         disk = "file=%s,if=ide,index=%d,format=raw"
-        if self.args.boot == "hdd":
-            # boot disk first; GemFS finds no superblock there and mounts
-            # the data disk behind it
-            cmd += ["-drive", disk % (self.disks["boot"], 0), "-boot", "c"]
-            index = 1
-        elif self.args.boot == "cdrom":
+        if self.args.boot == "cdrom":
             cmd += ["-drive", "file=%s,if=ide,index=2,media=cdrom,readonly=on,format=raw"
                     % self.disks["boot"], "-boot", "d"]
-            index = 0
+            names = ("data", "spare")
         else:
-            cmd += ["-drive", "file=%s,if=floppy,format=raw"
-                    % self.disks["boot"]]
-            index = 0
-        for name in ("data", "spare"):
+            names = ("boot", "spare")
+            cmd += ["-boot", "c"]
+        index = 0
+        for name in names:
             if name in self.disks:
                 drive = disk % (self.disks[name], index)
-                if name == "data" and self.args.slow_writes:
+                if self.disks[name] == self.disks.get("data") and \
+                        self.args.slow_writes:
                     drive += ",throttling.iops-write=%d" % self.args.slow_writes
                 cmd += ["-drive", drive]
                 index += 1
+        if "floppy" in self.disks:
+            cmd += ["-drive", "file=%s,if=floppy,index=0,format=raw"
+                    % self.disks["floppy"]]
         if self.args.no_acpi:
             # no ACPI power management, so no port turns the machine off
             cmd += ["-machine", "pc,acpi=off"]
@@ -2661,6 +2775,124 @@ class Smoke:
                        "serial log: /%s/" % pattern)
         self.check(self.qemu.poll() is None, "QEMU still running at the end")
 
+    def open_versions(self, what):
+        """Open Version Manager from the Apps menu; it reads the floppy at
+        once. Returns its "[VERSIONS] Floppy: ..." line."""
+        since = len(self.log_text())
+        self.pointer.home()
+        self.pointer.move_to(VERSIONS_MENU[0])
+        self.pointer.click()
+        time.sleep(0.4)
+        self.pointer.move_to(VERSIONS_MENU[1])
+        self.pointer.click()
+        line = self.wait_for(
+            lambda t: re.search(r"\[VERSIONS\] Floppy: [^\n]*", t[since:]),
+            self.args.app_timeout)
+        opened = re.search(r"\[WINDOW\] Opened PID=\d+ handle=\d+ " +
+                           Window.GEOMETRY, self.log_text()[since:])
+        self.check(bool(line) and bool(opened),
+                   "packages: Version Manager opens and reads the floppy (%s)"
+                   % what, line.group(0) if line else "no [VERSIONS] line")
+        if opened:
+            self.versions_window = Window.parse(opened)
+            self.check_window_drawn("Version Manager", self.versions_window,
+                                    "versions-%s" % what)
+        return line.group(0) if line else ""
+
+    def versions_key(self, key, expect, what):
+        """Press a key in Version Manager and wait for a log line."""
+        since = len(self.log_text())
+        self.monitor.cmd("sendkey %s" % key)
+        found = self.wait_for(lambda t: re.search(expect, t[since:]),
+                              self.args.app_timeout)
+        self.check(bool(found), what, found.group(0) if found else
+                   "no line matching %s" % expect)
+        return found
+
+    def start_hello(self, what):
+        since = len(self.log_text())
+        self.pointer.home()
+        self.pointer.move_to(HELLO_MENU[0])
+        self.pointer.click()
+        time.sleep(0.4)
+        self.pointer.move_to(HELLO_MENU[1])
+        self.pointer.click()
+        found = self.wait_for(
+            lambda t: "[PKG] Started /Apps/hello/HELLO.ELF" in t[since:] and
+            re.search(r"\[CONSOLE\] Opened PID=(\d+)", t[since:]),
+            self.args.app_timeout)
+        self.check(bool(found), "packages: Apps -> Hello starts "
+                   "/Apps/hello/HELLO.ELF (%s)" % what)
+        if found:
+            self.monitor.cmd("sendkey esc")
+            pid = found.group(1)
+            self.wait_for(lambda t: "[PROC] Reaped PID=%s " % pid in t[since:],
+                          self.args.app_timeout)
+
+    def packages(self, boot):
+        """Version Manager with the floppy of prepare_packages()."""
+        if boot == 1:
+            line = self.open_versions("first")
+            self.check("3 package(s), 3 to install" in line,
+                       "packages: the floppy has 3 packages to install "
+                       "(GemOS is newer)", line)
+            self.versions_key(
+                "ret", r"\[PKG\] Installed GemOS %s: \d+ bytes of kernel"
+                % re.escape(TEST_SYSTEM_VERSION),
+                "packages: Enter installs GemOS %s into the boot area"
+                % TEST_SYSTEM_VERSION)
+            self.versions_key(
+                "ret", r"\[PKG\] Installed hello 1\.0\.0 in /Apps/hello",
+                "packages: Enter installs the next one, Hello 1.0.0")
+            self.versions_key(
+                "ret", r"\[VERSIONS\] Could not install BROKEN\.GPK",
+                "packages: a damaged package (Hello 1.1.0) is refused")
+            self.check("[PKG] Install failed: BROKEN.GPK: a file in the package "
+                       "is damaged (checksum)" in self.log_text() or
+                       "[PKG] Install failed: BROKEN.GPK: the package is "
+                       "damaged (checksum)" in self.log_text(),
+                       "packages: ... because its checksum does not match")
+            self.start_hello("first boot")
+            # back to Version Manager, then take the floppy out
+            self.pointer.move_to(self.versions_window.title_bar())
+            self.pointer.click()
+            time.sleep(0.3)
+            self.monitor.cmd("eject -f floppy0")
+            self.versions_key(
+                "r", r"\[VERSIONS\] Floppy: No disk in drive A\.",
+                "packages: R with an empty drive says there is no disk")
+        else:
+            text = self.log_text()
+            self.check(re.search(r"\[BOOT\] GemOS %s\r?\n"
+                                 % re.escape(TEST_SYSTEM_VERSION), text),
+                       "packages: the next start runs the installed kernel",
+                       "GemOS %s" % TEST_SYSTEM_VERSION)
+            self.check(re.search(r"\[PKG\] Installed apps: 1\r?\n", text),
+                       "packages: the installed app is found at boot")
+            self.start_hello("after the restart")
+            line = self.open_versions("second")
+            self.check("3 package(s), 1 to install" in line,
+                       "packages: after the restart only the damaged one "
+                       "is offered", line)
+
+    def check_packages(self):
+        """On the host, after both boots: what the installs wrote."""
+        disk = self.disks["data"]
+        self.check(disk_kernel(disk) == self.test_kernel,
+                   "packages: the boot area holds the kernel of GEMOS.GPK")
+        listing = mkgemfs("ls", disk, "/Apps/hello")
+        names = listing.stdout.decode(errors="replace")
+        self.check(listing.returncode == 0 and "s   " in names and
+                   "HELLO.ELF" in names and "PACKAGE.INF" in names,
+                   "packages: /Apps/hello holds HELLO.ELF and PACKAGE.INF as "
+                   "system files", names.strip().replace("\n", "; "))
+        program = mkgemfs("cat", disk, "/Apps/hello/HELLO.ELF")
+        self.check(program.stdout == self.hello_program,
+                   "packages: /Apps/hello/HELLO.ELF is the packed program")
+        apps = mkgemfs("ls", disk, "/Apps").stdout.decode(errors="replace")
+        self.check(".new" not in apps, "packages: no unfinished install left",
+                   apps.strip().replace("\n", "; "))
+
     def shutdown(self):
         """GemOS -> Shutdown: the kernel lets a GemFS call in progress
         finish, keeps any other from starting and turns the machine off,
@@ -2751,11 +2983,14 @@ class Smoke:
         if self.args.leftovers:
             self.crash_leftovers()
         self.snapshot_disks()
-        boots = 2 if self.args.selftest or self.args.explorer else 1
+        boots = 2 if self.args.selftest or self.args.explorer or \
+            self.args.packages else 1
         reboot_hash = None
         for boot in range(1, boots + 1):
             if boot == 2:
-                if self.args.explorer:
+                if self.args.packages:
+                    self.check_gemfs("before restarting")
+                elif self.args.explorer:
                     self.check_gemfs("before restarting")
                     reboot_hash = sha256(self.disks["data"])
                 else:
@@ -2763,6 +2998,8 @@ class Smoke:
             if not self.run_once(boot):
                 return
         self.check_disks()
+        if self.args.packages:
+            self.check_packages()
         if self.args.explorer:
             self.check_explorer_names()
             self.check(sha256(self.disks["data"]) == reboot_hash,
@@ -2777,7 +3014,8 @@ class Smoke:
                 return False
             self.desktop()
             if not (self.args.selftest or self.args.stress or
-                    self.args.editor or self.args.explorer):
+                    self.args.editor or self.args.explorer or
+                    self.args.packages):
                 self.cursor_frames()
                 self.clock()
                 self.menu_hover_frames()
@@ -2794,6 +3032,8 @@ class Smoke:
                     self.explorer_names()
                 else:
                     self.explorer_names_reboot()
+            elif self.args.packages:
+                self.packages(boot)
             else:
                 for name, menu, item, updates_itself in APPS:
                     self.run_app(name, menu, item, updates_itself)
@@ -2831,9 +3071,9 @@ def main():
     parser.add_argument("--selftest", action="store_true",
                         help="check the report of the self-test image "
                         "(--image build/selftest/gemos.img)")
-    parser.add_argument("--boot", choices=("floppy", "hdd", "cdrom"),
-                        default="floppy",
-                        help="boot device for --image")
+    parser.add_argument("--boot", choices=("disk", "cdrom"), default="disk",
+                        help="--image is a system disk, or an ISO with a "
+                        "separate GemFS disk")
     parser.add_argument("--memory", type=int, default=128, metavar="MB")
     parser.add_argument("--no-data-disk", action="store_true")
     parser.add_argument("--data-disk", choices=("gemfs", "unsigned", "damaged"),
@@ -2847,6 +3087,9 @@ def main():
                         help="open, edit and save files in UTEXTEDIT.ELF")
     parser.add_argument("--explorer", action="store_true",
                         help="create and rename entries, then reopen after a reboot")
+    parser.add_argument("--packages", action="store_true",
+                        help="install packages from a floppy with Version "
+                        "Manager, then restart")
     parser.add_argument("--preboot", action="store_true",
                         help="boot once on the new disks before the test")
     parser.add_argument("--leftovers", action="store_true",
@@ -2906,18 +3149,13 @@ def main():
 def run_matrix(args):
     """Run the smoke test once per MATRIX variant in its own QEMU."""
     here = os.path.abspath(__file__)
-    images = {"floppy": args.image,
-              "hdd": os.path.join(os.path.dirname(args.image),
-                                  "gemos-hdd.img")}
     failed = []
     deadline = time.monotonic() + args.timeout
     for index, (name, extra, logs) in enumerate(MATRIX):
-        boot = extra[extra.index("--boot") + 1] if "--boot" in extra \
-            else "floppy"
         # what is left, shared by the variants still to run: the quick
         # ones leave time for the slow disk
         budget = (deadline - time.monotonic()) / (len(MATRIX) - index)
-        cmd = [sys.executable, here, "--image", images[boot],
+        cmd = [sys.executable, here, "--image", args.image,
                "--out", os.path.join(args.out, name),
                "--timeout", "%.0f" % max(budget, 1.0)] + extra
         for pattern in logs:

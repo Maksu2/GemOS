@@ -4,6 +4,7 @@ use core::ffi::{CStr, c_char};
 use core::panic::PanicInfo;
 
 pub mod fs;
+pub mod package;
 pub mod window;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

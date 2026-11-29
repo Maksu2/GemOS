@@ -4,7 +4,6 @@
 import argparse
 from pathlib import Path
 import re
-import shutil
 import signal
 import subprocess
 
@@ -57,15 +56,14 @@ def test_profile(args, profile):
     smoke.set_resolution(*resolution)
     run = smoke.Smoke(argparse.Namespace(
         image=args.image, out=str(Path(args.out) / name),
-        timeout=100, boot_timeout=30, app_timeout=15, boot="floppy",
+        timeout=100, boot_timeout=30, app_timeout=15, boot="disk",
         memory=memory, cpu=cpu, vga_mem=vram, no_acpi=False, slow_writes=0,
         data_disk="gemfs", no_data_disk=False, selftest=False, leftovers=False,
         expect_log=[rf"\[FPU\] Per-task state with {fpu}"],
     ))
     print(f"== Rust on {cpu} ({memory} MB RAM)", flush=True)
     run.prepare_disks()
-    data = run.disks["data"]
-    shutil.copyfile(args.data, data)
+    data = run.disks["data"]  # the system disk with the demo on GemFS
     example = smoke.mkgemfs("cat", data, "/Rust example.txt")
     example.check_returncode()
 
@@ -111,8 +109,8 @@ def test_profile(args, profile):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--image", default="build/gemos.img")
-    parser.add_argument("--data", default="build/rust/data.img")
+    parser.add_argument("--image", default="build/rust/data.img",
+                        help="a system disk with RUSTDEMO.ELF on GemFS (make rust)")
     parser.add_argument("--out", default="build/rust/smoke")
     args = parser.parse_args()
 

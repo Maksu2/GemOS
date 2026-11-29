@@ -117,7 +117,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="gemos-package-test-") as temporary:
         directory = Path(temporary)
         data_directory = directory / "saved data, GemOS"
-        disk = data_directory / "data.img"
+        disk = data_directory / "gemos.img"
         launcher = unpack_launcher(args.packages, directory)
         env = dict(os.environ, QEMU=str(monitor_wrapper(directory)),
                    GEMOS_TEST_QEMU=qemu, GEMOS_QEMU_DIR=str(data_directory))

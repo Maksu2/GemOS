@@ -20,6 +20,12 @@ _start:
     .align 4
     .ascii "GEMK"                   /* magic (KERNEL_MAGIC in loader.asm) */
     .long __kernel_image_size       /* bytes to copy to 0x100000 */
+    /* GemOS version (VERSION file), NUL-padded. tools/mkgpk reads it, and a
+     * test can put another one here (kernel/include/boot_layout.h). */
+    .global gemos_kernel_version
+gemos_kernel_version:
+    .ascii GEMOS_VERSION
+    .fill 24 - (. - gemos_kernel_version), 1, 0
 
 1:
     cld

@@ -46,11 +46,20 @@ jobs:
         shell: bash
         run: tools/smoke.sh --no-build --editor 2>&1 | tee build/ci/editor.log
 
+      # Version Manager: a new kernel and an app from a FAT12 floppy, a
+      # damaged package refused, then a restart into the new kernel
+      - name: Package test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        run: tools/smoke.sh --no-build --packages 2>&1 | tee build/ci/packages.log
+
       - name: Preserve the tested boot image
         uses: actions/upload-artifact@v4
         with:
           name: tested-qemu-image
-          path: build/gemos.img
+          path: |
+            build/gemos.img
+            build/update.img
           if-no-files-found: error
           retention-days: 1
 
@@ -67,6 +76,9 @@ jobs:
             build/editor/*.png
             build/editor/*.log
             build/editor/*.txt
+            build/packages/*.png
+            build/packages/*.log
+            build/packages/*.txt
           if-no-files-found: ignore
 
   qemu-packages:
@@ -93,7 +105,8 @@ jobs:
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             version="$GITHUB_REF_NAME"
           fi
-          python3 tools/package_qemu.py --image build/release-input/gemos.img --version "$version"
+          python3 tools/package_qemu.py --image build/release-input/gemos.img \
+            --floppy build/release-input/update.img --version "$version"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -451,7 +464,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           (cd build/release && sha256sum -c SHA256SUMS.txt)
-          assets=(build/release/*.zip build/release/*.iso build/release/SHA256SUMS.txt)
+          assets=(build/release/*.zip build/release/*.iso build/release/*-update.img
+                  build/release/SHA256SUMS.txt)
           state=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null) || state=
           case "$state" in
             false) gh release view "$GITHUB_REF_NAME" --json url --jq .url ;;

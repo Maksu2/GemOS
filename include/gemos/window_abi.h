@@ -33,6 +33,10 @@ enum {
   GEMOS_ICON_TEXT = 2,
   GEMOS_ICON_PROGRAM = 3,
   GEMOS_ICON_FILE = 4,
+  GEMOS_ICON_PACKAGE = 5,  /* a parcel: an app or a package */
+  GEMOS_ICON_FLOPPY = 6,
+  GEMOS_ICON_SYSTEM = 7,   /* the GemOS gem */
+  GEMOS_ICON_VERSIONS = 8, /* Version Manager: a parcel and an arrow up */
 };
 
 typedef struct {

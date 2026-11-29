@@ -31,6 +31,7 @@ void action_open_terminal(void) { app_open("User Terminal"); }
 void action_open_log_viewer(void) { app_open("Log Viewer"); }
 void action_open_textedit(void) { app_open("Text Editor"); }
 void action_open_explorer(void) { app_open("Files"); }
+void action_open_versions(void) { app_open("Version Manager"); }
 
 void topbar_init(void) {
   serial_print("[TOPBAR] Initialized\n");
@@ -51,6 +52,34 @@ void topbar_init(void) {
     menu_add_item(menu_apps, "Terminal", action_open_terminal);
     menu_add_item(menu_apps, "Log Viewer", action_open_log_viewer);
     menu_add_item(menu_apps, "Text Editor", action_open_textedit);
+    menu_add_item(menu_apps, "Version Manager", action_open_versions);
+  }
+}
+
+int topbar_add_app(const char *label, menu_action_t action) {
+  if (menu_apps == NULL || menu_apps->item_count >= MAX_MENU_ITEMS) {
+    return -1;
+  }
+  menu_add_item(menu_apps, label, action);
+  if (menu_apps->visible) {
+    kernel_request_redraw();
+  }
+  return menu_apps->item_count - 1;
+}
+
+void topbar_rename_app(int index, const char *label) {
+  int i = 0;
+
+  if (menu_apps == NULL || index < 0 || index >= menu_apps->item_count) {
+    return;
+  }
+  while (label[i] != '\0' && i < 31) {
+    menu_apps->items[index].label[i] = label[i];
+    ++i;
+  }
+  menu_apps->items[index].label[i] = '\0';
+  if (menu_apps->visible) {
+    kernel_request_redraw();
   }
 }
 

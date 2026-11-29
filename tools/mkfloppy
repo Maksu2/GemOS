@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Make a 1.44 MB FAT12 floppy image with files in its root directory.
+
+  mkfloppy IMAGE FILE [FILE...] [--label TEXT] [--force]
+  mkfloppy ls IMAGE
+
+Every file keeps its base name, which must be an 8.3 name (upper case on
+the disk). The disk is what any computer writes to a floppy, so GemOS
+reads the same from this image as from a real disk made elsewhere
+(kernel/fs/fat12.c). ls lists the root directory of such an image.
+Standard library only.
+"""
+
+import argparse
+import os
+import re
+import struct
+import sys
+
+SECTOR = 512
+SECTORS = 2880
+RESERVED = 1
+FATS = 2
+FAT_SECTORS = 9
+ROOT_ENTRIES = 224
+ROOT_SECTORS = ROOT_ENTRIES * 32 // SECTOR
+DATA_START = RESERVED + FATS * FAT_SECTORS + ROOT_SECTORS
+CLUSTERS = SECTORS - DATA_START
+NAME = re.compile(r"^[A-Z0-9_\-~!#$%&'()@^`{}]{1,8}(\.[A-Z0-9_\-~!#$%&'()@^`{}]{1,3})?$")
+
+
+class FloppyError(Exception):
+    pass
+
+
+def short_name(name):
+    upper = name.upper()
+    if not NAME.match(upper):
+        raise FloppyError("not an 8.3 file name: %s" % name)
+    base, _, ext = upper.partition(".")
+    return base.ljust(8).encode() + ext.ljust(3).encode()
+
+
+def boot_sector(label):
+    raw = bytearray(SECTOR)
+    raw[0:3] = b"\xeb\x3c\x90"
+    raw[3:11] = b"GEMOS   "
+    struct.pack_into("<HBHBHHBHHHII", raw, 11, SECTOR, 1, RESERVED, FATS,
+                     ROOT_ENTRIES, SECTORS, 0xF0, FAT_SECTORS, 18, 2, 0, 0)
+    struct.pack_into("<BBBI11s8s", raw, 36, 0, 0, 0x29, 0x47454D31,
+                     label.upper().encode()[:11].ljust(11), b"FAT12   ")
+    raw[62:64] = b"\xeb\xfe"  # not a boot disk: stop if a BIOS starts it
+    raw[510:512] = b"\x55\xaa"
+    return raw
+
+
+def make(path, files, label, force):
+    if os.path.exists(path) and not force:
+        raise FloppyError("%s exists; use --force to overwrite it" % path)
+    image = bytearray(SECTORS * SECTOR)
+    image[:SECTOR] = boot_sector(label)
+    fat = bytearray(FAT_SECTORS * SECTOR)
+    entries = [0xFF0, 0xFFF]  # media byte, end of chain
+    root = bytearray(ROOT_SECTORS * SECTOR)
+    names = set()
+    slot = 0
+    if label:
+        root[0:11] = label.upper().encode()[:11].ljust(11)
+        root[11] = 0x08
+        slot = 1
+    cluster = 2
+    for source in files:
+        with open(source, "rb") as f:
+            data = f.read()
+        name = short_name(os.path.basename(source))
+        if name in names:
+            raise FloppyError("two files named %s" % os.path.basename(source))
+        names.add(name)
+        count = -(-len(data) // SECTOR)
+        if cluster + count > CLUSTERS + 2:
+            raise FloppyError("the files do not fit on a 1.44 MB floppy")
+        if slot >= ROOT_ENTRIES:
+            raise FloppyError("too many files for the root directory")
+        first = cluster if count else 0
+        for n in range(count):
+            entries.append(cluster + 1 if n + 1 < count else 0xFFF)
+            offset = (DATA_START + cluster - 2) * SECTOR
+            chunk = data[n * SECTOR:(n + 1) * SECTOR]
+            image[offset:offset + len(chunk)] = chunk
+            cluster += 1
+        entry = bytearray(32)
+        entry[0:11] = name
+        entry[11] = 0x20  # archive
+        struct.pack_into("<HI", entry, 26, first, len(data))
+        root[slot * 32:(slot + 1) * 32] = entry
+        slot += 1
+    for n, value in enumerate(entries):
+        offset = n * 3 // 2
+        if n % 2 == 0:
+            fat[offset] = value & 0xFF
+            fat[offset + 1] = (fat[offset + 1] & 0xF0) | (value >> 8)
+        else:
+            fat[offset] = (fat[offset] & 0x0F) | ((value & 0x0F) << 4)
+            fat[offset + 1] = value >> 4
+    for copy in range(FATS):
+        offset = (RESERVED + copy * FAT_SECTORS) * SECTOR
+        image[offset:offset + len(fat)] = fat
+    offset = (RESERVED + FATS * FAT_SECTORS) * SECTOR
+    image[offset:offset + len(root)] = root
+    temporary = path + ".tmp"
+    with open(temporary, "wb") as f:
+        f.write(image)
+    os.replace(temporary, path)
+
+
+def listing(path):
+    with open(path, "rb") as f:
+        image = f.read()
+    offset = (RESERVED + FATS * FAT_SECTORS) * SECTOR
+    for n in range(ROOT_ENTRIES):
+        entry = image[offset + n * 32:offset + (n + 1) * 32]
+        if entry[0] == 0:
+            break
+        if entry[0] == 0xE5 or entry[11] & 0x18:
+            continue
+        base = entry[0:8].decode().rstrip()
+        ext = entry[8:11].decode().rstrip()
+        size = struct.unpack_from("<I", entry, 28)[0]
+        print("%8d  %s" % (size, base + ("." + ext if ext else "")))
+
+
+def main():
+    if len(sys.argv) >= 2 and sys.argv[1] == "ls":
+        parser = argparse.ArgumentParser(prog="mkfloppy ls")
+        parser.add_argument("image")
+        args = parser.parse_args(sys.argv[2:])
+        try:
+            listing(args.image)
+        except OSError as exc:
+            print("mkfloppy: %s" % exc, file=sys.stderr)
+            return 1
+        return 0
+    parser = argparse.ArgumentParser(
+        description=__doc__.splitlines()[0],
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="\n".join(__doc__.splitlines()[1:]))
+    parser.add_argument("image")
+    parser.add_argument("files", nargs="+")
+    parser.add_argument("--label", default="")
+    parser.add_argument("--force", action="store_true")
+    args = parser.parse_args()
+    try:
+        make(args.image, args.files, args.label, args.force)
+    except (FloppyError, OSError) as exc:
+        print("mkfloppy: %s" % exc, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

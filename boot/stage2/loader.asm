@@ -25,7 +25,8 @@
 STAGE2_SECTORS      equ 32          ; Size of Stage 2 in sectors (must match Stage 1)
 KERNEL_START_SECTOR equ 33          ; Kernel starts after Stage 1 (1) + Stage 2 (32)
 KERNEL_MAGIC        equ 0x4B4D4547  ; "GEMK": header in kernel/entry.S
-KERNEL_MAX_SECTORS  equ 4096        ; sanity limit for the header (2 MB)
+KERNEL_MAX_SECTORS  equ 8192 - 33   ; the boot area in front of the GemFS
+                                    ; partition (kernel/include/boot_layout.h)
 BUFFER_SEG          equ 0x2000      ; read buffer at 0x20000 (64 KB aligned,
                                     ; so no floppy DMA crosses a 64 KB line)
 CHUNK_SECTORS       equ 64          ; 32 KB per read + copy

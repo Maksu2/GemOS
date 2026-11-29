@@ -10,11 +10,11 @@ exit /b %GEMOS_LAUNCHER_EXIT%
 @LICENSES@
 $ErrorActionPreference = 'Stop'
 
-$bootPayload = @'
-@BOOT64@
+$diskPayload = @'
+@DISK64@
 '@
-$dataPayload = @'
-@DATA64@
+$floppyPayload = @'
+@FLOPPY64@
 '@
 
 function Find-Qemu {
@@ -78,21 +78,25 @@ try {
     $scratch = Join-Path $directory $scratchName
     [void][IO.Directory]::CreateDirectory($scratch)
 
-    Expand-Image $bootPayload (Join-Path $scratch 'gemos.img') '@BOOT_SHA@'
-    $disk = Join-Path $directory 'data.img'
+    # The system disk is made once and then kept: it holds GemOS and the
+    # files. A newer GemOS comes on the update floppy in drive A (Apps ->
+    # Version Manager installs it), so a new launcher never replaces it.
+    $disk = Join-Path $directory 'gemos.img'
     if (![IO.File]::Exists($disk)) {
-        $stagedDisk = Join-Path $scratch 'data.img'
-        Expand-Image $dataPayload $stagedDisk '@DATA_SHA@'
+        $stagedDisk = Join-Path $scratch 'gemos.img'
+        Expand-Image $diskPayload $stagedDisk '@DISK_SHA@'
         try { [IO.File]::Move($stagedDisk, $disk) }
         catch [IO.IOException] { if (![IO.File]::Exists($disk)) { throw } }
     }
+    Expand-Image $floppyPayload (Join-Path $scratch 'update.img') '@FLOPPY_SHA@'
 
     [Console]::WriteLine("GemOS stores files in $disk")
+    [Console]::WriteLine('Drive A holds the GemOS @VERSION@ update floppy (Apps -> Version Manager).')
     Push-Location -LiteralPath $directory
     try {
-        & $qemu -accel tcg -m 128M -boot a `
-            -drive "file=$scratchName/gemos.img,if=floppy,format=raw,readonly=on" `
-            -drive 'file=data.img,if=ide,index=0,format=raw'
+        & $qemu -accel tcg -m 128M -boot c `
+            -drive 'file=gemos.img,if=ide,index=0,format=raw' `
+            -drive "file=$scratchName/update.img,if=floppy,index=0,format=raw,readonly=on"
         if ($LASTEXITCODE -ne 0) { throw "QEMU exited with code $LASTEXITCODE." }
     } finally {
         Pop-Location

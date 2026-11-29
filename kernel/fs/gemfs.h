@@ -47,6 +47,7 @@ enum {
   GEMFS_ERR_SOURCE = -11,  /* the caller's source or sink failed */
   GEMFS_ERR_DENIED = -12,  /* a process may not change it (gemfs_write_user) */
   GEMFS_ERR_STOPPED = -13, /* the calling process was killed while it waited */
+  GEMFS_ERR_NOBOOT = -14,  /* the GemFS disk is not a system disk */
 };
 
 typedef struct {
@@ -85,6 +86,8 @@ typedef void (*gemfs_list_fn_t)(void *ctx, const gemfs_entry_t *entry);
 
 void gemfs_init(void);
 int gemfs_available(void);
+/* The ATA device GemFS is mounted on, -1 for none. */
+int gemfs_device(void);
 
 /* Before power off: waits until a call in progress has finished, and no
  * call after it touches the disk (it waits forever). */
@@ -146,6 +149,12 @@ int gemfs_list(const char *path, gemfs_list_fn_t fn, void *ctx,
                uint32_t *listed_generation);
 
 int gemfs_usage(gemfs_usage_t *usage);
+
+/* A new kernel image for the next boot, written to the boot area in front
+ * of the GemFS partition. GEMFS_ERR_NOBOOT unless GemFS is in a partition
+ * behind a boot area that already starts with a kernel header;
+ * GEMFS_ERR_TOOBIG when it does not fit there. */
+int gemfs_write_boot_kernel(const uint8_t *image, uint32_t size);
 
 /* Short English description of a GEMFS_ERR_* code, for logs. */
 const char *gemfs_error(int error);

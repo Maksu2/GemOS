@@ -1,5 +1,6 @@
 #!/bin/bash
-# GemOS @VERSION@. The two disk images are embedded as gzip and base64.
+# GemOS @VERSION@. The system disk and the update floppy are embedded as
+# gzip and base64.
 @LICENSES@
 set -euo pipefail
 
@@ -66,16 +67,16 @@ decode_base64() {
     fi
 }
 
-boot_payload() {
-    decode_base64 <<'GEMOS_BOOT_GZIP'
-@BOOT64@
-GEMOS_BOOT_GZIP
+disk_payload() {
+    decode_base64 <<'GEMOS_DISK_GZIP'
+@DISK64@
+GEMOS_DISK_GZIP
 }
 
-data_payload() {
-    decode_base64 <<'GEMOS_DATA_GZIP'
-@DATA64@
-GEMOS_DATA_GZIP
+floppy_payload() {
+    decode_base64 <<'GEMOS_FLOPPY_GZIP'
+@FLOPPY64@
+GEMOS_FLOPPY_GZIP
 }
 
 extract_image() {
@@ -89,17 +90,21 @@ extract_image() {
     [[ "${sum%% *}" == "$expected" ]] || fail "Checksum mismatch for ${out##*/}."
 }
 
-extract_image boot_payload "$scratch/gemos.img" '@BOOT_SHA@'
-if [[ ! -f data.img ]]; then
-    [[ ! -e data.img && ! -L data.img ]] || fail "The path $PWD/data.img is occupied."
-    extract_image data_payload "$scratch/data.img" '@DATA_SHA@'
+# The system disk is made once and then kept: it holds GemOS and your files.
+# A newer GemOS comes on the update floppy in drive A (Apps -> Version
+# Manager installs it), so a new launcher never replaces the disk.
+if [[ ! -f gemos.img ]]; then
+    [[ ! -e gemos.img && ! -L gemos.img ]] || fail "The path $PWD/gemos.img is occupied."
+    extract_image disk_payload "$scratch/gemos.img" '@DISK_SHA@'
     # A hard link publishes the complete disk and leaves an existing file intact.
-    if ! ln "$scratch/data.img" . 2>/dev/null && [[ ! -f data.img ]]; then
-        fail "Could not create the data disk in $PWD."
+    if ! ln "$scratch/gemos.img" . 2>/dev/null && [[ ! -f gemos.img ]]; then
+        fail "Could not create the system disk in $PWD."
     fi
 fi
+extract_image floppy_payload "$scratch/update.img" '@FLOPPY_SHA@'
 
-printf 'GemOS stores files in %s/data.img\n' "$PWD"
-"$qemu" -accel tcg -m 128M -boot a \
-    -drive "file=${scratch##*/}/gemos.img,if=floppy,format=raw,readonly=on" \
-    -drive 'file=data.img,if=ide,index=0,format=raw' || fail "QEMU exited with an error. See the message above."
+printf 'GemOS stores files in %s/gemos.img\n' "$PWD"
+printf 'Drive A holds the GemOS @VERSION@ update floppy (Apps -> Version Manager).\n'
+"$qemu" -accel tcg -m 128M -boot c \
+    -drive 'file=gemos.img,if=ide,index=0,format=raw' \
+    -drive "file=${scratch##*/}/update.img,if=floppy,index=0,format=raw,readonly=on" || fail "QEMU exited with an error. See the message above."

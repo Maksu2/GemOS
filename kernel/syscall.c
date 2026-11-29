@@ -13,6 +13,8 @@
 #include "../drivers/pit.h"
 #include "../drivers/serial.h"
 #include "fs/gemfs.h"
+#include "include/heap.h"
+#include "pkg/package.h"
 #include "gfx/font/font.h"
 #include "../include/gemos/console_abi.h"
 #include <gemos/fs_abi.h>
@@ -568,6 +570,49 @@ static int syscall_entry_rename(uintptr_t path_ptr, uintptr_t name_ptr) {
 }
 
 
+/* Packages for Version Manager (include/gemos/package_abi.h) */
+static int syscall_package_list(uint32_t source, uintptr_t out, uint32_t max) {
+  gemos_package_info_t *list;
+  int result;
+
+  if (source != GEMOS_PACKAGE_INSTALLED && source != GEMOS_PACKAGE_FLOPPY) {
+    return GEMOS_ERR_INVAL;
+  }
+  if (max > GEMOS_PACKAGE_LIST_MAX) {
+    max = GEMOS_PACKAGE_LIST_MAX;
+  }
+  list = (gemos_package_info_t *)kalloc(sizeof(*list) * GEMOS_PACKAGE_LIST_MAX);
+  if (list == NULL) {
+    return GEMOS_ERR_TOO_BIG;
+  }
+  result = source == GEMOS_PACKAGE_FLOPPY
+               ? package_list_floppy(list, GEMOS_PACKAGE_LIST_MAX)
+               : package_list_installed(list, GEMOS_PACKAGE_LIST_MAX);
+  if (result > 0) {
+    uint32_t copy = (uint32_t)result < max ? (uint32_t)result : max;
+
+    if (copy > 0U && !copy_to_user((void *)out, list, sizeof(*list) * copy)) {
+      result = GEMOS_ERR_FAULT;
+    }
+  }
+  kfree(list);
+  return result;
+}
+
+static int syscall_package_install(uintptr_t file_ptr) {
+  char file[GEMOS_PACKAGE_FILE_MAX];
+
+  for (size_t i = 0; i < sizeof(file); ++i) {
+    if (!copy_from_user(&file[i], (const char *)file_ptr + i, 1)) {
+      return GEMOS_ERR_FAULT;
+    }
+    if (file[i] == '\0') {
+      return package_install(file);
+    }
+  }
+  return GEMOS_ERR_INVAL;
+}
+
 static int syscall_open_path(uintptr_t path_ptr) {
   char path[GEMFS_PATH_MAX];
   int result = (int)copy_user_path(path, path_ptr);
@@ -670,6 +715,12 @@ void syscall_interrupt_handler(registers_t *regs) {
     break;
   case SYS_entry_copy:
     regs->eax = syscall_entry_copy(regs->ebx, regs->ecx);
+    break;
+  case SYS_package_list:
+    regs->eax = (uint32_t)syscall_package_list(regs->ebx, regs->ecx, regs->edx);
+    break;
+  case SYS_package_install:
+    regs->eax = (uint32_t)syscall_package_install(regs->ebx);
     break;
   default:
     regs->eax = (uint32_t)GEMOS_ERR_NOSYS;

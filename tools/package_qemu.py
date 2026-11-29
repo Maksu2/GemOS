@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Package a tested GemOS floppy image for QEMU and BIOS CD boot."""
+"""Package a tested GemOS system disk for QEMU and BIOS CD boot.
+
+Every launcher carries the system disk (made once in the user's folder and
+kept, with the files on it) and the update floppy (put in drive A at every
+start: Version Manager installs a newer GemOS from it). The release also
+gets the update floppy on its own, and an ISO that starts the system disk
+through hard disk emulation (El Torito)."""
 
 import argparse
 import base64
@@ -46,29 +52,32 @@ def write_package(directory, platform, version, values):
     return archive
 
 
-def package(image, output, version):
+def package(image, floppy, output, version):
     image_bytes = image.read_bytes()
-    if len(image_bytes) != 1440 * 1024 or image_bytes[510:512] != b"\x55\xaa":
-        raise ValueError("expected a bootable 1.44 MiB GemOS floppy image")
+    if image_bytes[510:512] != b"\x55\xaa" or image_bytes[446 + 4] != 0x7F or \
+            image_bytes[33 * 512 + 4:33 * 512 + 8] != b"GEMK":
+        raise ValueError("expected a GemOS system disk (boot area and GemFS partition)")
+    floppy_bytes = floppy.read_bytes()
+    if len(floppy_bytes) != 1440 * 1024 or floppy_bytes[510:512] != b"\x55\xaa":
+        raise ValueError("expected a 1.44 MiB FAT12 update floppy")
 
     mit = (ROOT / "LICENSE").read_text(encoding="utf-8")
     ofl = (ROOT / "assets" / "OFL.txt").read_text(encoding="utf-8")
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".package-", dir=output) as temporary:
         directory = Path(temporary)
-        disk = directory / "data.img"
-        subprocess.run([sys.executable, str(TOOLS / "mkgemfs"), "format", str(disk),
-                        "--size", "10M"], check=True)
-        disk_bytes = disk.read_bytes()
         values = {
             "VERSION": version,
             "LICENSES": "\n".join("# " + line for line in (mit + "\n" + ofl).splitlines()),
-            "BOOT64": payload(image_bytes),
-            "DATA64": payload(disk_bytes),
-            "BOOT_SHA": hashlib.sha256(image_bytes).hexdigest(),
-            "DATA_SHA": hashlib.sha256(disk_bytes).hexdigest(),
+            "DISK64": payload(image_bytes),
+            "FLOPPY64": payload(floppy_bytes),
+            "DISK_SHA": hashlib.sha256(image_bytes).hexdigest(),
+            "FLOPPY_SHA": hashlib.sha256(floppy_bytes).hexdigest(),
         }
         assets = [write_package(directory, platform, version, values) for platform in PACKAGES]
+        update = directory / f"GemOS-{version}-update.img"
+        shutil.copyfile(floppy, update)
+        assets.append(update)
 
         cdroot = directory / "cdroot"
         cdroot.mkdir()
@@ -76,8 +85,10 @@ def package(image, output, version):
         (cdroot / "LICENSE.TXT").write_text(mit, encoding="utf-8")
         (cdroot / "OFL.TXT").write_text(ofl, encoding="utf-8")
         iso = directory / f"GemOS-{version}.iso"
-        subprocess.run(["genisoimage", "-quiet", "-V", "GEMOS", "-b", "gemos.img",
-                        "-c", "boot.cat", "-o", str(iso), str(cdroot)], check=True)
+        # hard disk emulation: the BIOS starts the system disk as drive 0x80
+        subprocess.run(["genisoimage", "-quiet", "-V", "GEMOS", "-hard-disk-boot",
+                        "-b", "gemos.img", "-c", "boot.cat", "-o", str(iso),
+                        str(cdroot)], check=True)
         assets.append(iso)
 
         checksums = directory / "SHA256SUMS.txt"
@@ -93,12 +104,13 @@ def package(image, output, version):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", type=Path, default=ROOT / "build" / "gemos.img")
+    parser.add_argument("--floppy", type=Path, default=ROOT / "build" / "update.img")
     parser.add_argument("--out", type=Path, default=ROOT / "build" / "release")
     parser.add_argument("--version", required=True)
     args = parser.parse_args()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.version):
         parser.error("version must be safe to use in a file name")
-    package(args.image, args.out, args.version)
+    package(args.image, args.floppy, args.out, args.version)
 
 
 if __name__ == "__main__":

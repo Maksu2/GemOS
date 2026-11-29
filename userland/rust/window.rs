@@ -86,6 +86,10 @@ pub enum Icon {
     Text = 2,
     Program = 3,
     File = 4,
+    Package = 5,
+    Floppy = 6,
+    System = 7,
+    Versions = 8,
 }
 
 #[repr(C)]
