@@ -3,7 +3,7 @@
 #
 # Usage:  tools/smoke.sh [--no-build]
 #                        [--stress [CYCLES] | --matrix | --selftest | --editor |
-#                         --explorer | --packages]
+#                         --explorer | --packages | --install]
 #
 #   --stress   load test instead of the smoke test: CYCLES (default 25)
 #              rounds of opening, typing into and closing all programs
@@ -23,6 +23,8 @@
 #              program; the saved file is checked on the host
 #   --explorer start in Home, create and rename entries with the context
 #              menu, then reboot and double-click the renamed document
+#   --install  start from the install floppy, install GemOS on an empty
+#              disk with GemOS Setup, restart and start from the disk
 #   --packages Version Manager with a FAT12 floppy: install a new kernel
 #              and an app, refuse a damaged package, start the app from
 #              the Apps menu, then restart into the new kernel
@@ -38,7 +40,7 @@
 #                  (default: 600, with --stress or --matrix 1800)
 #   SMOKE_OUT      artifacts directory (default: build/smoke, build/stress,
 #                  build/matrix, build/selftest-run, build/editor, build/explorer,
-#                  build/packages)
+#                  build/packages, build/install)
 #
 # The QEMU part lives in tools/smoke.py (Python 3, standard library only).
 # Prints one PASS/FAIL line per check and ends with "SMOKE: PASS" or
@@ -53,6 +55,7 @@ selftest=0
 editor=0
 explorer=0
 packages=0
+install=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -66,6 +69,7 @@ while [ $# -gt 0 ]; do
     --editor) editor=1 ;;
     --explorer) explorer=1 ;;
     --packages) packages=1 ;;
+    --install) install=1 ;;
     -h|--help) awk 'NR == 1 { next } /^#/ { print; next } { exit }' "$0"
                exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
@@ -89,6 +93,10 @@ elif [ "$editor" -eq 1 ]; then
 elif [ "$explorer" -eq 1 ]; then
   out="${SMOKE_OUT:-$root/build/explorer}"
   limit="${SMOKE_TIMEOUT:-600}"
+elif [ "$install" -eq 1 ]; then
+  out="${SMOKE_OUT:-$root/build/install}"
+  limit="${SMOKE_TIMEOUT:-600}"
+  image="$root/build/install.img"
 elif [ "$packages" -eq 1 ]; then
   out="${SMOKE_OUT:-$root/build/packages}"
   limit="${SMOKE_TIMEOUT:-600}"
@@ -127,6 +135,9 @@ if [ "$explorer" -eq 1 ]; then
 fi
 if [ "$packages" -eq 1 ]; then
   cmd+=(--packages)
+fi
+if [ "$install" -eq 1 ]; then
+  cmd+=(--install)
 fi
 status=0
 if command -v timeout >/dev/null 2>&1; then

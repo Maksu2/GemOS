@@ -89,6 +89,12 @@ int gemfs_available(void);
 /* The ATA device GemFS is mounted on, -1 for none. */
 int gemfs_device(void);
 
+/* A fresh GemFS on sectors base.. of an ATA disk (the installer; the
+ * caller allows writes to it). GEMFS_ERR_EXIST while a file system is
+ * mounted, GEMFS_ERR_NOSPC when it is too small. */
+int gemfs_format(int device, uint32_t base, uint32_t sectors,
+                 const char *label);
+
 /* Before power off: waits until a call in progress has finished, and no
  * call after it touches the disk (it waits forever). */
 void gemfs_shutdown(void);

@@ -15,6 +15,7 @@
 #include "fs/gemfs.h"
 #include "include/heap.h"
 #include "pkg/package.h"
+#include "setup/setup.h"
 #include "gfx/font/font.h"
 #include "../include/gemos/console_abi.h"
 #include <gemos/fs_abi.h>
@@ -613,6 +614,21 @@ static int syscall_package_install(uintptr_t file_ptr) {
   return GEMOS_ERR_INVAL;
 }
 
+/* The installer (include/gemos/setup_abi.h) */
+static int syscall_disk_list(uintptr_t out, uint32_t max) {
+  gemos_disk_info_t disks[GEMOS_DISK_LIST_MAX];
+  int count = setup_list_disks(disks, GEMOS_DISK_LIST_MAX);
+  uint32_t copy = (uint32_t)count < max ? (uint32_t)count : max;
+
+  if (copy > GEMOS_DISK_LIST_MAX) {
+    copy = GEMOS_DISK_LIST_MAX;
+  }
+  if (copy > 0U && !copy_to_user((void *)out, disks, sizeof(disks[0]) * copy)) {
+    return GEMOS_ERR_FAULT;
+  }
+  return count;
+}
+
 static int syscall_open_path(uintptr_t path_ptr) {
   char path[GEMFS_PATH_MAX];
   int result = (int)copy_user_path(path, path_ptr);
@@ -721,6 +737,15 @@ void syscall_interrupt_handler(registers_t *regs) {
     break;
   case SYS_package_install:
     regs->eax = (uint32_t)syscall_package_install(regs->ebx);
+    break;
+  case SYS_disk_list:
+    regs->eax = (uint32_t)syscall_disk_list(regs->ebx, regs->ecx);
+    break;
+  case SYS_install:
+    regs->eax = (uint32_t)setup_install(regs->ebx);
+    break;
+  case SYS_restart:
+    regs->eax = (uint32_t)setup_restart();
     break;
   default:
     regs->eax = (uint32_t)GEMOS_ERR_NOSYS;

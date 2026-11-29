@@ -56,6 +56,12 @@ void topbar_init(void) {
   }
 }
 
+void topbar_add_system_item(const char *label, menu_action_t action) {
+  if (menu_gemos != NULL) {
+    menu_add_item(menu_gemos, label, action);
+  }
+}
+
 int topbar_add_app(const char *label, menu_action_t action) {
   if (menu_apps == NULL || menu_apps->item_count >= MAX_MENU_ITEMS) {
     return -1;

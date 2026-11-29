@@ -9,8 +9,11 @@
 #   - rustc with the i586-unknown-linux-gnu target (the hosted File Explorer)
 #
 # Targets:
-#   make all    - build build/gemos.img (system disk: boot area + GemFS) and
+#   make all    - build build/gemos.img (system disk: boot area + GemFS),
 #                 build/update.img (FAT12 floppy with the system package)
+#                 and build/install.img (the install floppy)
+#   make run-setup - install GemOS from the install floppy onto an empty
+#                 disk in QEMU (build/setup-disk.img), then start it
 #   make run    - boot build/disk.img in QEMU: a copy of the system disk
 #                 that keeps its files; each run puts the new boot loader
 #                 and kernel in front of them. FLOPPY=image puts a floppy in
@@ -90,11 +93,13 @@ KERNEL_BIN := $(BUILD_DIR)/kernel.bin
 OS_IMAGE := $(BUILD_DIR)/gemos.img
 DISK_IMAGE := $(BUILD_DIR)/disk.img
 UPDATE_IMAGE := $(BUILD_DIR)/update.img
+INSTALL_IMAGE := $(BUILD_DIR)/install.img
 SYSTEM_PACKAGE := $(BUILD_DIR)/GEMOS.GPK
 RUST_SDK := $(RUST_BUILD_DIR)/libgemos.rlib
 RUST_DEMO_LIB := $(RUST_BUILD_DIR)/librustdemo.a
 RUST_EXPLORER_LIB := $(RUST_BUILD_DIR)/libexplorer.a
 RUST_VERSIONS_LIB := $(RUST_BUILD_DIR)/libversions.a
+RUST_SETUP_LIB := $(RUST_BUILD_DIR)/libsetup.a
 RUST_DEMO := $(RUST_BUILD_DIR)/rustdemo.elf
 RUST_DATA_IMAGE := $(RUST_BUILD_DIR)/data.img
 
@@ -125,7 +130,7 @@ KERNEL_C_SOURCES := kernel/kernel.c kernel/console.c kernel/gdt.c kernel/idt.c \
                     apps/textedit/utextedit_launcher.c \
                     apps/explorer/explorer.c apps/versions/versions.c \
                     kernel/fs/gemfs.c kernel/fs/crc32.c kernel/fs/fat12.c \
-                    kernel/pkg/package.c \
+                    kernel/pkg/package.c kernel/setup/setup.c \
                     kernel/font/aa.c kernel/font/truetype.c kernel/font/scanline.c \
                     kernel/font/font_cache.c kernel/font/font_mem.c
 
@@ -201,6 +206,7 @@ USER_BLOBS := $(OBJ_DIR)/blobs/usrsmoke.elf.o \
               $(OBJ_DIR)/blobs/about_image.bin.o \
               $(OBJ_DIR)/blobs/explorer_image.bin.o \
               $(OBJ_DIR)/blobs/versions_image.bin.o \
+              $(OBJ_DIR)/blobs/setup_image.bin.o \
               $(OBJ_DIR)/blobs/utextedit_image.bin.o
 ifeq ($(SELFTEST),1)
     USER_BLOBS += $(OBJ_DIR)/blobs/faults.elf.o $(OBJ_DIR)/blobs/fpucheck.elf.o \
@@ -218,12 +224,12 @@ $(call obj,kernel/entry.S): VERSION
 # Targets
 # =============================================================================
 
-.PHONY: all clean run debug info selftest rust run-rust test-rust
+.PHONY: all clean run run-setup debug info selftest rust run-rust test-rust
 
 # Keep intermediate files (e.g. build/uterm_image.bin) instead of deleting them
 .SECONDARY:
 
-all: $(OS_IMAGE) $(UPDATE_IMAGE)
+all: $(OS_IMAGE) $(UPDATE_IMAGE) $(INSTALL_IMAGE)
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
@@ -276,7 +282,7 @@ $(BUILD_DIR)/utextedit.elf: $(USER_CRT0_OBJ) $(UTEXTEDIT_OBJS) $(USER_LDSCRIPT)
 	$(link-user)
 
 $(RUST_SDK): $(RUST_DIR)/gemos.rs $(RUST_DIR)/window.rs $(RUST_DIR)/fs.rs \
-             $(RUST_DIR)/package.rs Makefile
+             $(RUST_DIR)/package.rs $(RUST_DIR)/setup.rs Makefile
 	@mkdir -p $(@D)
 	$(RUSTC) $(GEMOS_RUSTFLAGS) --crate-name gemos --crate-type rlib $< -o $@
 
@@ -289,6 +295,10 @@ $(RUST_EXPLORER_LIB): $(USERLAND_DIR)/explorer/main.rs $(USERLAND_DIR)/explorer/
 
 $(RUST_VERSIONS_LIB): $(USERLAND_DIR)/versions/main.rs $(RUST_SDK) Makefile
 	$(RUSTC) $(GEMOS_RUSTFLAGS) --crate-name versions \
+	  --crate-type staticlib --extern gemos=$(RUST_SDK) $< -o $@
+
+$(RUST_SETUP_LIB): $(USERLAND_DIR)/setup/main.rs $(RUST_SDK) Makefile
+	$(RUSTC) $(GEMOS_RUSTFLAGS) --crate-name setup \
 	  --crate-type staticlib --extern gemos=$(RUST_SDK) $< -o $@
 
 define link-rust
@@ -305,6 +315,9 @@ $(BUILD_DIR)/explorer.elf: $(RUST_RUNTIME) $(RUST_EXPLORER_LIB) $(USER_LDSCRIPT)
 	$(link-rust)
 
 $(BUILD_DIR)/versions.elf: $(RUST_RUNTIME) $(RUST_VERSIONS_LIB) $(USER_LDSCRIPT)
+	$(link-rust)
+
+$(BUILD_DIR)/setup.elf: $(RUST_RUNTIME) $(RUST_SETUP_LIB) $(USER_LDSCRIPT)
 	$(link-rust)
 
 # The system disk with the demo and a text file on GemFS
@@ -426,6 +439,40 @@ $(SYSTEM_PACKAGE): $(KERNEL_BIN) tools/mkgpk
 
 $(UPDATE_IMAGE): $(SYSTEM_PACKAGE) tools/mkfloppy
 	tools/mkfloppy $@ $(SYSTEM_PACKAGE) --label "GEMOS" --force
+
+# The install floppy (1.44 MB, docs/INSTALL.md): the boot area of the
+# system disk on a floppy, stage 1 in sector 0 (without a partition
+# table), stage 2 in sectors 1-32 and the kernel from sector 33. Started
+# from it, GemOS runs in setup mode and GemOS Setup copies these sectors
+# to the disk it is told to use.
+FLOPPY_SECTORS := 2880
+
+$(INSTALL_IMAGE): $(BOOT_STAGE1) $(BOOT_STAGE2) $(KERNEL_BIN)
+	$(check-kernel-image)
+	@size=$$(wc -c < $(KERNEL_BIN)); \
+	max=$$(( ($(FLOPPY_SECTORS) - $(KERNEL_START_SECTOR)) * 512 )); \
+	if [ $$size -gt $$max ]; then \
+	  echo "error: $(KERNEL_BIN) is $$size bytes, the install floppy has room for $$max." >&2; \
+	  exit 1; \
+	fi
+	@rm -f $@ $@.tmp
+	dd if=/dev/zero of=$@.tmp bs=512 count=$(FLOPPY_SECTORS) 2>/dev/null
+	dd if=$(BOOT_STAGE1) of=$@.tmp conv=notrunc bs=512 count=1 2>/dev/null
+	dd if=$(BOOT_STAGE2) of=$@.tmp conv=notrunc bs=512 seek=1 2>/dev/null
+	dd if=$(KERNEL_BIN) of=$@.tmp conv=notrunc bs=512 seek=$(KERNEL_START_SECTOR) 2>/dev/null
+	@mv $@.tmp $@
+	@echo "Install floppy created: $@"
+
+# Install GemOS in QEMU: the install floppy and an empty 64 MB disk
+# (build/setup-disk.img, kept). The BIOS tries the disk first, so once
+# GemOS is installed the same command starts it from the disk.
+SETUP_DISK := $(BUILD_DIR)/setup-disk.img
+
+run-setup: $(INSTALL_IMAGE)
+	@[ -f $(SETUP_DISK) ] || { truncate -s 64M $(SETUP_DISK) && echo "Created $(SETUP_DISK)"; }
+	$(QEMU) -drive file=$(SETUP_DISK),if=ide,index=0,format=raw \
+	  -drive file=$(INSTALL_IMAGE),if=floppy,index=0,format=raw \
+	  -boot order=ca -serial stdio -m 128M
 
 # Run in QEMU. Drive A is there even without FLOPPY, empty, so the QEMU
 # monitor can put a floppy in later (change floppy0 build/update.img).

@@ -4,8 +4,9 @@
 Every launcher carries the system disk (made once in the user's folder and
 kept, with the files on it) and the update floppy (put in drive A at every
 start: Version Manager installs a newer GemOS from it). The release also
-gets the update floppy on its own, and an ISO that starts the system disk
-through hard disk emulation (El Torito)."""
+gets the update floppy on its own, the install floppy (GemOS Setup puts
+GemOS on an empty disk, docs/INSTALL.md), and an ISO that starts the
+system disk through hard disk emulation (El Torito)."""
 
 import argparse
 import base64
@@ -52,7 +53,7 @@ def write_package(directory, platform, version, values):
     return archive
 
 
-def package(image, floppy, output, version):
+def package(image, floppy, install, output, version):
     image_bytes = image.read_bytes()
     if image_bytes[510:512] != b"\x55\xaa" or image_bytes[446 + 4] != 0x7F or \
             image_bytes[33 * 512 + 4:33 * 512 + 8] != b"GEMK":
@@ -60,6 +61,9 @@ def package(image, floppy, output, version):
     floppy_bytes = floppy.read_bytes()
     if len(floppy_bytes) != 1440 * 1024 or floppy_bytes[510:512] != b"\x55\xaa":
         raise ValueError("expected a 1.44 MiB FAT12 update floppy")
+    install_bytes = install.read_bytes()
+    if len(install_bytes) != 1440 * 1024 or install_bytes[33 * 512 + 4:33 * 512 + 8] != b"GEMK":
+        raise ValueError("expected the 1.44 MiB install floppy")
 
     mit = (ROOT / "LICENSE").read_text(encoding="utf-8")
     ofl = (ROOT / "assets" / "OFL.txt").read_text(encoding="utf-8")
@@ -78,6 +82,9 @@ def package(image, floppy, output, version):
         update = directory / f"GemOS-{version}-update.img"
         shutil.copyfile(floppy, update)
         assets.append(update)
+        setup = directory / f"GemOS-{version}-install.img"
+        shutil.copyfile(install, setup)
+        assets.append(setup)
 
         cdroot = directory / "cdroot"
         cdroot.mkdir()
@@ -105,12 +112,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", type=Path, default=ROOT / "build" / "gemos.img")
     parser.add_argument("--floppy", type=Path, default=ROOT / "build" / "update.img")
+    parser.add_argument("--install", type=Path, default=ROOT / "build" / "install.img")
     parser.add_argument("--out", type=Path, default=ROOT / "build" / "release")
     parser.add_argument("--version", required=True)
     args = parser.parse_args()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.version):
         parser.error("version must be safe to use in a file name")
-    package(args.image, args.floppy, args.out, args.version)
+    package(args.image, args.floppy, args.install, args.out, args.version)
 
 
 if __name__ == "__main__":

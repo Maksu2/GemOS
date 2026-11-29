@@ -18,4 +18,7 @@
  * computer off). Never returns. */
 void power_off(void) __attribute__((noreturn));
 
+/* Restart the machine (the installer, after it has finished). */
+void power_restart(void) __attribute__((noreturn));
+
 #endif /* POWER_H */

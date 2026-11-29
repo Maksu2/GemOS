@@ -53,6 +53,13 @@ jobs:
         shell: bash
         run: tools/smoke.sh --no-build --packages 2>&1 | tee build/ci/packages.log
 
+      # GemOS Setup: start from the install floppy, install on an empty
+      # disk, restart, start from the disk
+      - name: Install test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        run: tools/smoke.sh --no-build --install 2>&1 | tee build/ci/install.log
+
       - name: Preserve the tested boot image
         uses: actions/upload-artifact@v4
         with:
@@ -60,6 +67,7 @@ jobs:
           path: |
             build/gemos.img
             build/update.img
+            build/install.img
           if-no-files-found: error
           retention-days: 1
 
@@ -79,6 +87,9 @@ jobs:
             build/packages/*.png
             build/packages/*.log
             build/packages/*.txt
+            build/install/*.png
+            build/install/*.log
+            build/install/*.txt
           if-no-files-found: ignore
 
   qemu-packages:
@@ -106,7 +117,8 @@ jobs:
             version="$GITHUB_REF_NAME"
           fi
           python3 tools/package_qemu.py --image build/release-input/gemos.img \
-            --floppy build/release-input/update.img --version "$version"
+            --floppy build/release-input/update.img \
+            --install build/release-input/install.img --version "$version"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -464,7 +476,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           (cd build/release && sha256sum -c SHA256SUMS.txt)
-          assets=(build/release/*.zip build/release/*.iso build/release/*-update.img
+          assets=(build/release/*.zip build/release/*.iso build/release/*.img
                   build/release/SHA256SUMS.txt)
           state=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null) || state=
           case "$state" in

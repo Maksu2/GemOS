@@ -1,6 +1,7 @@
 #include <gemos/user_api.h>
 #include <gemos/fs_abi.h>
 #include <gemos/package_abi.h>
+#include <gemos/setup_abi.h>
 #include <gemos/paths.h>
 #include <gemos/window_abi.h>
 #include <string.h>
@@ -75,7 +76,8 @@ _Static_assert(GEMOS_DRAW_LIMIT == 192 && sizeof(gemos_draw_command_t) == 156 &&
 _Static_assert(GEMOS_ICON_FOLDER == 1 && GEMOS_ICON_TEXT == 2 &&
                    GEMOS_ICON_PROGRAM == 3 && GEMOS_ICON_FILE == 4 &&
                    GEMOS_ICON_PACKAGE == 5 && GEMOS_ICON_FLOPPY == 6 &&
-                   GEMOS_ICON_SYSTEM == 7 && GEMOS_ICON_VERSIONS == 8,
+                   GEMOS_ICON_SYSTEM == 7 && GEMOS_ICON_VERSIONS == 8 &&
+                   GEMOS_ICON_SETUP == 9 && GEMOS_ICON_DISK == 10,
                "Update the Rust icon IDs");
 _Static_assert(GEMOS_MENU_LIMIT == 8 && sizeof(gemos_menu_item_t) == 36 &&
                    sizeof(gemos_window_menu_t) == 300,
@@ -152,6 +154,24 @@ int32_t gemos_rust_package_list(uint32_t source, gemos_package_info_t *out,
 
 int32_t gemos_rust_package_install(const char *file) {
   return gemos_syscall1(SYS_package_install, (uintptr_t)file);
+}
+
+_Static_assert(sizeof(gemos_disk_info_t) == 56 && GEMOS_DISK_LIST_MAX == 4 &&
+                   GEMOS_DISK_MIN_SECTORS == 32768U && GEMOS_DISK_EMPTY == 0 &&
+                   GEMOS_DISK_GEMOS == 1 && GEMOS_DISK_GEMFS == 2 &&
+                   GEMOS_DISK_OTHER == 3,
+               "Update the Rust setup ABI");
+
+int32_t gemos_rust_disk_list(gemos_disk_info_t *out, uint32_t max) {
+  return gemos_syscall2(SYS_disk_list, (uintptr_t)out, max);
+}
+
+int32_t gemos_rust_install(uint32_t index) {
+  return gemos_syscall1(SYS_install, index);
+}
+
+int32_t gemos_rust_restart(void) {
+  return gemos_syscall0(SYS_restart);
 }
 
 const char *gemos_rust_home(void) {

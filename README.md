@@ -36,9 +36,13 @@ The first start makes the system disk, `gemos.img`, which holds GemOS and your f
 
 Launchers before 0.3.0 kept files in a separate `data.img`; 0.3.0 does not read it.
 
+### Install from a floppy
+
+`GemOS-*-install.img` is the install floppy. Started from it, GemOS opens **GemOS Setup**: choose an empty disk, confirm, and Setup copies the boot loader and the kernel to it and makes the rest of the disk GemFS; then take the floppy out and restart. In QEMU: `qemu-system-i386 -m 128M -boot order=ca -drive file=disk.img,if=ide,format=raw -drive file=GemOS-0.3.0-install.img,if=floppy,format=raw` with an empty `disk.img` of 16 MB or more. [docs/INSTALL.md](docs/INSTALL.md)
+
 ### Bootable ISO and update floppy
 
-`GemOS-*.iso` boots the system disk as a CD-ROM in an x86 VM with a legacy BIOS (hard disk emulation). Allocate 128 MB of RAM and select CD boot. A separate IDE disk formatted as GemFS gives the desktop writable storage. `GemOS-*-update.img` is the update floppy on its own, a 1.44 MB FAT12 image with the system package. `SHA256SUMS.txt` covers all downloads.
+`GemOS-*.iso` boots the system disk as a CD-ROM in an x86 VM with a legacy BIOS (hard disk emulation). Allocate 128 MB of RAM and select CD boot. A separate IDE disk formatted as GemFS gives the desktop writable storage. `GemOS-*-update.img` is the update floppy on its own, a 1.44 MB FAT12 image with the system package, and `GemOS-*-install.img` the install floppy. `SHA256SUMS.txt` covers all downloads.
 
 ### QEMU resource use
 
@@ -125,6 +129,7 @@ userland apps: EXPLORER.ELF, UTERM.ELF, ABOUT.ELF, UTEXTEDIT.ELF
 | App | State | What it proves |
 | --- | --- | --- |
 | `EXPLORER.ELF` | Usable | Rust file manager with its own graphical view, GemFS directory pages and system context menus |
+| `SETUP.ELF` | New | GemOS Setup, in Rust: opens when GemOS starts from the install floppy, installs it on a disk and restarts |
 | `VERSIONS.ELF` | New | Version Manager, in Rust: GemOS and the installed apps with their versions, and the packages on the FAT12 floppy in drive A to install or update |
 | `UTERM.ELF` | Usable | Real Ring 3 terminal with input, output and hosted-window lifecycle; in a window of any size the prompt stays on the last row and long lines wrap |
 | `ABOUT.ELF` | Stable | Small polished userland app with timed updates and clean close flow |
@@ -177,13 +182,15 @@ export RUSTUP_TOOLCHAIN=1.100.1
 Build, test and run GemOS.
 
 ```bash
-make all          # build/gemos.img (system disk) and build/update.img (update floppy)
+make all          # build/gemos.img (system disk), build/update.img (update floppy)
+                  # and build/install.img (install floppy)
 tools/smoke.sh    # build, boot headless in QEMU, start UTERM/ABOUT/UTEXTEDIT, resize and
                   # maximize windows, shut down
 tools/smoke.sh --editor   # UTEXTEDIT with files: save as, reopen from Files,
                           # the unsaved-changes question, a refused save over a program
 tools/smoke.sh --explorer # context menus, Home, rename and double-click after reboot
 tools/smoke.sh --packages # Version Manager: a new kernel and an app from a floppy, restart
+tools/smoke.sh --install  # GemOS Setup: install from the floppy on an empty disk, restart
 tools/smoke.sh --stress   # 25 cycles of opening, typing into and closing them
 tools/smoke.sh --matrix   # smoke test on 32/64/256 MB, no GemFS partition, 4 MB VRAM,
                           # partitions without GemFS that must stay unchanged, a second boot,
@@ -192,12 +199,13 @@ tools/smoke.sh --selftest # kernel self-test image: heap, ELF loader, GemFS, FPU
                           # exception; boots twice on the same disks
 make run          # QEMU window with build/disk.img, which keeps its files between runs
 make run FLOPPY=build/update.img    # ... with a floppy in drive A
+make run-setup    # install GemOS from build/install.img onto an empty disk, then start it
 tools/mkgemfs ls build/disk.img /   # list, cat, put, mkdir, rm, check on the host
 tools/mkgpk info build/GEMOS.GPK    # packages: system, app, info
 tools/mkfloppy ls build/update.img  # FAT12 floppies with files
 ```
 
-`tools/smoke.sh` reports each check and saves serial logs and screenshots under `build/`. GitHub Actions runs smoke, the editor, package and Explorer tests, stress, the boot matrix and the kernel self-tests on pushes, pull requests and merge-queue checks. The Explorer suite covers 1920×1080 and a 1280×800 configuration with 32 MB RAM, 4 MB VRAM, a Pentium II CPU without FXSR and throttled disk writes. Each job uploads its logs and screenshots.
+`tools/smoke.sh` reports each check and saves serial logs and screenshots under `build/`. GitHub Actions runs smoke, the editor, package, install and Explorer tests, stress, the boot matrix and the kernel self-tests on pushes, pull requests and merge-queue checks. The Explorer suite covers 1920×1080 and a 1280×800 configuration with 32 MB RAM, 4 MB VRAM, a Pentium II CPU without FXSR and throttled disk writes. Each job uploads its logs and screenshots.
 
 ### Build the release packages
 

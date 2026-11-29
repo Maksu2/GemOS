@@ -1051,6 +1051,98 @@ int gemfs_available(void) { return fs_device >= 0; }
 int gemfs_device(void) { return fs_device; }
 
 /*
+ * A fresh GemFS for the installer (kernel/setup/setup.c), the same layout
+ * tools/mkgemfs format makes: superblock, bitmap with the metadata blocks
+ * used, inode table with only the root directory. The only place the
+ * kernel formats; never while a file system is mounted, and only on a
+ * disk the installer was told to use (it allows writes to it first).
+ */
+int gemfs_format(int device, uint32_t base, uint32_t sectors,
+                 const char *label) {
+  uint32_t total = sectors / SECTORS_PER_BLOCK;
+  uint32_t inodes;
+  uint32_t bitmap_blocks;
+  uint32_t inode_blocks;
+  uint32_t data_start;
+  gemfs_super_t *super = (gemfs_super_t *)data_buf;
+  int result = fs_lock();
+
+  if (result != GEMFS_OK) {
+    return result;
+  }
+  if (fs_device >= 0) {
+    fs_unlock();
+    return GEMFS_ERR_EXIST; /* never under a mounted file system */
+  }
+  if (total > MAX_FS_BLOCKS) {
+    total = MAX_FS_BLOCKS;
+  }
+  inodes = total / 4U;
+  inodes = inodes < MIN_INODES ? MIN_INODES : inodes;
+  inodes = inodes > MAX_INODES ? MAX_INODES : inodes;
+  inodes -= inodes % INODES_PER_BLOCK;
+  bitmap_blocks = (total + BITS_PER_BLOCK - 1U) / BITS_PER_BLOCK;
+  inode_blocks = inodes / INODES_PER_BLOCK;
+  data_start = 1U + bitmap_blocks + inode_blocks;
+  if (total < data_start + 16U) {
+    fs_unlock();
+    return GEMFS_ERR_NOSPC;
+  }
+
+  memset(data_buf, 0, sizeof(data_buf));
+  memcpy(super->magic, gemfs_magic, sizeof(gemfs_magic));
+  super->version = 3U;
+  super->block_size = GEMFS_BLOCK_SIZE;
+  super->total_blocks = total;
+  super->bitmap_start = 1U;
+  super->bitmap_blocks = bitmap_blocks;
+  super->inode_start = 1U + bitmap_blocks;
+  super->inode_blocks = inode_blocks;
+  super->inode_count = inodes;
+  super->data_start = data_start;
+  super->root_inode = ROOT;
+  for (size_t i = 0; label[i] != '\0' && i < sizeof(super->label); ++i) {
+    super->label[i] = label[i];
+  }
+  super->checksum = crc32(super, offsetof(gemfs_super_t, checksum));
+  result = ata_write(device, base, SECTORS_PER_BLOCK, data_buf);
+
+  /* bitmap: the superblock, the bitmap and the inode table are in use */
+  for (uint32_t i = 0; i < bitmap_blocks && result == ATA_OK; ++i) {
+    memset(data_buf, 0, sizeof(data_buf));
+    for (uint32_t bit = 0; bit < BITS_PER_BLOCK; ++bit) {
+      uint32_t block = i * BITS_PER_BLOCK + bit;
+      if (block < data_start) {
+        data_buf[bit / 8U] |= (uint8_t)(1U << (bit % 8U));
+      }
+    }
+    result = ata_write(device, base + (1U + i) * SECTORS_PER_BLOCK,
+                       SECTORS_PER_BLOCK, data_buf);
+  }
+
+  /* inode table: only the root directory, empty */
+  for (uint32_t i = 0; i < inode_blocks && result == ATA_OK; ++i) {
+    memset(data_buf, 0, sizeof(data_buf));
+    if (i == ROOT / INODES_PER_BLOCK) {
+      gemfs_inode_t *root =
+          (gemfs_inode_t *)data_buf + ROOT % INODES_PER_BLOCK;
+      root->type = GEMFS_TYPE_DIR;
+      root->parent = ROOT;
+    }
+    result = ata_write(device,
+                       base + (1U + bitmap_blocks + i) * SECTORS_PER_BLOCK,
+                       SECTORS_PER_BLOCK, data_buf);
+    if (result == ATA_OK && scheduler_kill_pending()) {
+      fs_unlock();
+      return GEMFS_ERR_STOPPED;
+    }
+    fs_pause();
+  }
+  fs_unlock();
+  return result == ATA_OK ? GEMFS_OK : GEMFS_ERR_IO;
+}
+
+/*
  * A new kernel for the next boot (a system package, kernel/pkg/package.c):
  * written to the boot area of the disk GemFS is on, sectors
  * BOOT_KERNEL_LBA.. up to the partition. Only a system disk has one: GemFS
@@ -1078,14 +1170,15 @@ int gemfs_write_boot_kernel(const uint8_t *image, uint32_t size) {
     result = GEMFS_ERR_NOBOOT; /* not a disk GemOS starts from */
   }
   while (result == GEMFS_OK && done < sectors) {
-    uint32_t count = sectors - done;
+    uint32_t full = size / SECTOR_SIZE; /* sectors the image fills */
+    uint32_t count = (done < full ? full : sectors) - done;
     uint32_t offset = done * SECTOR_SIZE;
 
     if (count > 64U) {
       count = 64U;
     }
-    if (offset + count * SECTOR_SIZE > size) {
-      /* the last, partial sector: pad it with zeros */
+    if (done >= full) {
+      /* the last sector, partly filled: pad it with zeros */
       memset(sector_buf, 0, sizeof(sector_buf));
       memcpy(sector_buf, image + offset, size - offset);
       count = 1;

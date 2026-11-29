@@ -38,6 +38,10 @@ enum {
   /* Packages for Version Manager: include/gemos/package_abi.h */
   SYS_package_list = 24,
   SYS_package_install = 25,
+  /* The installer, in setup mode: include/gemos/setup_abi.h */
+  SYS_disk_list = 26,
+  SYS_install = 27,
+  SYS_restart = 28,
 };
 
 /* timeout_ms for SYS_console_wait_event: no timeout */

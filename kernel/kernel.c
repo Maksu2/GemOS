@@ -8,6 +8,8 @@
 #include "../apps/explorer/explorer.h"
 #include "../apps/versions/versions.h"
 #include "pkg/package.h"
+#include "setup/setup.h"
+#include "../drivers/ata.h"
 #include "console.h"
 #include "fpu.h"
 #include "gdt.h"
@@ -295,8 +297,14 @@ void kernel_main(const boot_info_t *loader_info) {
   /* Initialize Event System */
   event_init();
 
-  /* Initialize File System */
-  gemfs_init();
+  /* File system. Started from the install floppy (setup mode), GemOS
+   * mounts no disk: GemOS Setup may then erase any of them. */
+  if (setup_mode()) {
+    ata_init();
+    serial_print("[GemFS] Setup mode: no disk mounted\n");
+  } else {
+    gemfs_init();
+  }
 
   /* Initialize Keyboard */
   init_keyboard();
@@ -441,6 +449,7 @@ void kernel_main(const boot_info_t *loader_info) {
   process_seed_userland();
 #endif
   package_init(); /* installed apps into the Apps menu */
+  setup_init();   /* setup mode: GemOS Setup opens */
 
 #ifdef GEMOS_SELFTEST
   selftest_start();

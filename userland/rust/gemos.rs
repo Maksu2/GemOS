@@ -5,6 +5,7 @@ use core::panic::PanicInfo;
 
 pub mod fs;
 pub mod package;
+pub mod setup;
 pub mod window;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

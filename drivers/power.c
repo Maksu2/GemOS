@@ -39,3 +39,24 @@ void power_off(void) {
     __asm__ volatile("hlt");
   }
 }
+
+/* Restart through the keyboard controller's reset line; if that does
+ * nothing, a triple fault (an empty IDT and an interrupt) resets the CPU. */
+void power_restart(void) {
+  static const struct {
+    uint16_t limit;
+    uint32_t base;
+  } __attribute__((packed)) no_idt = {0, 0};
+
+  serial_print("[POWER] Restarting\n");
+  serial_drain();
+  __asm__ volatile("cli");
+  for (int i = 0; i < 100000 && (inb(0x64) & 0x02U) != 0U; ++i) {
+  }
+  outb(0x64, 0xFE);
+  power_wait();
+  __asm__ volatile("lidt %0; int3" : : "m"(no_idt));
+  for (;;) {
+    __asm__ volatile("hlt");
+  }
+}

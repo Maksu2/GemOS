@@ -18,7 +18,9 @@ GemOS starts from one disk (`build/gemos.img`, 16 MB):
 | 33–8191 | the kernel image: `GEMK`, its size and the GemOS version in the header (`kernel/entry.S`) |
 | 8192– | partition 1, type `0x7F`: GemFS ([GEMFS.md](GEMFS.md)) |
 
-The boot area holds a kernel of up to 4 MB. `kernel/include/boot_layout.h`,
+GemOS Setup makes such a disk from the install floppy, with GemFS filling
+the rest of the disk ([INSTALL.md](INSTALL.md)). The boot area holds a
+kernel of up to 4 MB. `kernel/include/boot_layout.h`,
 `boot/stage2/loader.asm` and `tools/mkgemfs` share these numbers. The
 version comes from the `VERSION` file; the kernel logs it at boot
 (`[BOOT] GemOS 0.3.0`).

@@ -90,6 +90,8 @@ pub enum Icon {
     Floppy = 6,
     System = 7,
     Versions = 8,
+    Setup = 9,
+    Disk = 10,
 }
 
 #[repr(C)]

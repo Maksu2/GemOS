@@ -47,6 +47,11 @@ data|boot compares the SHA-256 of the disk image ("data") or of its boot
 area in front of the partition ("boot") before and after the test: the
 kernel must not have written a single byte there.
 
+--install boots --image as the install floppy (make all: build/install.img)
+next to an empty 64 MB disk: GemOS runs in setup mode, GemOS Setup
+installs it on the disk (Enter, Enter), restarts, and the next start comes
+from the disk, with GemFS in its partition.
+
 --packages tests Version Manager (docs/PACKAGES.md): a FAT12 floppy with a
 system package (this kernel with another version in its header), an app
 and a damaged package. Version Manager lists them, installs the first two
@@ -320,6 +325,9 @@ LOG_VIEWER_MENU = (MENU_APPS, menu_item(130, 2))  # Apps -> Log Viewer
 
 
 EXPLORER_ROW_HEIGHT = 24
+
+# --install: the empty disk GemOS Setup installs to
+INSTALL_DISK_SIZE = 64 * 1024 * 1024
 
 # --packages: Version Manager and the apps the packages put in the menu
 VERSIONS_MENU = (MENU_APPS, menu_item(130, 4))    # Apps -> Version Manager
@@ -800,7 +808,12 @@ class Smoke:
         self.disks["boot"] = os.path.join(self.out,
                                           os.path.basename(self.args.image))
         shutil.copyfile(self.args.image, self.disks["boot"])
-        if self.args.boot == "cdrom":
+        if getattr(self.args, "install", False):
+            # the image is the install floppy; the disk starts empty
+            self.disks["data"] = os.path.join(self.out, "target.img")
+            with open(self.disks["data"], "wb") as f:
+                f.truncate(INSTALL_DISK_SIZE)
+        elif self.args.boot == "cdrom":
             # the CD is read only: GemFS lives on a disk of its own
             if not self.args.no_data_disk:
                 self.disks["data"] = os.path.join(self.out, "data.img")
@@ -893,6 +906,89 @@ class Smoke:
             with open(source, "wb") as stream:
                 stream.write(data)
             mkgemfs("put", disk, source, EXPLORER_HOME + "/Work/" + name).check_returncode()
+
+    def install(self, boot):
+        """--install: GemOS Setup from the install floppy, then the
+        installed disk on its own."""
+        text = self.log_text()
+        if boot == 2:
+            self.check(re.search(r"\[BOOT\] Boot drive 0x00000080", text),
+                       "install: the next start comes from the hard disk")
+            self.check(re.search(r"\[GemFS\] Mounted GemFS v3 on [^\n]*\(partition "
+                                 r"from sector 8192\): 61440 KB", text),
+                       "install: GemFS in the partition fills the rest of the "
+                       "disk (60 MB)")
+            self.check(re.search(r"\[PROC\] Programs on GemFS: 4 seeded", text) and
+                       "[SETUP]" not in text,
+                       "install: the installed system seeds its programs, no "
+                       "setup mode")
+            return
+        self.check("[GemFS] Setup mode: no disk mounted" in text and
+                   re.search(r"\[BOOT\] Boot drive 0x00000000", text),
+                   "install: started from the floppy, GemOS mounts no disk")
+        found = self.wait_for(
+            lambda t: re.search(r"\[WINDOW\] Opened PID=\d+ handle=\d+ " +
+                                Window.GEOMETRY, t) and
+            "[INSTALLER] Disks: 1" in t, self.args.app_timeout)
+        if not self.check(bool(found), "install: GemOS Setup opens by itself "
+                          "and finds the disk"):
+            raise SmokeError("GemOS Setup did not open")
+        window = Window.parse(re.search(r"\[WINDOW\] Opened PID=\d+ handle=\d+ " +
+                                        Window.GEOMETRY, self.log_text()))
+        self.check_window_drawn("GemOS Setup", window, "setup-choose")
+
+        def key(name, expect, what, timeout=None):
+            since = len(self.log_text())
+            self.monitor.cmd("sendkey %s" % name)
+            hit = self.wait_for(lambda t: re.search(expect, t[since:]),
+                                timeout or self.args.app_timeout)
+            self.check(bool(hit), what, hit.group(0) if hit else
+                       "no line matching %s" % expect)
+            return hit
+
+        key("ret", r"\[INSTALLER\] Confirm QEMU HARDDISK",
+            "install: Enter on the empty disk asks before erasing it")
+        time.sleep(0.5)  # the line comes before the frame
+        self.screendump("setup-confirm")
+        key("ret", r"\[SETUP\] Installed GemOS [^ ]+ on QEMU HARDDISK: 64 MB, "
+            r"GemFS 60 MB", "install: Enter installs GemOS on the disk", 120)
+        self.wait_for(lambda t: "[INSTALLER] Installed on" in t,
+                      self.args.app_timeout)
+        time.sleep(0.5)
+        self.screendump("setup-done")
+        self.scan_log()
+        since = len(self.log_text())
+        self.monitor.cmd("sendkey ret")
+        limit = time.monotonic() + 30
+        while self.qemu.poll() is None and time.monotonic() < limit:
+            time.sleep(0.2)
+        self.check(self.qemu.poll() is not None and
+                   "[POWER] Restarting" in self.log_text()[since:],
+                   "install: Restart restarts the machine (QEMU -no-reboot "
+                   "exits)")
+
+    def check_install(self):
+        """On the host: the disk is a GemOS system disk."""
+        disk = self.disks["data"]
+        with open(self.disks["boot"], "rb") as f:
+            floppy = f.read()
+        size = struct.unpack_from("<I", floppy, KERNEL_LBA * SECTOR + 8)[0]
+        kernel = floppy[KERNEL_LBA * SECTOR:KERNEL_LBA * SECTOR + size]
+        self.check(disk_kernel(disk) == kernel and
+                   boot_area(disk)[SECTOR:KERNEL_LBA * SECTOR] ==
+                   floppy[SECTOR:KERNEL_LBA * SECTOR] and
+                   boot_area(disk)[:446] == floppy[:446],
+                   "install: the disk starts with the boot loader and the "
+                   "kernel of the floppy")
+        with open(disk, "rb") as f:
+            first = f.read(SECTOR)
+        start, count = struct.unpack_from("<II", first, 446 + 8)
+        self.check(first[446 + 4] == 0x7F and start == BOOT_AREA_SECTORS and
+                   count == INSTALL_DISK_SIZE // SECTOR - BOOT_AREA_SECTORS and
+                   first[510:] == b"\x55\xaa",
+                   "install: partition 1 is GemFS from sector 8192 to the end",
+                   "type 0x%02X, %d sectors from %d" % (first[446 + 4], count,
+                                                        start))
 
     def disk_hash(self, name):
         """SHA-256 of a disk image; "boot" on the system disk is only its
@@ -994,7 +1090,12 @@ class Smoke:
         sock = os.path.join(self.sockdir, "hmp.sock")
         cmd = [qemu]
         disk = "file=%s,if=ide,index=%d,format=raw"
-        if self.args.boot == "cdrom":
+        if getattr(self.args, "install", False):
+            # the BIOS tries the disk first: empty at first, then installed
+            cmd += ["-drive", "file=%s,if=floppy,index=0,format=raw"
+                    % self.disks["boot"], "-boot", "order=ca"]
+            names = ("data",)
+        elif self.args.boot == "cdrom":
             cmd += ["-drive", "file=%s,if=ide,index=2,media=cdrom,readonly=on,format=raw"
                     % self.disks["boot"], "-boot", "d"]
             names = ("data", "spare")
@@ -2764,7 +2865,8 @@ class Smoke:
         bad = interleaved_lines(text)
         self.check(not bad, "serial log: no interleaved lines",
                    "; ".join(repr(line) for line in bad[:3]))
-        if self.args.data_disk == "gemfs" and not self.args.no_data_disk:
+        if self.args.data_disk == "gemfs" and not self.args.no_data_disk and \
+                "[GemFS] Setup mode" not in text:
             # the kernel walks the tree at mount; only --leftovers left
             # anything for it to free
             line = (LEFTOVERS_RECLAIMED if self.args.leftovers else
@@ -2984,11 +3086,13 @@ class Smoke:
             self.crash_leftovers()
         self.snapshot_disks()
         boots = 2 if self.args.selftest or self.args.explorer or \
-            self.args.packages else 1
+            self.args.packages or self.args.install else 1
         reboot_hash = None
         for boot in range(1, boots + 1):
             if boot == 2:
-                if self.args.packages:
+                if self.args.install:
+                    self.check_gemfs("after installing")
+                elif self.args.packages:
                     self.check_gemfs("before restarting")
                 elif self.args.explorer:
                     self.check_gemfs("before restarting")
@@ -3000,6 +3104,8 @@ class Smoke:
         self.check_disks()
         if self.args.packages:
             self.check_packages()
+        if self.args.install:
+            self.check_install()
         if self.args.explorer:
             self.check_explorer_names()
             self.check(sha256(self.disks["data"]) == reboot_hash,
@@ -3012,10 +3118,11 @@ class Smoke:
             if not self.boot():
                 self.save_diagnostics()
                 return False
-            self.desktop()
+            if not (self.args.install and boot == 1):
+                self.desktop()  # GemOS Setup covers it at once
             if not (self.args.selftest or self.args.stress or
                     self.args.editor or self.args.explorer or
-                    self.args.packages):
+                    self.args.packages or self.args.install):
                 self.cursor_frames()
                 self.clock()
                 self.menu_hover_frames()
@@ -3034,6 +3141,8 @@ class Smoke:
                     self.explorer_names_reboot()
             elif self.args.packages:
                 self.packages(boot)
+            elif self.args.install:
+                self.install(boot)
             else:
                 for name, menu, item, updates_itself in APPS:
                     self.run_app(name, menu, item, updates_itself)
@@ -3043,7 +3152,7 @@ class Smoke:
                 self.window_resize()
                 self.console_grid()
                 self.file_explorer()
-            if not self.args.selftest:
+            if not self.args.selftest and not (self.args.install and boot == 1):
                 self.scan_log()
                 self.shutdown()
             if any(not ok for ok, _, _ in self.results):
@@ -3087,6 +3196,9 @@ def main():
                         help="open, edit and save files in UTEXTEDIT.ELF")
     parser.add_argument("--explorer", action="store_true",
                         help="create and rename entries, then reopen after a reboot")
+    parser.add_argument("--install", action="store_true",
+                        help="--image is the install floppy: install GemOS on "
+                        "an empty disk, then start it from there")
     parser.add_argument("--packages", action="store_true",
                         help="install packages from a floppy with Version "
                         "Manager, then restart")

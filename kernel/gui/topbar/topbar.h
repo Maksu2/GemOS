@@ -21,6 +21,9 @@ bool topbar_clock_changed(void);
 int topbar_add_app(const char *label, menu_action_t action);
 void topbar_rename_app(int index, const char *label);
 
+/* An item at the end of the GemOS menu (the installer in setup mode). */
+void topbar_add_system_item(const char *label, menu_action_t action);
+
 /* Draw the topbar again in the next frame (kernel_damage) */
 void topbar_damage(void);
 
