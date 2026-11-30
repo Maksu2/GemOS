@@ -19,6 +19,7 @@
 #include "gfx/font/font.h"
 #include "../include/gemos/console_abi.h"
 #include <gemos/fs_abi.h>
+#include <gemos/memory_abi.h>
 #include <gemos/paths.h>
 #include <gemos/window_abi.h>
 #include <string.h>
@@ -630,6 +631,29 @@ static int syscall_disk_list(uintptr_t out, uint32_t max) {
   return count;
 }
 
+static int syscall_memory(uint32_t size, uintptr_t info_ptr) {
+  process_t *process = syscall_current_process();
+  gemos_memory_t info;
+  int result;
+
+  if (process == NULL) {
+    return GEMOS_ERR_INVAL;
+  }
+  result = size == GEMOS_MEMORY_QUERY ? GEMOS_OK
+                                      : process_memory_resize(process, size);
+  if (info_ptr != 0U) {
+    info.base = (uint32_t)process->heap_base;
+    info.size = process->heap_size;
+    info.limit = (uint32_t)(PAGING_USER_HEAP_LIMIT - process->heap_base);
+    info.free_kb = page_frames_free() * (PAGE_SIZE / 1024U);
+    info.total_kb = page_frames_total() * (PAGE_SIZE / 1024U);
+    if (!copy_to_user((void *)info_ptr, &info, sizeof(info))) {
+      return GEMOS_ERR_FAULT;
+    }
+  }
+  return result;
+}
+
 static int syscall_open_path(uintptr_t path_ptr) {
   char path[GEMFS_PATH_MAX];
   int result = (int)copy_user_path(path, path_ptr);
@@ -747,6 +771,9 @@ void syscall_interrupt_handler(registers_t *regs) {
     break;
   case SYS_restart:
     regs->eax = (uint32_t)setup_restart();
+    break;
+  case SYS_memory:
+    regs->eax = (uint32_t)syscall_memory(regs->ebx, (uintptr_t)regs->ecx);
     break;
   default:
     regs->eax = (uint32_t)GEMOS_ERR_NOSYS;

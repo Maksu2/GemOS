@@ -20,6 +20,7 @@ CPU_PROFILES = (
 )
 DEMO_SPAWN = re.compile(r"\[PROC\] Spawned PID=(\d+) /RUSTDEMO\.ELF\r?\n")
 DEMO_READY = "[RUST] GemFS example copied"
+DEMO_ALLOC = "[RUST] alloc: Box, a 2 MB Vec and String work"
 DEMO_PANIC = "[RUST] application panicked"
 
 
@@ -35,6 +36,8 @@ def open_demo(run, point, shot):
     pid = spawned[1]
     ready = run.wait_for(lambda log: DEMO_READY in log[since:],
                          run.args.app_timeout)
+    run.check(DEMO_ALLOC in run.log_text()[since:],
+              "Rust allocated a Box, a 2 MB Vec and a String", f"PID={pid}")
     if not run.check(bool(ready), "Rust opened a console and copied the GemFS file",
                      f"PID={pid}"):
         raise smoke.SmokeError("RUSTDEMO.ELF did not reach its event loop")

@@ -189,6 +189,7 @@ KERNEL_OBJS := $(call obj,$(KERNEL_ASM_SOURCES) $(KERNEL_C_SOURCES) \
 
 USER_CRT0_OBJ := $(call obj,$(USER_CRT0_SOURCE))
 RUST_ABI_OBJ := $(call obj,$(RUST_DIR)/abi.c)
+USER_MALLOC_OBJ := $(call obj,$(USERLAND_DIR)/common/malloc.c)
 USRSMOKE_OBJ := $(call obj,$(USRSMOKE_SOURCE))
 UTERM_OBJS := $(call obj,$(UTERM_SOURCES))
 ABOUT_OBJS := $(call obj,$(ABOUT_SOURCES))
@@ -196,9 +197,13 @@ UTEXTEDIT_OBJS := $(call obj,$(UTEXTEDIT_SOURCES))
 FILETEST_OBJS := $(call obj,$(USERLAND_DIR)/selftest/filetest.c \
                             $(USERLAND_DIR)/selftest/filetest_data.S)
 LONGIO_OBJS := $(call obj,$(USERLAND_DIR)/selftest/longio.c)
+MEMTEST_OBJS := $(call obj,$(USERLAND_DIR)/selftest/memtest.c \
+                           $(USERLAND_DIR)/common/malloc.c lib/string.c)
 SELFTEST_USER_OBJS := $(call obj,$(USERLAND_DIR)/selftest/faults.S \
                                  $(USERLAND_DIR)/selftest/fpucheck.S) \
-                      $(FILETEST_OBJS) $(LONGIO_OBJS)
+                      $(FILETEST_OBJS) $(LONGIO_OBJS) \
+                      $(call obj,$(USERLAND_DIR)/selftest/memtest.c \
+                                 $(USERLAND_DIR)/common/malloc.c)
 USER_OBJS := $(USER_CRT0_OBJ) $(USRSMOKE_OBJ) $(UTERM_OBJS) $(ABOUT_OBJS) \
              $(UTEXTEDIT_OBJS)
 ifeq ($(SELFTEST),1)
@@ -218,7 +223,8 @@ USER_BLOBS := $(OBJ_DIR)/blobs/usrsmoke.elf.o \
               $(OBJ_DIR)/blobs/utextedit_image.bin.o
 ifeq ($(SELFTEST),1)
     USER_BLOBS += $(OBJ_DIR)/blobs/faults.elf.o $(OBJ_DIR)/blobs/fpucheck.elf.o \
-                  $(OBJ_DIR)/blobs/filetest.elf.o $(OBJ_DIR)/blobs/longio.elf.o
+                  $(OBJ_DIR)/blobs/filetest.elf.o $(OBJ_DIR)/blobs/longio.elf.o \
+                  $(OBJ_DIR)/blobs/memtest.elf.o
 endif
 BLOB_OBJS := $(FONT_BLOB) $(USER_BLOBS)
 
@@ -290,7 +296,8 @@ $(BUILD_DIR)/utextedit.elf: $(USER_CRT0_OBJ) $(UTEXTEDIT_OBJS) $(USER_LDSCRIPT)
 	$(link-user)
 
 $(RUST_SDK): $(RUST_DIR)/gemos.rs $(RUST_DIR)/window.rs $(RUST_DIR)/fs.rs \
-             $(RUST_DIR)/package.rs $(RUST_DIR)/setup.rs Makefile
+             $(RUST_DIR)/package.rs $(RUST_DIR)/setup.rs $(RUST_DIR)/memory.rs \
+             Makefile
 	@mkdir -p $(@D)
 	$(RUSTC) $(GEMOS_RUSTFLAGS) --crate-name gemos --crate-type rlib $< -o $@
 
@@ -314,7 +321,8 @@ define link-rust
 	  $(filter %.o %.a,$^) -o $@
 endef
 
-RUST_RUNTIME := $(USER_CRT0_OBJ) $(RUST_ABI_OBJ) $(call obj,lib/string.c)
+RUST_RUNTIME := $(USER_CRT0_OBJ) $(RUST_ABI_OBJ) $(USER_MALLOC_OBJ) \
+                $(call obj,lib/string.c)
 
 $(RUST_DEMO): $(RUST_RUNTIME) $(RUST_DEMO_LIB) $(USER_LDSCRIPT)
 	$(link-rust)
@@ -359,6 +367,9 @@ $(BUILD_DIR)/filetest.elf: $(USER_CRT0_OBJ) $(FILETEST_OBJS) $(USER_LDSCRIPT)
 	$(link-user)
 
 $(BUILD_DIR)/longio.elf: $(USER_CRT0_OBJ) $(LONGIO_OBJS) $(USER_LDSCRIPT)
+	$(link-user)
+
+$(BUILD_DIR)/memtest.elf: $(USER_CRT0_OBJ) $(MEMTEST_OBJS) $(USER_LDSCRIPT)
 	$(link-user)
 
 # Blobs. The font is converted from inside assets/ so its symbols stay

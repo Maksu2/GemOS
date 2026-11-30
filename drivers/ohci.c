@@ -8,8 +8,8 @@
  * BulkListFilled. The controller retires each TD with a condition code
  * and moves HeadP on; an error halts the ED (bit 0 of HeadP).
  *
- * Kernel memory below 32 MB is mapped 1:1, so the addresses of these
- * structures and of the buffers are the physical ones the controller uses.
+ * The kernel's RAM is mapped 1:1, so the addresses of these structures and
+ * of the buffers are the physical ones the controller uses.
  */
 
 #include "ohci.h"
@@ -432,13 +432,13 @@ int ohci_init(void) {
     return 0;
   }
   base = pci_memory_bar(&dev, 0);
-  if (base == 0U || !paging_map_mmio(base, 4096)) {
+  regs = base != 0U ? (volatile uint32_t *)paging_map_mmio(base, 4096) : NULL;
+  if (regs == NULL) {
     log_hex("[USB] OHCI controller without usable registers: BAR0 0x", base);
     serial_print("\n");
     return 0;
   }
   pci_enable_memory_and_dma(&dev);
-  regs = (volatile uint32_t *)(uintptr_t)base;
   booting = 1;
 
   if (!take_from_bios()) {

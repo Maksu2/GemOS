@@ -68,6 +68,9 @@ void vbe_put_screen(void *page, const uint32_t *src, uint32_t src_pitch);
 
 /* Direct framebuffer access */
 uint32_t *vbe_get_framebuffer(void);
+/* Where the framebuffer is mapped once paging is on (paging_init); before
+ * that its physical address from the mode info. */
+void vbe_set_framebuffer(void *virtual_address);
 
 /* BGA Page Flipping */
 uint32_t *vbe_get_back_page(void);  /* Get render target (invisible page) */

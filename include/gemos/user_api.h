@@ -11,6 +11,7 @@
  */
 
 #include "console_abi.h"
+#include "memory_abi.h"
 #include "syscall_abi.h"
 
 #include <stddef.h>
@@ -129,6 +130,12 @@ static inline int32_t gemos_file_write(const char *name, const char *buffer,
                                        size_t length) {
   return gemos_syscall3(SYS_file_write, (uintptr_t)name, (uintptr_t)buffer,
                         length);
+}
+
+/* The heap (memory_abi.h); programs normally use malloc instead
+ * (userland/common/malloc.h). */
+static inline int32_t gemos_memory(uint32_t size, gemos_memory_t *info) {
+  return gemos_syscall2(SYS_memory, size, (uintptr_t)info);
 }
 
 #endif /* GEMOS_USER_API_H */

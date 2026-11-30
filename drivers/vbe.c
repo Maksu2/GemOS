@@ -160,3 +160,7 @@ uint16_t vbe_get_height(void) { return fb_height; }
 uint8_t vbe_get_bpp(void) { return fb_bpp; }
 uint16_t vbe_get_pitch(void) { return fb_pitch; }
 uint32_t *vbe_get_framebuffer(void) { return fb_addr; }
+
+void vbe_set_framebuffer(void *virtual_address) {
+  fb_addr = (uint32_t *)virtual_address;
+}

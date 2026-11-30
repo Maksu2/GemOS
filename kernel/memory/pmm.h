@@ -6,8 +6,8 @@
 
 /*
  * Physical memory plan from the E820 map (boot_info). The kernel reaches
- * physical memory only through the identity map of the first 32 MB
- * (PAGING_SHARED_KERNEL_END, where user space begins), so the heap and the
+ * physical memory through its 1:1 map of RAM below 2 GB
+ * (PAGING_KERNEL_RAM_LIMIT, where user space begins), so the heap and the
  * page frame pool are placed in usable RAM below that line. RAM above it is
  * reported but not used.
  */
@@ -19,8 +19,9 @@ typedef struct {
   size_t frame_count;
 } memory_layout_t;
 
-/* Heap right after the kernel (at least heap_min bytes, at most
- * PMM_HEAP_MAX), frame pool in the usable memory after it. Returns 0 and
+/* Heap right after the kernel (at least heap_min bytes, at most a quarter
+ * of the RAM, 24-256 MB), frame pool in the usable memory after it, up to
+ * the top of the RAM below 2 GB. Returns 0 and
  * logs the numbers if there is not enough RAM. */
 int pmm_plan(uintptr_t kernel_end, size_t heap_min, memory_layout_t *layout);
 

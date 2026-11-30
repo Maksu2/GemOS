@@ -4,7 +4,8 @@ ENTRY(_start)
 
 /* Code and read-only data in one segment (R+X, mapped read-only), data
  * and BSS in another (R+W) that starts on its own page. The ELF headers
- * are not loaded: code starts at 0x02000000. The Makefile links with -n,
+ * are not loaded: code starts at 0x80000000 (GemOS 0.3 and older:
+ * 0x02000000; the loader refuses those). The Makefile links with -n,
  * so in the file the data follows the code without padding to a page.
  * Without PAE the CPU has no no-execute bit, so data pages stay
  * executable. */
@@ -16,7 +17,7 @@ PHDRS
 
 SECTIONS
 {
-    . = 0x02000000;
+    . = 0x80000000;
 
     .text ALIGN(4) :
     {

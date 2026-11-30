@@ -8,27 +8,29 @@
 #define PAGE_TABLE_INDEX(addr) (((addr) >> 12) & 0x3FFU)
 #define PAGE_ALIGN_DOWN(value) ((value) & ~(PAGE_SIZE - 1U))
 #define PAGE_ALIGN_UP(value) (((value) + PAGE_SIZE - 1U) & ~(PAGE_SIZE - 1U))
-/* 8 tables: RAM 0-32 MB; 5: the framebuffer, at least 16 MB from its start
- * (two 1920x1080 pages for BGA page flipping are 15.8 MB) */
-#define PAGING_FRAMEBUFFER_TABLES 5U
-/* device registers (paging_map_mmio): one 4 MB table each */
-#define PAGING_MMIO_TABLES 2U
-#define PAGING_STATIC_KERNEL_TABLES \
-  (8U + PAGING_FRAMEBUFFER_TABLES + PAGING_MMIO_TABLES)
+#define TABLE_SPAN 0x400000U /* one page table maps 4 MB */
 #define PAGE_WRITE_THROUGH 0x08U
 #define PAGE_CACHE_DISABLE 0x10U
-#define PAGING_FRAME_POOL_MAX_PAGES \
-  (PAGING_SHARED_KERNEL_END / PAGE_SIZE)
+/* frame bitmap: one bit a page of the kernel's 2 GB of RAM (64 KB) */
+#define FRAME_BITMAP_WORDS (PAGING_KERNEL_RAM_LIMIT / PAGE_SIZE / 32U)
 
 static page_directory_t kernel_page_directory
     __attribute__((aligned(PAGE_SIZE)));
-static page_table_t kernel_page_tables[PAGING_STATIC_KERNEL_TABLES]
-    __attribute__((aligned(PAGE_SIZE)));
 static int paging_initialized = 0;
-static uint32_t mmio_tables_used = 0;
+/* the 1:1 map of RAM ends here (a multiple of 4 MB) */
+static uintptr_t identity_end = 0;
+/* device memory is handed out from here, 4 MB at a time */
+static uintptr_t device_next = PAGING_DEVICE_BASE;
+/* Page frames: bit set = in use (or not RAM). The bitmap itself lies in
+ * the first usable pages of the pool, so a small machine does not pay for
+ * the 2 GB a big one may have. */
 static uintptr_t frame_pool_start = 0;
 static uintptr_t frame_pool_end = 0;
-static uint8_t frame_pool_used[PAGING_FRAME_POOL_MAX_PAGES];
+static uint32_t *frame_bitmap = NULL;
+static uint32_t frame_words = 0;
+static uint32_t frame_hint = 0; /* no free page in words below it */
+static uint32_t frame_total = 0;
+static uint32_t frame_free_count = 0;
 static page_directory_t *current_page_directory = &kernel_page_directory;
 
 static uintptr_t paging_frame_pool_page_count(void) {
@@ -48,31 +50,79 @@ static void paging_flush_tlb(uintptr_t address) {
   __asm__ volatile("invlpg (%0)" : : "r"(address) : "memory");
 }
 
-static void paging_init_frame_pool(uintptr_t start, uintptr_t end) {
-  frame_pool_start = PAGE_ALIGN_UP(start);
-  frame_pool_end = end > PAGING_SHARED_KERNEL_END ? PAGING_SHARED_KERNEL_END
-                                                  : PAGE_ALIGN_DOWN(end);
+static void paging_halt(const char *message) {
+  serial_print(message);
+  for (;;) {
+    __asm__ volatile("cli; hlt");
+  }
+}
 
+static int frame_used(uint32_t index) {
+  return (frame_bitmap[index / 32U] >> (index % 32U)) & 1U;
+}
+
+static void frame_mark(uint32_t index, int used) {
+  if (used) {
+    frame_bitmap[index / 32U] |= 1U << (index % 32U);
+  } else {
+    frame_bitmap[index / 32U] &= ~(1U << (index % 32U));
+  }
+}
+
+/* Paging is still off: the pool's pages are reached by their physical
+ * addresses. The first usable pages hold the bitmap; holes in the E820
+ * map (firmware tables, missing RAM) are never handed out. */
+static void paging_init_frame_pool(uintptr_t start, uintptr_t end) {
+  uintptr_t pages;
+  uintptr_t bitmap_pages;
+  uintptr_t run = 0;
+  uintptr_t bitmap_at = 0;
+
+  frame_pool_start = PAGE_ALIGN_UP(start);
+  frame_pool_end = end > PAGING_KERNEL_RAM_LIMIT ? PAGING_KERNEL_RAM_LIMIT
+                                                 : PAGE_ALIGN_DOWN(end);
   if (frame_pool_start >= frame_pool_end) {
-    serial_print("[PAGING] Frame pool unavailable\n");
-    for (;;) {
-      __asm__ volatile("cli; hlt");
+    paging_halt("[PAGING] Frame pool unavailable\n");
+  }
+  pages = paging_frame_pool_page_count();
+  frame_words = (uint32_t)((pages + 31U) / 32U);
+  bitmap_pages = PAGE_ALIGN_UP(frame_words * 4U) / PAGE_SIZE;
+
+  /* the bitmap needs contiguous pages */
+  for (uintptr_t i = 0; i < pages && bitmap_at == 0; ++i) {
+    uintptr_t page = frame_pool_start + i * PAGE_SIZE;
+
+    run = pmm_page_usable(page) ? run + 1U : 0U;
+    if (run == bitmap_pages) {
+      bitmap_at = page - (bitmap_pages - 1U) * PAGE_SIZE;
     }
   }
-
-  /* holes in the E820 map (firmware tables, missing RAM) are never handed
-   * out */
-  for (uintptr_t i = 0; i < paging_frame_pool_page_count(); ++i) {
-    frame_pool_used[i] =
-        pmm_page_usable(frame_pool_start + i * PAGE_SIZE) ? 0 : 1;
+  if (bitmap_at == 0) {
+    paging_halt("[PAGING] No room for the frame bitmap\n");
   }
+  frame_bitmap = (uint32_t *)bitmap_at;
+  memset(frame_bitmap, 0xFF, bitmap_pages * PAGE_SIZE);
+  frame_total = 0;
+  for (uint32_t i = 0; i < (uint32_t)pages; ++i) {
+    uintptr_t page = frame_pool_start + (uintptr_t)i * PAGE_SIZE;
+
+    if (page >= bitmap_at && page < bitmap_at + bitmap_pages * PAGE_SIZE) {
+      continue;
+    }
+    if (pmm_page_usable(page)) {
+      frame_mark(i, 0);
+      frame_total++;
+    }
+  }
+  frame_hint = 0;
+  frame_free_count = frame_total;
 
   serial_print("[PAGING] Frame pool: 0x");
   serial_print_hex((uint32_t)frame_pool_start);
   serial_print(" - 0x");
   serial_print_hex((uint32_t)frame_pool_end);
   serial_print(" pages=");
-  serial_print_dec((uint32_t)paging_frame_pool_page_count());
+  serial_print_dec(frame_total);
   serial_print("\n");
 }
 
@@ -117,90 +167,75 @@ static page_table_t *paging_get_or_create_table(page_directory_t *directory,
   return table;
 }
 
-static void paging_install_static_kernel_table(uint32_t directory_index,
-                                               page_table_t *table) {
-  kernel_page_directory.entries[directory_index] =
-      ((uint32_t)(uintptr_t)table & PAGE_FRAME_MASK) | PAGE_PRESENT |
-      PAGE_WRITABLE;
-}
+/* A kernel page table from the frame pool, mapping 4 MB from physical
+ * (a multiple of 4 MB) at directory_index. 0 when the pool is empty. */
+static int paging_install_kernel_table(uint32_t directory_index,
+                                       uintptr_t physical, uint32_t flags) {
+  uintptr_t frame = page_frame_alloc();
+  page_table_t *table = (page_table_t *)frame;
 
-static void paging_build_static_kernel_tables(void) {
-  uint32_t physical_address = 0;
-  uintptr_t framebuffer_start = (uintptr_t)vbe_get_framebuffer();
-  /* The framebuffer is mapped 1:1 in whole page tables (4 MB each) from
-   * the 4 MB line below it: a table at directory index D covers D * 4 MB,
-   * so its entries must start there, wherever in those 4 MB the card put
-   * the framebuffer (QEMU with 1 MB of VRAM: 0xFEA00000). */
-  uintptr_t framebuffer_page = framebuffer_start & ~(uintptr_t)0x3FFFFFU;
-
-  memset(&kernel_page_directory, 0, sizeof(kernel_page_directory));
-  memset(&kernel_page_tables, 0, sizeof(kernel_page_tables));
-
-  for (uint32_t directory_index = 0; directory_index < 8U; ++directory_index) {
-    page_table_t *table = &kernel_page_tables[directory_index];
-
-    for (uint32_t i = 0; i < PAGE_TABLE_ENTRIES; ++i) {
-      table->entries[i] = physical_address | PAGE_PRESENT | PAGE_WRITABLE;
-      physical_address += PAGE_SIZE;
-    }
-
-    paging_install_static_kernel_table(directory_index, table);
-  }
-
-  for (uint32_t table_index = 0; table_index < PAGING_FRAMEBUFFER_TABLES;
-       ++table_index) {
-    page_table_t *table = &kernel_page_tables[8U + table_index];
-
-    if (framebuffer_page + table_index * 0x400000U < framebuffer_page) {
-      break; /* past 4 GB: the card's last 4 MB */
-    }
-    uint32_t directory_index =
-        PAGE_DIRECTORY_INDEX((uint32_t)(framebuffer_page + table_index * 0x400000U));
-
-    for (uint32_t i = 0; i < PAGE_TABLE_ENTRIES; ++i) {
-      uintptr_t physical = framebuffer_page + (table_index * 0x400000U) +
-                           ((uintptr_t)i * PAGE_SIZE);
-      table->entries[i] =
-          ((uint32_t)physical & PAGE_FRAME_MASK) | PAGE_PRESENT | PAGE_WRITABLE;
-    }
-
-    paging_install_static_kernel_table(directory_index, table);
-  }
-}
-
-int paging_map_mmio(uintptr_t physical, uint32_t size) {
-  uintptr_t first = physical & ~(uintptr_t)0x3FFFFFU;
-  uintptr_t last = (physical + size - 1U) & ~(uintptr_t)0x3FFFFFU;
-
-  if (size == 0U || physical + size - 1U < physical) {
+  if (frame == 0) {
     return 0;
   }
-  for (uintptr_t region = first;; region += 0x400000U) {
-    uint32_t directory_index = PAGE_DIRECTORY_INDEX((uint32_t)region);
+  for (uint32_t i = 0; i < PAGE_TABLE_ENTRIES; ++i) {
+    table->entries[i] =
+        ((uint32_t)(physical + (uintptr_t)i * PAGE_SIZE) & PAGE_FRAME_MASK) |
+        PAGE_PRESENT | PAGE_WRITABLE | flags;
+  }
+  kernel_page_directory.entries[directory_index] =
+      ((uint32_t)frame & PAGE_FRAME_MASK) | PAGE_PRESENT | PAGE_WRITABLE;
+  return 1;
+}
 
-    if ((kernel_page_directory.entries[directory_index] & PAGE_PRESENT) == 0U) {
-      page_table_t *table;
-
-      if (mmio_tables_used >= PAGING_MMIO_TABLES) {
-        serial_print("[PAGING] No page table left for device registers\n");
-        return 0;
-      }
-      table = &kernel_page_tables[8U + PAGING_FRAMEBUFFER_TABLES +
-                                  mmio_tables_used++];
-      /* 1:1, uncached: reads and writes reach the device as they are */
-      for (uint32_t i = 0; i < PAGE_TABLE_ENTRIES; ++i) {
-        table->entries[i] =
-            ((uint32_t)(region + (uintptr_t)i * PAGE_SIZE) & PAGE_FRAME_MASK) |
-            PAGE_PRESENT | PAGE_WRITABLE | PAGE_WRITE_THROUGH |
-            PAGE_CACHE_DISABLE;
-      }
-      paging_install_static_kernel_table(directory_index, table);
-    }
-    if (region == last) {
-      break;
+/* The 1:1 map of RAM up to end (rounded up to 4 MB, at most 2 GB). */
+static void paging_build_identity_map(uintptr_t end) {
+  identity_end = end > PAGING_KERNEL_RAM_LIMIT - TABLE_SPAN
+                     ? PAGING_KERNEL_RAM_LIMIT
+                     : (end + TABLE_SPAN - 1U) & ~(uintptr_t)(TABLE_SPAN - 1U);
+  for (uintptr_t region = 0; region < identity_end; region += TABLE_SPAN) {
+    if (!paging_install_kernel_table(PAGE_DIRECTORY_INDEX((uint32_t)region),
+                                     region, 0)) {
+      paging_halt("[PAGING] No page frames for the kernel's map of RAM\n");
     }
   }
-  return 1;
+}
+
+/* Map [physical, physical + size) into device memory, whole tables from
+ * the 4 MB line below physical. */
+static void *paging_map_device(uintptr_t physical, uint32_t size,
+                               uint32_t flags) {
+  uintptr_t first = physical & ~(uintptr_t)(TABLE_SPAN - 1U);
+  uint64_t last = (uint64_t)physical + size;
+  uintptr_t tables;
+  uintptr_t virtual_base = device_next;
+
+  if (size == 0U) {
+    return NULL;
+  }
+  if (last > 0x100000000ULL) {
+    last = 0x100000000ULL; /* a card in the last megabytes below 4 GB */
+  }
+  tables = (uintptr_t)((last - first + TABLE_SPAN - 1U) / TABLE_SPAN);
+  if ((uint64_t)device_next + (uint64_t)tables * TABLE_SPAN > 0x100000000ULL) {
+    serial_print("[PAGING] Device memory is full\n");
+    return NULL;
+  }
+  for (uintptr_t i = 0; i < tables; ++i) {
+    if (!paging_install_kernel_table(
+            PAGE_DIRECTORY_INDEX((uint32_t)(virtual_base + i * TABLE_SPAN)),
+            first + i * TABLE_SPAN, flags)) {
+      serial_print("[PAGING] No page frames for device memory\n");
+      return NULL;
+    }
+  }
+  device_next = virtual_base + tables * TABLE_SPAN;
+  return (void *)(virtual_base + (physical - first));
+}
+
+volatile void *paging_map_mmio(uintptr_t physical, uint32_t size) {
+  /* uncached: reads and writes reach the device as they are */
+  return paging_map_device(physical, size,
+                           PAGE_WRITE_THROUGH | PAGE_CACHE_DISABLE);
 }
 
 void paging_unmap_kernel_page(uintptr_t address) {
@@ -215,14 +250,30 @@ void paging_unmap_kernel_page(uintptr_t address) {
 }
 
 uintptr_t page_frame_alloc(void) {
-  uintptr_t page_count = paging_frame_pool_page_count();
+  for (uint32_t pass = 0; pass < 2U; ++pass) {
+    uint32_t from = pass == 0U ? frame_hint : 0U;
+    uint32_t to = pass == 0U ? frame_words : frame_hint;
 
-  for (uintptr_t i = 0; i < page_count; ++i) {
-    if (frame_pool_used[i] == 0) {
-      uintptr_t frame = frame_pool_start + (i * PAGE_SIZE);
-      frame_pool_used[i] = 1;
-      memset((void *)frame, 0, PAGE_SIZE);
-      return frame;
+    for (uint32_t word = from; word < to; ++word) {
+      uint32_t bits = frame_bitmap[word];
+
+      if (bits == 0xFFFFFFFFU) {
+        continue;
+      }
+      for (uint32_t bit = 0; bit < 32U; ++bit) {
+        uint32_t index = word * 32U + bit;
+        uintptr_t frame;
+
+        if ((bits >> bit) & 1U) {
+          continue;
+        }
+        frame_mark(index, 1);
+        frame_free_count--;
+        frame_hint = word;
+        frame = frame_pool_start + (uintptr_t)index * PAGE_SIZE;
+        memset((void *)frame, 0, PAGE_SIZE);
+        return frame;
+      }
     }
   }
 
@@ -230,30 +281,28 @@ uintptr_t page_frame_alloc(void) {
   return 0;
 }
 
-#ifdef GEMOS_SELFTEST
-uint32_t page_frames_free(void) {
-  uint32_t count = 0;
+uint32_t page_frames_total(void) { return frame_total; }
 
-  for (uintptr_t i = 0; i < paging_frame_pool_page_count(); ++i) {
-    if (frame_pool_used[i] == 0) {
-      count++;
-    }
-  }
-  return count;
-}
-#endif
+uint32_t page_frames_free(void) { return frame_free_count; }
 
 void page_frame_free(uintptr_t frame) {
-  uintptr_t index;
+  uint32_t index;
 
   if (frame < frame_pool_start || frame >= frame_pool_end) {
     return;
   }
 
-  frame = PAGE_ALIGN_DOWN(frame);
-  index = (frame - frame_pool_start) / PAGE_SIZE;
-  if (index < PAGING_FRAME_POOL_MAX_PAGES) {
-    frame_pool_used[index] = 0;
+  index = (uint32_t)((PAGE_ALIGN_DOWN(frame) - frame_pool_start) / PAGE_SIZE);
+  if (!frame_used(index)) {
+    serial_print("[PAGING] Freed a free page frame 0x");
+    serial_print_hex((uint32_t)frame);
+    serial_print("\n");
+    return;
+  }
+  frame_mark(index, 0);
+  frame_free_count++;
+  if (index / 32U < frame_hint) {
+    frame_hint = index / 32U;
   }
 }
 
@@ -278,17 +327,34 @@ void paging_init(uintptr_t frames_start, uintptr_t frames_end) {
 
   serial_print("[PAGING] Initializing...\n");
 
-  paging_build_static_kernel_tables();
+  memset(&kernel_page_directory, 0, sizeof(kernel_page_directory));
   paging_init_frame_pool(frames_start, frames_end);
+  paging_build_identity_map(frame_pool_end);
+  serial_print("[PAGING] Kernel map of RAM: 0-0x");
+  serial_print_hex((uint32_t)identity_end);
+  serial_print("\n");
 
+  /* From here to paging_enable nothing may print: the boot console
+   * already draws at the framebuffer's virtual address. */
+  if (vbe_get_framebuffer() != NULL) {
+    void *framebuffer = paging_map_device(
+        (uintptr_t)vbe_get_framebuffer(), PAGING_FRAMEBUFFER_REGION_SIZE, 0);
+
+    if (framebuffer == NULL) {
+      paging_halt("[PAGING] No room for the framebuffer\n");
+    }
+    vbe_set_framebuffer(framebuffer);
+  }
   paging_enable();
   current_page_directory = &kernel_page_directory;
 
   serial_print("[PAGING] Page directory: 0x");
   serial_print_hex((uint32_t)(uintptr_t)&kernel_page_directory);
   serial_print("\n");
-  serial_print("[PAGING] Page tables: 0x");
-  serial_print_hex((uint32_t)(uintptr_t)&kernel_page_tables[0]);
+  serial_print("[PAGING] Device memory used: 0x");
+  serial_print_hex((uint32_t)PAGING_DEVICE_BASE);
+  serial_print("-0x");
+  serial_print_hex((uint32_t)device_next);
   serial_print("\n");
   serial_print("[PAGING] Enabled successfully\n");
 }
@@ -397,6 +463,32 @@ int paging_map_page(page_directory_t *directory, uintptr_t virtual_address,
     paging_flush_tlb(virtual_address);
   }
   return 1;
+}
+
+uintptr_t paging_unmap_page(page_directory_t *directory,
+                            uintptr_t virtual_address) {
+  page_table_t *table;
+  uint32_t entry;
+
+  if (directory == NULL || virtual_address < PAGING_USER_BASE ||
+      virtual_address >= PAGING_USER_LIMIT) {
+    return 0;
+  }
+  virtual_address = PAGE_ALIGN_DOWN(virtual_address);
+  table = paging_get_table(directory,
+                           PAGE_DIRECTORY_INDEX((uint32_t)virtual_address));
+  if (table == NULL) {
+    return 0;
+  }
+  entry = table->entries[PAGE_TABLE_INDEX((uint32_t)virtual_address)];
+  if ((entry & PAGE_PRESENT) == 0) {
+    return 0;
+  }
+  table->entries[PAGE_TABLE_INDEX((uint32_t)virtual_address)] = 0;
+  if (directory == current_page_directory) {
+    paging_flush_tlb(virtual_address);
+  }
+  return entry & PAGE_FRAME_MASK;
 }
 
 int paging_update_page_flags(page_directory_t *directory, uintptr_t virtual_address,

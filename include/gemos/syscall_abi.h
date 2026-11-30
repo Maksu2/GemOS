@@ -42,6 +42,8 @@ enum {
   SYS_disk_list = 26,
   SYS_install = 27,
   SYS_restart = 28,
+  /* The program's heap: include/gemos/memory_abi.h */
+  SYS_memory = 29,
 };
 
 /* timeout_ms for SYS_console_wait_event: no timeout */
@@ -64,6 +66,8 @@ enum {
   GEMOS_ERR_IO = -11,
   /* not FAT12, or a damaged package */
   GEMOS_ERR_FORMAT = -12,
+  /* not enough RAM */
+  GEMOS_ERR_NOMEM = -13,
 };
 
 #endif /* GEMOS_SYSCALL_ABI_H */

@@ -9,6 +9,9 @@
  *     freed heap blocks merge with their free neighbours on both sides;
  *   - text drawn with a clip rectangle changes no pixel outside it;
  *   - malformed ELF images are rejected without leaking memory;
+ *   - MEMTEST.ELF grows and shrinks its heap (SYS_memory), uses malloc,
+ *     realloc, aligned_alloc and calloc, takes all the RAM it can get and
+ *     gives it back: every page is free again when it has ended;
  *   - GemFS: directories, a 100 KB file, replacing and deleting, errors, a
  *     write that fails part way, many entries in one directory; the ATA
  *     driver refuses writes to a disk GemFS did not mount; FILETEST.ELF
@@ -64,6 +67,8 @@ extern uint8_t _binary_filetest_elf_start[];
 extern uint8_t _binary_filetest_elf_end[];
 extern uint8_t _binary_longio_elf_start[];
 extern uint8_t _binary_longio_elf_end[];
+extern uint8_t _binary_memtest_elf_start[];
+extern uint8_t _binary_memtest_elf_end[];
 extern uint8_t _binary_uterm_image_bin_start[];
 extern uint8_t _binary_uterm_image_bin_end[];
 extern uint8_t _binary_usrsmoke_elf_start[];
@@ -141,8 +146,9 @@ static int selftest_find_exit(int pid, selftest_exit_t *out) {
   return 0;
 }
 
-static int selftest_wait_exit(int pid, selftest_exit_t *out) {
-  uint64_t deadline = timer_get_ticks() + SELFTEST_WAIT_MS;
+static int selftest_wait_exit_ms(int pid, selftest_exit_t *out,
+                                 uint32_t timeout_ms) {
+  uint64_t deadline = timer_get_ticks() + timeout_ms;
 
   for (;;) {
     if (selftest_find_exit(pid, out)) {
@@ -153,6 +159,10 @@ static int selftest_wait_exit(int pid, selftest_exit_t *out) {
     }
     selftest_sleep(5);
   }
+}
+
+static int selftest_wait_exit(int pid, selftest_exit_t *out) {
+  return selftest_wait_exit_ms(pid, out, SELFTEST_WAIT_MS);
 }
 
 /* Copy a test program into image[] and write its test number. */
@@ -464,6 +474,56 @@ static void selftest_elf(void) {
   selftest_check(pid >= 0 && selftest_wait_exit(pid, &exit) && !exit.faulted &&
                      exit.exit_code == GEMOS_FPUCHECK_OK,
                  "elf: the unmodified image loads and runs");
+}
+
+/* -- program memory ------------------------------------------------------- */
+
+static const char *const memtest_steps[GEMOS_MEMTEST_STEPS] = {
+    "passed every step",
+    "got wrong numbers from SYS_memory",
+    "could not grow or shrink its heap directly",
+    "was allowed a heap above the limit",
+    "lost the contents of small blocks",
+    "lost contents in realloc",
+    "got a wrongly aligned block from aligned_alloc",
+    "got memory from calloc that was not zero",
+    "lost the contents of its 1 MB blocks",
+    "did not give the freed memory back",
+};
+
+/* MEMTEST.ELF takes all the RAM it can get, 1 MB at a time; the RAM is all
+ * back when it has ended. */
+static void selftest_memory(void) {
+  uint32_t frames = page_frames_free();
+  selftest_exit_t exit;
+  int ended;
+  int pid;
+
+  pid = process_spawn_user_image(
+      "MEMTEST.ELF", _binary_memtest_elf_start,
+      (size_t)(_binary_memtest_elf_end - _binary_memtest_elf_start));
+  ended = pid >= 0 && selftest_wait_exit_ms(pid, &exit, 120000U);
+  selftest_begin(ended && !exit.faulted && exit.exit_code == GEMOS_MEMTEST_OK,
+                 "memory: MEMTEST.ELF ");
+  if (pid < 0) {
+    serial_print("did not start\n");
+  } else if (!ended) {
+    serial_print("did not end\n");
+    process_kill_pid((uint32_t)pid, -1);
+  } else if (exit.faulted) {
+    serial_print("faulted with vector ");
+    serial_print_dec(exit.vector);
+    serial_print("\n");
+  } else if (exit.exit_code >= 0 && exit.exit_code < GEMOS_MEMTEST_STEPS) {
+    serial_print(memtest_steps[exit.exit_code]);
+    serial_print("\n");
+  } else {
+    serial_print("exited with code ");
+    serial_print_dec((uint32_t)exit.exit_code);
+    serial_print("\n");
+  }
+  selftest_check(page_frames_free() == frames,
+                 "memory: every page MEMTEST.ELF had is free again");
 }
 
 /* -- GemFS --------------------------------------------------------------------- */
@@ -1586,6 +1646,7 @@ static void selftest_main(void) {
   selftest_pool();
   selftest_text_clip();
   selftest_elf();
+  selftest_memory();
   selftest_fs();
 
   fpu_a = selftest_spawn("FPUCHECK.ELF", _binary_fpucheck_elf_start,
