@@ -1,0 +1,207 @@
+# GemOS — roadmapa do 1.0
+
+Stan na 30 listopada 2026. Zastępuje kolejność prac z [audytu](AUDIT-2026-09.md) (§8.2): jego etapy 0–5 są zrobione. Etapy poniżej to propozycja kolejności. Każdy z nich dostaje przed startem osobny, szczegółowy plan i rusza dopiero po akceptacji autora.
+
+## Dokąd idziemy
+
+**GemOS 1.0** to system do codziennych drobnych rzeczy na Toshibie Satellite 2060CDS i na typowym PC z lat 1995–2002 (Pentium albo K6, od 16 MB RAM, karta VBE, dysk IDE). Da się na nim:
+
+- pisać teksty z polskimi literami, także z formatowaniem;
+- rysować;
+- oglądać zdjęcia przyniesione na pendrivie;
+- zarządzać plikami i programami;
+- aktualizować system i aplikacje z pendrive'a;
+- normalnie wyłączyć komputer.
+
+Wszystko, co nie służy temu celowi, czeka po 1.0 (niżej, „Poczekalnia”).
+
+## Jak pracujemy
+
+Każdy etap przechodzi ten sam cykl:
+
+1. **Plan etapu.** Cel w jednym zdaniu, zakres, czego nie robimy i lista do sprawdzenia na Toshibie. Kod powstaje dopiero po akceptacji autora.
+2. **Kod i testy w QEMU.** Jedna gałąź i jeden PR na etap. Testy w harnessie i CI, z testem aktualizacji z poprzedniej wersji.
+3. **Wydanie.** Merge, potem tag `vX.Y.0`, który pushuje autor. CI publikuje wydanie z paczką `GemOS-*.gpk`.
+4. **Toshiba.** Paczkę kopiujemy na pendrive (FAT), potem Version Manager, Update, restart i lista kontrolna etapu.
+5. **Poprawki.** To, co wyjdzie na sprzęcie, trafia do `X.Y.1`: tylko poprawki, bez nowych funkcji.
+6. **Przegląd roadmapy.** Odhaczamy etap, sprawdzamy kolejność i patrzymy na poczekalnię.
+
+Zasady:
+
+- **Jeden etap naraz.** Pomysł, który wpadnie w trakcie, trafia do poczekalni, nie do bieżącego etapu. Wyjątek: sprzęt wymusi zmianę (jak martwy napęd CD w 0.3). Wtedy zmieniamy roadmapę jawnie, tu.
+- **Fundament razem z pierwszą aplikacją, która go potrzebuje.** Nie budujemy nic na zapas: płótno powstaje razem z Paintem, dekodery razem z przeglądarką zdjęć.
+- **Uniwersalnie.** System sam wykrywa sprzęt i rozmiary. Toshiba jest przypadkiem testowym, a nie specyfikacją.
+- **Aktualizacja zawsze działa.** Dysk poprzedniej wersji aktualizuje się przez USB i zachowuje pliki użytkownika. CI sprawdza to przy każdym etapie.
+- **Własny kod.** Żadnych bibliotek z zewnątrz; dozwolone są tylko `core` i `alloc` z toolchainu Rust. Formaty (PNG, JPEG, BMP) piszemy sami.
+
+## Gdzie jesteśmy
+
+| Wersja | Co przyniosła |
+|---|---|
+| 0.1 (27.11) | fundament z audytu: boot, pamięć z E820, współbieżność, GemFS v3, pulpit, Terminal, edytor, Files w Ruście; wydania na QEMU |
+| 0.2 (28.11) | zmiana rozmiaru okien, maksymalizacja, Files z kopiowaniem i usuwaniem, edytor z zaznaczaniem, schowkiem i cofaniem |
+| 0.3 (29.11) | dysk systemowy, paczki GPK i Version Manager, instalacja z płyty, pendrive USB (OHCI), kod i586, ekrany 16/24 bpp. **Pierwszy start na Toshibie (30.11).** |
+| 0.4 (30.11, PR #17) | cały RAM do 2 GB, `malloc` i Rust `alloc` w programach, pliki do 2 GB, dyski do 128 GiB, GemFS rośnie w wolne miejsce |
+
+## Etapy
+
+### 0.4.x — domknięcie 0.4 (teraz)
+
+**Cel:** 0.4.0 działa na Toshibie, zaktualizowane przez USB.
+
+- Usunąć tymczasowy ZIP z repo, scalić PR #17 i dodać tag `v0.4.0`.
+- To pierwsza aktualizacja przez USB na prawdziwym sprzęcie: 0.3.0 → 0.4.0.
+- Co wyjdzie na sprzęcie, trafia do 0.4.1.
+
+**Na Toshibie:**
+
+- Version Manager widzi 0.4.0 na pendrivie, a po restarcie pokazuje 0.4.0.
+- Log Viewer:
+  - `[MEM]` pokazuje cały RAM (ok. 160 MB);
+  - jest `Mounted GemFS v3`;
+  - jest `Grew from …`, jeśli dysk ma więcej niż 4 GB.
+- Pliki sprzed aktualizacji są na miejscu.
+- Files, edytor i Terminal działają, Shutdown działa.
+
+### 0.5 — Płótno
+
+**Cel:** program rysuje piksele we własnym oknie. Pierwsza aplikacja to Paint.
+
+**Zakres:**
+
+- **Okno z buforem pikseli** w pamięci programu. Jądro przenosi na ekran tylko zmieniony prostokąt (32/24/16 bpp, częściowe klatki jak dziś). Dziś okno graficzne przyjmuje najwyżej 192 polecenia rysowania i nie ma pikseli.
+- **Zdarzenia do rysowania i gier:** klawisze w oknie graficznym (wciśnięcie i puszczenie), ruch myszy i zegar do animacji.
+- **Rysowanie w SDK C i Rust:** linie, prostokąty, elipsy, wypełnianie, kopiowanie obrazków i tekst fontem systemowym w buforze.
+- **BMP:** odczyt i zapis 24-bitowy, otwiera się na Macu.
+- **Paint:**
+  - narzędzia: pędzel, gumka, linia, prostokąt, elipsa, wiadro;
+  - kolory: paleta i wybór koloru, do tego grubość;
+  - cofanie;
+  - pliki: nowy, otwórz, zapisz BMP;
+  - Files otwiera `.bmp` w Paincie.
+
+**Nie teraz:** JPEG i PNG (0.6), warstwy, zaznaczanie i przycinanie.
+
+**Gotowe, gdy** harness narysuje myszą kształty w Paincie i zapisze BMP, a host porówna piksele. Paint ma też otworzyć BMP zrobiony na hoście.
+
+**Na Toshibie:** rysowanie nadąża za ręką na K6-2 przy 800×600, a zapisany obrazek otwiera się po restarcie.
+
+### 0.6 — Zdjęcia
+
+**Cel:** zdjęcia z pendrive'a trafiają do GemOS i dają się wygodnie oglądać.
+
+**Zakres:**
+
+- **Pendrive w Files.** Cały FAT, z podkatalogami i długimi nazwami, i kopiowanie na GemFS. Pendrive dalej tylko do odczytu.
+- **Własne dekodery:**
+  - PNG, z własnym inflate;
+  - JPEG baseline. Progresywny JPEG: decyzja w planie etapu.
+  - Duże zdjęcia dekodujemy od razu w zmniejszeniu (1/2–1/8), bo 12 Mpix na K6-2 w pełnym rozmiarze to minuty.
+- **Przeglądarka zdjęć:** dopasowanie do okna, powiększenie, poprzednie i następne w folderze, obrót o 90°.
+- **Paint** otwiera PNG i JPEG i zapisuje PNG.
+- **Nazwy z polskimi literami** z pendrive'a do etapu 0.8 dostają litery bez ogonków.
+
+**Nie teraz:** zapis na pendrive, kontrolery USB inne niż OHCI (0.10) i HEIC z iPhone'a (na Macu: eksport do JPEG).
+
+**Na Toshibie:** folder zdjęć z Maca kopiuje się z pendrive'a, a zdjęcie z aparatu otwiera się w rozsądnym czasie.
+
+### 0.7 — Laptop na co dzień
+
+**Cel:** GemOS zachowuje się na laptopie jak dorosły system.
+
+**Zakres:**
+
+- **Porządne wyłączanie:** ACPI (stan S5 z tablic BIOS-u), a APM jako zapas dla starszych BIOS-ów. Toshiba gaśnie sama.
+- **Bateria i zasilacz** w topbarze.
+- **Menedżer zadań:** procesy, pamięć każdego z nich, zakończenie procesu, zajętość RAM-u i dysku.
+- **Informacje o systemie:** procesor, RAM, karta i tryb grafiki, dyski i urządzenia PCI. To pomoże też z „uniwersalnie”, bo widać, czego GemOS nie zna.
+- **Ustawienia:** data i godzina oraz tapeta z obrazka.
+- **Log na dysku:** log startu zapisany w pliku, do diagnozy prawdziwego sprzętu bez kabla szeregowego.
+
+**Na Toshibie:** Shutdown wyłącza laptopa, a stan baterii zgadza się z rzeczywistością.
+
+### 0.8 — Polskie litery
+
+**Cel:** ą ę ś ć ż ź ł ó ń działają wszędzie.
+
+**Zakres:**
+
+- klawiatura w układzie polskim programisty (AltGr);
+- UTF-8 w plikach tekstowych i nazwach na GemFS;
+- siatka konsoli ze znakami spoza ASCII (dziś rysuje tylko 0x21–0x7E);
+- edytor, Terminal i Files;
+- długie nazwy FAT przy kopiowaniu z pendrive'a.
+
+Czcionka konsoli startowej z BIOS-u zostaje bez ogonków; to tylko log.
+
+### 0.9 — Edytor z formatowaniem
+
+**Cel:** wraca projekt wstrzymany 28.11. Decyzje, które już zapadły:
+
+- nowa aplikacja w Ruście obok obecnego edytora;
+- pasek u góry;
+- 8 fontów, rozmiary 5–100;
+- pogrubienie, kursywa, przekreślenie i reszta stylów;
+- zapis do podzbioru RTF.
+
+Fonty leżą jako pliki na GemFS, a nie w jądrze, więc dawny limit dyskietki go nie dotyczy. Potrzebuje płótna z 0.5 i polskich liter z 0.8.
+
+### 0.10 — Sprzęt szerzej
+
+**Cel:** USB i dyski działają na typowym PC z epoki, nie tylko na kontrolerach jak w Toshibie.
+
+**Zakres:**
+
+- UHCI: Intel i VIA, czyli większość ówczesnych PC; QEMU go ma.
+- Huby USB.
+- Płyta instalacyjna bez emulacji dyskietki (niżej, „Ograniczenia”).
+- Reszta według tego, co pokażą Informacje o systemie z 0.7 na maszynach, które znajdziemy.
+
+### 1.0 — stabilizacja i wydanie
+
+- **Znane problemy z [AGENTS.md](../AGENTS.md):** GUI nie może stać, gdy GemFS czyta albo zapisuje coś długo (przy zdjęciach to zaboli), a długi render ma dać się przerwać.
+- **Wydajność na K6-2.**
+- **Porządek w dokumentacji.**
+- **Pierwsze wydanie bez dopisku „test”.**
+
+## Etap ruchomy: gra i dźwięk
+
+Może wejść w dowolnym miejscu po 0.5, kiedy przyjdzie ochota:
+
+- **Dźwięk:** najpierw głośniczek PC, potem karta dźwiękowa zgodna z Sound Blasterem, jeśli Toshiba albo QEMU taką ma (Informacje o systemie z 0.7 powiedzą, jaką).
+- **Gra:** mała, własny pomysł, do ustalenia w planie etapu.
+
+## Zależności
+
+```text
+0.5 Płótno ─┬─> 0.6 Zdjęcia ─┬─> 0.7 Laptop na co dzień (tapeta)
+            │                └─> 0.8 Polskie litery (długie nazwy FAT) ─┐
+            ├─> gra i dźwięk (ruchomy)                                  │
+            └─> 0.9 Edytor z formatowaniem <────────────────────────────┘
+```
+
+0.7 (bez tapety) i 0.10 nie zależą od niczego nowego: można je przestawić, jeśli sprzęt tego zażąda.
+
+## Ograniczenia, o których pamiętamy
+
+- **Toshiba Satellite 2060CDS:**
+  - AMD K6-2 366 MHz bez CMOV, ok. 160 MB RAM;
+  - S3 ViRGE/MX 2 MB, czyli 800×600×32 na wolnym ekranie DSTN;
+  - USB przez NEC OHCI, BIOS z ACPI.
+  - Napęd CD martwy, a BIOS nie startuje z USB. Aktualizacje idą tylko przez paczkę GPK na pendrivie. Gdy system przestanie startować, ratunkiem jest przełożenie dysku do Asusa i instalacja z płyty.
+- **Dyskietek nie używamy.** Instalacja jest z płyty, aktualizacje przez USB. Płyta startuje jednak instalator jako obraz dyskietki 1,44 MB (emulacja El Torito), więc do świeżej instalacji jądro musi zmieścić się w ok. 1,4 MB. Dziś ma 0,72 MB. Aktualizacja przez USB tego limitu nie ma (obszar startowy dysku: 4 MB). Zanim jądro się zbliży do limitu, płyta przejdzie na start bez emulacji (0.10).
+- **Zmiana ABI psuje stare paczki aplikacji**, jak przy 0.4. Plan etapu mówi to wprost.
+- **Ograniczenia formatów:** RAM ponad 2 GB nieużywany, dysk do 128 GiB (LBA28).
+
+## Poczekalnia
+
+Pomysły bez miejsca w planie. Wracają przy przeglądzie roadmapy albo na prośbę autora.
+
+- Sieć: karta PCMCIA/CardBus, sterownik karty, TCP/IP. Duże; czy w ogóle, do decyzji.
+- Zapis na pendrive (eksport zdjęć i plików).
+- Klawiatura i mysz USB oraz EHCI (USB 2.0).
+- DMA na IDE (szybszy dysk), LBA48 (dyski ponad 128 GiB).
+- Warstwy, zaznaczanie i przycinanie w Paincie.
+- Powłoka w userlandzie, GUI w userlandzie.
+- Wycofanie dyskietek z wydań (zostaje obraz w płycie).
+- Nie planujemy: SMP, 64 bity, RAM ponad 2 GB, sloty A/B jądra (autor odrzucił 28.11).

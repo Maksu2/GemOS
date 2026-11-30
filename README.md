@@ -261,27 +261,29 @@ docs/       GitHub Pages site, the code audit and the GemFS format
 
 ## Roadmap
 
-The work follows the stages of the [September 2026 code audit](docs/AUDIT-2026-09.md) (section 8.2). New features had to wait for stage 3 (concurrency), which is done:
+[docs/ROADMAP.md](docs/ROADMAP.md) (in Polish) plans the stages up to GemOS 1.0. The stages of the [September 2026 code audit](docs/AUDIT-2026-09.md) (section 8.2) are done; 0.3 brought the system disk, packages, the install CD and USB sticks, and 0.4 all the RAM, big files and whole disks. Next, one stage at a time:
 
-0. Safety net: CI and the QEMU smoke test (done)
-1. Clean-up: dead code, duplicated headers, stale docs (done)
-2. Boot and memory: zeroed BSS, boot info with the E820 map, memory detection, a new loader, an ATA driver with timeouts (done)
-3. Concurrency and isolation: kernel code is not preempted and waits block; syscalls run with interrupts on and long file syscalls let other tasks run; FPU state, a fault in ring 3 kills only the process, a hardened ELF loader and heap, guarded kernel stacks (done)
-4. Storage: GemFS v3 with a superblock, a block bitmap, inodes and directories; no writes to a disk without it; programs larger than 8 KB, written to disk only when they change and read-only for processes (done)
-5. GUI and apps: clipping, window placement, `UTEXTEDIT.ELF` open/save, then retiring the kernel text editor (open/save and retiring the kernel editor: done)
+- 0.5 Canvas: windows with their own pixels, and Paint
+- 0.6 Photos: files from USB sticks, PNG and JPEG, a photo viewer
+- 0.7 A laptop for every day: power off (ACPI/APM), battery, task manager, system information, settings
+- 0.8 Polish letters: keyboard, UTF-8 text and names
+- 0.9 The rich-text editor
+- 0.10 More hardware: UHCI, USB hubs, a CD that boots without floppy emulation
+- 1.0 Stabilization and the first release without the "test" label
+
+A game and sound can come at any point after 0.5.
 
 ## Out of scope right now
 
-Not the current focus:
+Not planned before 1.0:
 
 - POSIX compatibility
 - `fork/exec`
 - dynamic linking
 - a large userspace GUI toolkit
-- USB
-- TCP/IP
-- audio
-- a high-half kernel rewrite
+- TCP/IP and network cards
+- writing to USB sticks
+- SMP, 64-bit, a higher-half kernel rewrite
 - moving the entire desktop stack to userspace in one jump
 
 ## Links
