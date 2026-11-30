@@ -31,10 +31,18 @@
 #define ENTRIES_PER_BLOCK (GEMFS_BLOCK_SIZE / ENTRY_SIZE)
 #define DIRECT 12U
 #define POINTERS (GEMFS_BLOCK_SIZE / 4U)
-#define MAX_FILE_BLOCKS (DIRECT + POINTERS)
-#define MAX_FS_BLOCKS (1U << 20)
+/* blocks DIRECT.. through the indirect block, DOUBLE_START.. through the
+ * double-indirect block (v4) and its tables of POINTERS each */
+#define DOUBLE_START (DIRECT + POINTERS)
+#define MAX_FILE_BLOCKS \
+  ((GEMFS_MAX_FILE_SIZE + GEMFS_BLOCK_SIZE - 1U) / GEMFS_BLOCK_SIZE)
+/* 128 GiB, what LBA28 reaches */
+#define MAX_FS_BLOCKS (1U << 25)
 #define MIN_INODES 64U
-#define MAX_INODES 8192U
+/* the kernel reads the whole inode table at mount: 2 MB at most */
+#define MAX_INODES 16384U
+#define GEMFS_V3 3U
+#define GEMFS_V4 4U
 #define ROOT 1U
 #define TYPE_FREE 0U
 #define MAX_DEPTH (GEMFS_PATH_MAX / 2U) /* "a/b/c...": 2 bytes a level */
@@ -54,7 +62,12 @@ typedef struct {
   uint32_t data_start;
   uint32_t root_inode;
   char label[16];
-  uint8_t reserved[444];
+  /* v4: more bitmap blocks in the data area, for blocks past what the
+   * bitmap after the superblock covers (a file system that grew); 0 and 0
+   * when there are none, always in v3 */
+  uint32_t bitmap2_start;
+  uint32_t bitmap2_blocks;
+  uint8_t reserved[436];
   uint32_t checksum;
 } __attribute__((packed)) gemfs_super_t;
 
@@ -66,7 +79,8 @@ typedef struct {
   uint32_t version;
   uint32_t direct[DIRECT];
   uint32_t indirect;
-  uint32_t reserved[15];
+  uint32_t indirect2; /* v4: a table of POINTERS indirect tables, 0 = none */
+  uint32_t reserved[14];
 } __attribute__((packed)) gemfs_inode_t;
 
 typedef struct {
@@ -94,11 +108,22 @@ static uint32_t generation;
 static uint32_t dirty_lo = 0xFFFFFFFFU; /* bitmap sectors to write */
 static uint32_t dirty_hi;
 
+/* The pointer tables of one file, read from the disk: the indirect block
+ * or the table of the double-indirect block in ind, the double-indirect
+ * block in top; 0 = nothing cached. */
+typedef struct {
+  uint32_t ind[POINTERS];
+  uint32_t ind_block;
+  uint32_t top[POINTERS];
+  uint32_t top_block;
+} map_cache_t;
+
 static uint8_t data_buf[GEMFS_BLOCK_SIZE];  /* file data */
 static uint8_t dir_buf[GEMFS_BLOCK_SIZE];   /* directory blocks */
-static uint32_t map_buf[POINTERS];          /* an indirect block */
-static uint32_t map_block;                  /* block in map_buf, 0 = none */
+static map_cache_t map;                     /* the file being read */
 static uint8_t sector_buf[SECTOR_SIZE];     /* superblock, inode sectors */
+
+static int super_write(void);
 
 /* -- lock -------------------------------------------------------------------- */
 
@@ -197,8 +222,16 @@ static int block_read(uint32_t block, void *buf) {
   return dev_read(block * SECTORS_PER_BLOCK, SECTORS_PER_BLOCK, buf);
 }
 
+static int in_bitmap2(uint32_t block) {
+  return block >= sb.bitmap2_start &&
+         block - sb.bitmap2_start < sb.bitmap2_blocks;
+}
+
+/* A block files and directories may use: not the superblock, a bitmap or
+ * the inode table. */
 static int data_block_ok(uint32_t block) {
-  return block >= sb.data_start && block < sb.total_blocks;
+  return block >= sb.data_start && block < sb.total_blocks &&
+         !in_bitmap2(block);
 }
 
 /* Blocks of files and directories only: a bad block number can never
@@ -234,6 +267,15 @@ static void block_mark(uint32_t block, int used) {
   }
 }
 
+/* Where sector s of the bitmap in memory goes: the bitmap after the
+ * superblock, then (v4) the blocks at bitmap2_start. */
+static uint32_t bitmap_sector_lba(uint32_t sector) {
+  uint32_t first = sb.bitmap_blocks * SECTORS_PER_BLOCK;
+
+  return sector < first ? sb.bitmap_start * SECTORS_PER_BLOCK + sector
+                        : sb.bitmap2_start * SECTORS_PER_BLOCK + sector - first;
+}
+
 /* Write the changed bitmap sectors. */
 static int bitmap_sync(void) {
   int result = GEMFS_OK;
@@ -242,8 +284,7 @@ static int bitmap_sync(void) {
     return GEMFS_OK;
   }
   for (uint32_t s = dirty_lo; s <= dirty_hi && result == GEMFS_OK; ++s) {
-    result = dev_write(sb.bitmap_start * SECTORS_PER_BLOCK + s, 1,
-                       bitmap + s * SECTOR_SIZE);
+    result = dev_write(bitmap_sector_lba(s), 1, bitmap + s * SECTOR_SIZE);
   }
   dirty_lo = 0xFFFFFFFFU;
   dirty_hi = 0;
@@ -253,9 +294,17 @@ static int bitmap_sync(void) {
 static uint32_t block_alloc(void) {
   uint32_t span = sb.total_blocks - sb.data_start;
 
+  if (free_blocks == 0U) {
+    return 0;
+  }
   for (uint32_t i = 0; i < span; ++i) {
     uint32_t block = sb.data_start + (alloc_hint + i) % span;
 
+    if (block % 8U == 0U && bitmap[block / 8U] == 0xFFU &&
+        span - i >= 8U) {
+      i += 7U; /* a full byte: eight blocks in use */
+      continue;
+    }
     if (!block_in_use(block)) {
       block_mark(block, 1);
       free_blocks--;
@@ -336,36 +385,108 @@ static uint32_t inode_block_count(const gemfs_inode_t *inode) {
   return (inode->size + GEMFS_BLOCK_SIZE - 1U) / GEMFS_BLOCK_SIZE;
 }
 
-/* Disk block of block `index` of an inode. */
-static int inode_map(const gemfs_inode_t *inode, uint32_t index,
-                     uint32_t *block) {
+static void map_forget(map_cache_t *cache) {
+  cache->ind_block = 0;
+  cache->top_block = 0;
+}
+
+static int map_load(uint32_t block, uint32_t *table, uint32_t *cached) {
+  int result;
+
+  if (!data_block_ok(block)) {
+    return GEMFS_ERR_CORRUPT;
+  }
+  if (*cached == block) {
+    return GEMFS_OK;
+  }
+  result = block_read(block, table);
+  *cached = result == GEMFS_OK ? block : 0U;
+  return result;
+}
+
+/* Disk block of block `index` of an inode, through cache's tables. */
+static int inode_map_with(map_cache_t *cache, const gemfs_inode_t *inode,
+                          uint32_t index, uint32_t *block) {
   uint32_t found;
+  int result;
 
   if (index >= inode_block_count(inode) || index >= MAX_FILE_BLOCKS) {
     return GEMFS_ERR_CORRUPT;
   }
   if (index < DIRECT) {
     found = inode->direct[index];
+  } else if (index < DOUBLE_START) {
+    result = map_load(inode->indirect, cache->ind, &cache->ind_block);
+    if (result != GEMFS_OK) {
+      return result;
+    }
+    found = cache->ind[index - DIRECT];
   } else {
-    if (!data_block_ok(inode->indirect)) {
-      return GEMFS_ERR_CORRUPT;
-    }
-    if (map_block != inode->indirect) {
-      int result = block_read(inode->indirect, map_buf);
+    uint32_t rest = index - DOUBLE_START;
 
-      if (result != GEMFS_OK) {
-        map_block = 0;
-        return result;
-      }
-      map_block = inode->indirect;
+    result = map_load(inode->indirect2, cache->top, &cache->top_block);
+    if (result == GEMFS_OK) {
+      result = map_load(cache->top[rest / POINTERS], cache->ind,
+                        &cache->ind_block);
     }
-    found = map_buf[index - DIRECT];
+    if (result != GEMFS_OK) {
+      return result;
+    }
+    found = cache->ind[rest % POINTERS];
   }
   if (!data_block_ok(found)) {
     return GEMFS_ERR_CORRUPT;
   }
   *block = found;
   return GEMFS_OK;
+}
+
+static int inode_map(const gemfs_inode_t *inode, uint32_t index,
+                     uint32_t *block) {
+  return inode_map_with(&map, inode, index, block);
+}
+
+/* Tables of POINTERS blocks under the double-indirect block of a file of
+ * `count` blocks. */
+static uint32_t double_tables(uint32_t count) {
+  return count > DOUBLE_START ? (count - DOUBLE_START + POINTERS - 1U) / POINTERS
+                              : 0U;
+}
+
+/* The blocks of an inode that hold pointers rather than data: the indirect
+ * block, the double-indirect block and its tables. fn gets each one; the
+ * first nonzero result ends the walk and is returned. */
+typedef int (*pointer_fn_t)(uint32_t block, void *ctx);
+
+static int inode_pointer_blocks(const gemfs_inode_t *inode, pointer_fn_t fn,
+                                void *ctx) {
+  uint32_t count = inode_block_count(inode);
+  uint32_t tables = double_tables(count);
+  int result;
+
+  if (count > DIRECT) {
+    result = fn(inode->indirect, ctx);
+    if (result != 0) {
+      return result;
+    }
+  }
+  if (tables == 0U) {
+    return 0;
+  }
+  result = fn(inode->indirect2, ctx);
+  if (result == 0) {
+    result = map_load(inode->indirect2, map.top, &map.top_block);
+  }
+  for (uint32_t i = 0; i < tables && result == 0; ++i) {
+    result = fn(map.top[i], ctx);
+  }
+  return result;
+}
+
+static int release_pointer_block(uint32_t block, void *ctx) {
+  (void)ctx;
+  block_release(block);
+  return 0;
 }
 
 /* Mark every block of an inode free (in memory; bitmap_sync writes). */
@@ -379,9 +500,7 @@ static void inode_release_blocks(const gemfs_inode_t *inode) {
       block_release(block);
     }
   }
-  if (count > DIRECT) {
-    block_release(inode->indirect);
-  }
+  (void)inode_pointer_blocks(inode, release_pointer_block, NULL);
 }
 
 /* -- paths ------------------------------------------------------------------- */
@@ -668,15 +787,24 @@ static int dir_first(uint32_t dir_number, uint32_t *number) {
 
 /* -- mounting ------------------------------------------------------------------ */
 
+/* Bitmap blocks for a file system of `total` blocks. */
+static uint32_t bitmap_blocks_for(uint32_t total) {
+  return (total + BITS_PER_BLOCK - 1U) / BITS_PER_BLOCK;
+}
+
+/* v3, and v4 before it grew: the bitmap after the superblock covers every
+ * block. A v4 file system that grew past what it covers has the rest at
+ * bitmap2_start, in its data area. */
 static const char *gemfs_check_super(const gemfs_super_t *s,
                                      uint32_t disk_sectors) {
-  uint32_t bitmap_blocks;
   uint32_t inode_blocks;
+  uint32_t covered;
 
   if (memcmp(s->magic, gemfs_magic, sizeof(gemfs_magic)) != 0) {
     return "no GemFS signature";
   }
-  if (s->version != 3U || s->block_size != GEMFS_BLOCK_SIZE) {
+  if ((s->version != GEMFS_V3 && s->version != GEMFS_V4) ||
+      s->block_size != GEMFS_BLOCK_SIZE) {
     return "unsupported GemFS version";
   }
   if (crc32(s, offsetof(gemfs_super_t, checksum)) != s->checksum) {
@@ -690,13 +818,28 @@ static const char *gemfs_check_super(const gemfs_super_t *s,
       s->total_blocks > disk_sectors / SECTORS_PER_BLOCK) {
     return "larger than the disk";
   }
-  bitmap_blocks = (s->total_blocks + BITS_PER_BLOCK - 1U) / BITS_PER_BLOCK;
   inode_blocks = s->inode_count / INODES_PER_BLOCK;
-  if (s->bitmap_start != 1U || s->bitmap_blocks != bitmap_blocks ||
-      s->inode_start != 1U + bitmap_blocks || s->inode_blocks != inode_blocks ||
+  if (s->bitmap_start != 1U || s->bitmap_blocks == 0U ||
+      s->bitmap_blocks > bitmap_blocks_for(MAX_FS_BLOCKS) ||
+      s->inode_start != 1U + s->bitmap_blocks ||
+      s->inode_blocks != inode_blocks ||
       s->data_start != s->inode_start + inode_blocks ||
       s->data_start >= s->total_blocks) {
     return "inconsistent layout";
+  }
+  covered = s->bitmap_blocks * BITS_PER_BLOCK;
+  if (s->bitmap2_blocks == 0U) {
+    if (s->bitmap2_start != 0U || covered < s->total_blocks ||
+        (s->version == GEMFS_V3 &&
+         s->bitmap_blocks != bitmap_blocks_for(s->total_blocks))) {
+      return "inconsistent layout";
+    }
+  } else if (s->version != GEMFS_V4 || covered >= s->total_blocks ||
+             s->bitmap2_blocks !=
+                 bitmap_blocks_for(s->total_blocks - covered) ||
+             s->bitmap2_start < s->data_start ||
+             s->bitmap2_start > s->total_blocks - s->bitmap2_blocks) {
+    return "inconsistent bitmap extension";
   }
   return NULL;
 }
@@ -713,19 +856,45 @@ static void gemfs_unmount_memory(void) {
 }
 
 /* Read the bitmap and scan the inode table; nothing is written. */
+/* Free blocks from first to the end of the file system. */
+static uint32_t count_free(uint32_t first) {
+  uint32_t count = 0;
+  uint32_t block = first;
+
+  while (block < sb.total_blocks && block % 8U != 0U) {
+    count += !block_in_use(block++);
+  }
+  while (sb.total_blocks - block >= 8U) {
+    uint8_t used = bitmap[block / 8U];
+
+    for (; used != 0U; used &= (uint8_t)(used - 1U)) {
+      count--; /* one bit set: one block in use */
+    }
+    count += 8U;
+    block += 8U;
+  }
+  while (block < sb.total_blocks) {
+    count += !block_in_use(block++);
+  }
+  return count;
+}
+
 static const char *gemfs_load(int device) {
   gemfs_inode_t root;
-  uint32_t bitmap_bytes = sb.bitmap_blocks * GEMFS_BLOCK_SIZE;
+  uint32_t blocks = sb.bitmap_blocks + sb.bitmap2_blocks;
 
-  bitmap = (uint8_t *)kalloc(bitmap_bytes);
+  bitmap = (uint8_t *)kalloc(blocks * GEMFS_BLOCK_SIZE);
   inode_used = (uint8_t *)kalloc(sb.inode_count / 8U);
   if (bitmap == NULL || inode_used == NULL) {
     return "no memory for the bitmap";
   }
   fs_device = device; /* for dev_read; the disk is still read-only */
-  for (uint32_t i = 0; i < sb.bitmap_blocks; ++i) {
-    if (block_read(sb.bitmap_start + i, bitmap + i * GEMFS_BLOCK_SIZE) !=
-        GEMFS_OK) {
+  for (uint32_t i = 0; i < blocks; ++i) {
+    uint32_t block = i < sb.bitmap_blocks
+                         ? sb.bitmap_start + i
+                         : sb.bitmap2_start + (i - sb.bitmap_blocks);
+
+    if (block_read(block, bitmap + i * GEMFS_BLOCK_SIZE) != GEMFS_OK) {
       return "cannot read the bitmap";
     }
   }
@@ -734,12 +903,12 @@ static const char *gemfs_load(int device) {
       return "bitmap marks metadata free";
     }
   }
-  free_blocks = 0;
-  for (uint32_t block = sb.data_start; block < sb.total_blocks; ++block) {
-    if (!block_in_use(block)) {
-      free_blocks++;
+  for (uint32_t i = 0; i < sb.bitmap2_blocks; ++i) {
+    if (!block_in_use(sb.bitmap2_start + i)) {
+      return "bitmap marks its own blocks free";
     }
   }
+  free_blocks = count_free(sb.data_start);
 
   memset(inode_used, 0, sb.inode_count / 8U);
   free_inodes = 0;
@@ -833,6 +1002,17 @@ static const char *walk_entries(walk_t *walk) {
   return NULL;
 }
 
+static const char *walk_problem;
+
+static int walk_own_pointer(uint32_t block, void *ctx) {
+  if (!data_block_ok(block)) {
+    walk_problem = "a bad block pointer";
+  } else {
+    walk_problem = walk_own((walk_t *)ctx, block);
+  }
+  return walk_problem != NULL;
+}
+
 /* Own the blocks of an inode; a directory adds its entries to pending. */
 static const char *walk_inode(walk_t *walk, uint32_t number) {
   gemfs_inode_t inode;
@@ -844,6 +1024,10 @@ static const char *walk_inode(walk_t *walk, uint32_t number) {
   blocks = inode_block_count(&inode);
   if (blocks > (inode.type == GEMFS_TYPE_DIR ? DIRECT : MAX_FILE_BLOCKS)) {
     return "an inode too big";
+  }
+  if (inode.type == GEMFS_TYPE_FILE && sb.version == GEMFS_V3 &&
+      blocks > DOUBLE_START) {
+    return "a v3 inode with a double-indirect block";
   }
   for (uint32_t i = 0; i < blocks; ++i) {
     const char *problem;
@@ -864,7 +1048,12 @@ static const char *walk_inode(walk_t *walk, uint32_t number) {
       return problem;
     }
   }
-  return blocks > DIRECT ? walk_own(walk, inode.indirect) : NULL;
+  walk_problem = NULL;
+  if (inode_pointer_blocks(&inode, walk_own_pointer, walk) != 0 &&
+      walk_problem == NULL) {
+    walk_problem = "cannot read an indirect block";
+  }
+  return walk_problem;
 }
 
 static const char *walk_tree(walk_t *walk) {
@@ -902,8 +1091,8 @@ static const char *reclaim_unowned(const walk_t *walk, uint32_t *blocks,
   return bitmap_sync() == GEMFS_OK ? NULL : "cannot write the bitmap";
 }
 
-static void gemfs_reclaim(void) {
-  uint32_t owned_bytes = sb.bitmap_blocks * GEMFS_BLOCK_SIZE;
+static int gemfs_reclaim(void) {
+  uint32_t owned_bytes = (sb.bitmap_blocks + sb.bitmap2_blocks) * GEMFS_BLOCK_SIZE;
   uint32_t blocks = 0;
   uint32_t inodes = 0;
   const char *problem = NULL;
@@ -918,6 +1107,9 @@ static void gemfs_reclaim(void) {
   } else {
     memset(walk.reached, 0, sb.inode_count / 8U);
     memset(walk.owned, 0, owned_bytes);
+    for (uint32_t i = 0; i < sb.bitmap2_blocks; ++i) {
+      bit_set(walk.owned, sb.bitmap2_start + i); /* the bitmap's own */
+    }
     problem = walk_tree(&walk);
     if (problem == NULL) {
       problem = reclaim_unowned(&walk, &blocks, &inodes);
@@ -949,6 +1141,7 @@ static void gemfs_reclaim(void) {
     serial_print("[GemFS] Nothing to reclaim: every used block and inode "
                  "belongs to a file or directory\n");
   }
+  return problem == NULL;
 }
 
 /* Where GemFS is on a disk: from sector 0 (a disk made with mkgemfs format)
@@ -993,6 +1186,140 @@ static const char *gemfs_find(int device, const ata_device_t *dev) {
   return "no GemFS partition";
 }
 
+/*
+ * A file system that has room after it on its disk grows into it at mount:
+ * a disk moved to a bigger one, or installed before GemOS used whole disks.
+ * Room is up to the end of the disk, or to the next partition, at most
+ * MAX_FS_BLOCKS. The bitmap after the superblock keeps its size; blocks
+ * past what it covers get bitmap blocks of their own (v4: bitmap2) at the
+ * start of the new room, and an older bitmap2 moves there with them.
+ *
+ * Order: the partition (bigger than the file system is harmless), the
+ * whole new bitmap where it goes (bits past the old end mean nothing to
+ * the old file system), then the superblock, which switches. A crash in
+ * between leaves the old file system as it was; one after it at worst an
+ * old bitmap2 marked used, which the next mount reclaims.
+ */
+static void gemfs_grow(const ata_device_t *dev) {
+  uint8_t mbr[SECTOR_SIZE];
+  uint64_t limit = dev->sectors;
+  uint8_t *entry = NULL;
+  uint8_t *grown;
+  uint32_t old_total = sb.total_blocks;
+  uint32_t old_blocks = sb.bitmap_blocks + sb.bitmap2_blocks;
+  uint32_t old2_start = sb.bitmap2_start;
+  uint32_t old2_blocks = sb.bitmap2_blocks;
+  uint32_t covered = sb.bitmap_blocks * BITS_PER_BLOCK;
+  uint32_t new_total;
+  uint32_t need2;
+  uint32_t new2_start;
+  uint32_t blocks;
+  int result = GEMFS_OK;
+
+  if (fs_base != 0U) {
+    if (ata_read(fs_device, 0, 1, mbr) != ATA_OK) {
+      return;
+    }
+    for (int i = 0; i < 4; ++i) {
+      uint8_t *e = mbr + MBR_PARTITION_TABLE + i * 16;
+      uint32_t start;
+
+      memcpy(&start, e + 8, sizeof(start));
+      if (e[4] == MBR_PARTITION_TYPE_GEMFS && start == fs_base) {
+        entry = e;
+      } else if (e[4] != 0U && start > fs_base && start < limit) {
+        limit = start; /* up to the next partition */
+      }
+    }
+    if (entry == NULL) {
+      return;
+    }
+  }
+  if (limit <= fs_base) {
+    return;
+  }
+  new_total = (uint32_t)((limit - fs_base) / SECTORS_PER_BLOCK > MAX_FS_BLOCKS
+                             ? MAX_FS_BLOCKS
+                             : (limit - fs_base) / SECTORS_PER_BLOCK);
+  if (new_total < old_total + 256U) {
+    return; /* less than 1 MB more */
+  }
+  need2 = new_total > covered ? bitmap_blocks_for(new_total - covered) : 0U;
+  new2_start = need2 == old2_blocks ? old2_start : (need2 != 0U ? old_total : 0U);
+  if (need2 > new_total - old_total) {
+    return;
+  }
+  blocks = sb.bitmap_blocks + need2;
+  grown = (uint8_t *)kalloc(blocks * GEMFS_BLOCK_SIZE);
+  if (grown == NULL) {
+    serial_print("[GemFS] Not grown: no memory for a bigger bitmap\n");
+    return;
+  }
+  memset(grown, 0, blocks * GEMFS_BLOCK_SIZE);
+  memcpy(grown, bitmap, old_blocks * GEMFS_BLOCK_SIZE < blocks * GEMFS_BLOCK_SIZE
+                            ? old_blocks * GEMFS_BLOCK_SIZE
+                            : blocks * GEMFS_BLOCK_SIZE);
+  if (need2 != old2_blocks) {
+    for (uint32_t i = 0; i < need2; ++i) {
+      uint32_t block = new2_start + i;
+
+      grown[block / 8U] |= (uint8_t)(1U << (block % 8U));
+    }
+  }
+
+  /* 1. the partition */
+  if (entry != NULL) {
+    uint32_t count = new_total * SECTORS_PER_BLOCK;
+
+    memcpy(entry + 12, &count, sizeof(count));
+    if (ata_write(fs_device, 0, 1, mbr) != ATA_OK) {
+      kfree(grown);
+      return;
+    }
+  }
+  /* 2. the bitmap, where it is after the switch */
+  for (uint32_t i = 0; i < blocks && result == GEMFS_OK; ++i) {
+    uint32_t block = i < sb.bitmap_blocks ? sb.bitmap_start + i
+                                          : new2_start + (i - sb.bitmap_blocks);
+
+    result = dev_write(block * SECTORS_PER_BLOCK, SECTORS_PER_BLOCK,
+                       grown + i * GEMFS_BLOCK_SIZE);
+  }
+  /* 3. the superblock */
+  if (result == GEMFS_OK) {
+    sb.total_blocks = new_total;
+    sb.bitmap2_start = new2_start;
+    sb.bitmap2_blocks = need2;
+    if (need2 != 0U) {
+      sb.version = GEMFS_V4;
+    }
+    result = super_write();
+  }
+  if (result != GEMFS_OK) {
+    /* the old file system is still the one on the disk */
+    sb.total_blocks = old_total;
+    sb.bitmap2_start = old2_start;
+    sb.bitmap2_blocks = old2_blocks;
+    kfree(grown);
+    serial_print("[GemFS] Not grown: the disk failed\n");
+    return;
+  }
+  kfree(bitmap);
+  bitmap = grown;
+  if (need2 != old2_blocks) {
+    for (uint32_t i = 0; i < old2_blocks; ++i) {
+      block_mark(old2_start + i, 0); /* the old bitmap2 */
+    }
+    (void)bitmap_sync();
+  }
+  free_blocks = count_free(sb.data_start);
+  serial_print("[GemFS] Grew from ");
+  serial_print_dec(old_total / 256U);
+  serial_print(" MB to ");
+  serial_print_dec(new_total / 256U);
+  serial_print(" MB: the disk had room after the file system\n");
+}
+
 void gemfs_init(void) {
   ata_init();
 
@@ -1022,9 +1349,11 @@ void gemfs_init(void) {
     }
 
     alloc_hint = 0;
-    map_block = 0;
+    map_forget(&map);
     ata_allow_writes(device); /* the only disk the kernel may change */
-    serial_print("[GemFS] Mounted GemFS v3 on ");
+    serial_print("[GemFS] Mounted GemFS v");
+    serial_print_dec(sb.version);
+    serial_print(" on ");
     serial_print(dev->model);
     if (fs_base != 0U) {
       serial_print(" (partition from sector ");
@@ -1038,7 +1367,9 @@ void gemfs_init(void) {
     serial_print(" KB and ");
     serial_print_dec(free_inodes);
     serial_print(" inodes free\n");
-    gemfs_reclaim();
+    if (gemfs_reclaim()) {
+      gemfs_grow(dev);
+    }
   }
 
   if (fs_device < 0) {
@@ -1091,7 +1422,7 @@ int gemfs_format(int device, uint32_t base, uint32_t sectors,
 
   memset(data_buf, 0, sizeof(data_buf));
   memcpy(super->magic, gemfs_magic, sizeof(gemfs_magic));
-  super->version = 3U;
+  super->version = GEMFS_V4;
   super->block_size = GEMFS_BLOCK_SIZE;
   super->total_blocks = total;
   super->bitmap_start = 1U;
@@ -1226,7 +1557,7 @@ static int stat_path(const char *path, gemfs_stat_t *stat) {
   if (fs_device < 0) {
     return GEMFS_ERR_NOFS;
   }
-  map_block = 0;
+  map_forget(&map);
   result = path_walk(path, 0, &number, NULL);
   if (result == GEMFS_OK) {
     result = inode_read(number, &inode);
@@ -1265,7 +1596,7 @@ static int read_inode(uint32_t number, uint32_t offset, void *buf,
   if (fs_device < 0) {
     return GEMFS_ERR_NOFS;
   }
-  map_block = 0;
+  map_forget(&map);
   result = inode_read(number, &inode);
   if (result != GEMFS_OK) {
     return result;
@@ -1327,7 +1658,7 @@ static int read_file(const char *path, uint32_t limit, gemfs_sink_t sink,
   if (fs_device < 0) {
     return GEMFS_ERR_NOFS;
   }
-  map_block = 0;
+  map_forget(&map);
   result = path_walk(path, 0, &number, NULL);
   if (result == GEMFS_OK) {
     result = inode_read(number, &inode);
@@ -1365,6 +1696,77 @@ static int read_file(const char *path, uint32_t limit, gemfs_sink_t sink,
   return (int)length;
 }
 
+static int read_part(const char *path, uint32_t offset, uint32_t len,
+                     gemfs_sink_t sink, void *ctx) {
+  gemfs_inode_t inode;
+  uint32_t number;
+  uint32_t done = 0;
+  int result;
+
+  if (fs_device < 0) {
+    return GEMFS_ERR_NOFS;
+  }
+  map_forget(&map);
+  result = path_walk(path, 0, &number, NULL);
+  if (result == GEMFS_OK) {
+    result = inode_read(number, &inode);
+  }
+  if (result != GEMFS_OK) {
+    return result;
+  }
+  if (inode.type != GEMFS_TYPE_FILE) {
+    return inode.type == GEMFS_TYPE_DIR ? GEMFS_ERR_ISDIR : GEMFS_ERR_CORRUPT;
+  }
+  if (inode.size > GEMFS_MAX_FILE_SIZE) {
+    return GEMFS_ERR_CORRUPT;
+  }
+  if (offset >= inode.size) {
+    return 0;
+  }
+  if (len > inode.size - offset) {
+    len = inode.size - offset;
+  }
+  if (len > (uint32_t)GEMFS_MAX_FILE_SIZE) {
+    len = GEMFS_MAX_FILE_SIZE;
+  }
+  while (done < len) {
+    uint32_t position = offset + done;
+    uint32_t within = position % GEMFS_BLOCK_SIZE;
+    uint32_t chunk = GEMFS_BLOCK_SIZE - within;
+    uint32_t block;
+
+    if (chunk > len - done) {
+      chunk = len - done;
+    }
+    if (done > 0) {
+      fs_pause();
+    }
+    result = inode_map(&inode, position / GEMFS_BLOCK_SIZE, &block);
+    if (result == GEMFS_OK) {
+      result = block_read(block, data_buf);
+    }
+    if (result != GEMFS_OK) {
+      return result;
+    }
+    if (sink(ctx, done, data_buf + within, chunk) != 0) {
+      return GEMFS_ERR_SOURCE;
+    }
+    done += chunk;
+  }
+  return (int)len;
+}
+
+int gemfs_read_part(const char *path, uint32_t offset, uint32_t len,
+                    gemfs_sink_t sink, void *ctx) {
+  int result = fs_lock();
+
+  if (result == GEMFS_OK) {
+    result = read_part(path, offset, len, sink, ctx);
+    fs_unlock();
+  }
+  return result;
+}
+
 int gemfs_read_file(const char *path, uint32_t limit, gemfs_sink_t sink,
                     void *ctx) {
   int result = fs_lock();
@@ -1388,18 +1790,6 @@ int gemfs_write(const char *path, const void *data, uint32_t size,
                           version);
 }
 
-/* Give back the blocks of a write that did not complete. */
-static void gemfs_undo_blocks(const gemfs_inode_t *inode, uint32_t allocated) {
-  for (uint32_t i = 0; i < allocated; ++i) {
-    block_release(i < DIRECT ? inode->direct[i] : map_buf[i - DIRECT]);
-  }
-  if (inode->indirect != 0) {
-    block_release(inode->indirect);
-  }
-  map_block = 0;
-  (void)bitmap_sync();
-}
-
 /* A program: a name ending in ".ELF", in any case. */
 static int name_is_program(const char *name) {
   size_t length = strlen(name);
@@ -1409,12 +1799,287 @@ static int name_is_program(const char *name) {
          (name[length - 1] | 0x20) == 'f';
 }
 
+/*
+ * Writing a file: new blocks for the data a write changes and for every
+ * pointer table that points to a new block (copy on write). The old blocks
+ * stay as they are until the inode that points to the new ones is on the
+ * disk (the commit); then they are freed. A write that fails before the
+ * commit gives back every block it took.
+ *
+ * build_t follows one write: base is the inode as it was (all zero for new
+ * contents), fresh gets the new pointers. Blocks are set in increasing
+ * order, so at most one table under the double-indirect block is open.
+ */
+static uint32_t build_ind[POINTERS]; /* the new indirect block */
+static uint32_t build_top[POINTERS]; /* the new double-indirect block */
+static uint32_t build_l1[POINTERS];  /* the table under it being filled */
+
+typedef struct {
+  const gemfs_inode_t *base;
+  uint32_t base_count; /* blocks of base */
+  gemfs_inode_t *fresh;
+  uint32_t *taken; /* blocks allocated so far */
+  uint32_t taken_count;
+  uint32_t taken_max;
+  int ind_open;   /* build_ind holds the new indirect block */
+  int top_open;   /* build_top holds the new double-indirect block */
+  int32_t group;  /* the table in build_l1, -1 = none */
+  int32_t first_group; /* the first table this write replaced */
+} build_t;
+
+static int build_begin(build_t *b, const gemfs_inode_t *base,
+                       gemfs_inode_t *fresh, uint32_t blocks) {
+  /* data, the tables under the double-indirect block, and 2 more */
+  uint32_t most = blocks + blocks / POINTERS + 4U;
+
+  memset(b, 0, sizeof(*b));
+  b->base = base;
+  b->base_count = inode_block_count(base);
+  b->fresh = fresh;
+  b->group = -1;
+  b->first_group = -1;
+  b->taken_max = most;
+  b->taken = (uint32_t *)kalloc(most * sizeof(uint32_t));
+  return b->taken != NULL ? GEMFS_OK : GEMFS_ERR_NOSPC;
+}
+
+static uint32_t build_alloc(build_t *b) {
+  uint32_t block;
+
+  if (b->taken_count >= b->taken_max) {
+    return 0;
+  }
+  block = block_alloc();
+  if (block != 0U) {
+    b->taken[b->taken_count++] = block;
+  }
+  return block;
+}
+
+/* Before the commit: every block the write took goes back. */
+static void build_undo(build_t *b) {
+  for (uint32_t i = 0; i < b->taken_count; ++i) {
+    block_release(b->taken[i]);
+  }
+  b->taken_count = 0;
+  (void)bitmap_sync();
+  map_forget(&map);
+}
+
+static void build_end(build_t *b) {
+  if (b->taken != NULL) {
+    kfree(b->taken);
+    b->taken = NULL;
+  }
+}
+
+/* A table of base's, or zeros when base has none there. */
+static int build_load(uint32_t block, int exists, uint32_t *table) {
+  if (!exists) {
+    memset(table, 0, GEMFS_BLOCK_SIZE);
+    return GEMFS_OK;
+  }
+  if (!data_block_ok(block)) {
+    return GEMFS_ERR_CORRUPT;
+  }
+  return block_read(block, table);
+}
+
+static int build_close_group(build_t *b) {
+  uint32_t block;
+  int result;
+
+  if (b->group < 0) {
+    return GEMFS_OK;
+  }
+  block = build_alloc(b);
+  if (block == 0U) {
+    return GEMFS_ERR_NOSPC;
+  }
+  result = block_write(block, build_l1);
+  if (result == GEMFS_OK) {
+    build_top[b->group] = block;
+    b->group = -1;
+  }
+  return result;
+}
+
+/* Block `index` of the new contents is at `block`. */
+static int build_set(build_t *b, uint32_t index, uint32_t block) {
+  uint32_t rest;
+  int32_t group;
+  int result;
+
+  if (index < DIRECT) {
+    b->fresh->direct[index] = block;
+    return GEMFS_OK;
+  }
+  if (index < DOUBLE_START) {
+    if (!b->ind_open) {
+      result = build_load(b->base->indirect, b->base_count > DIRECT, build_ind);
+      if (result != GEMFS_OK) {
+        return result;
+      }
+      b->ind_open = 1;
+    }
+    build_ind[index - DIRECT] = block;
+    return GEMFS_OK;
+  }
+  rest = index - DOUBLE_START;
+  group = (int32_t)(rest / POINTERS);
+  if (!b->top_open) {
+    result = build_load(b->base->indirect2, b->base_count > DOUBLE_START,
+                        build_top);
+    if (result != GEMFS_OK) {
+      return result;
+    }
+    b->top_open = 1;
+  }
+  if (b->group != group) {
+    result = build_close_group(b);
+    if (result == GEMFS_OK) {
+      result = build_load(build_top[group],
+                          (uint32_t)group < double_tables(b->base_count),
+                          build_l1);
+    }
+    if (result != GEMFS_OK) {
+      return result;
+    }
+    b->group = group;
+    if (b->first_group < 0) {
+      b->first_group = group;
+    }
+  }
+  build_l1[rest % POINTERS] = block;
+  return GEMFS_OK;
+}
+
+/* The open tables to new blocks, and fresh to them. */
+static int build_finish(build_t *b) {
+  int result = build_close_group(b);
+  uint32_t block;
+
+  if (result == GEMFS_OK && b->ind_open) {
+    block = build_alloc(b);
+    result = block == 0U ? GEMFS_ERR_NOSPC : block_write(block, build_ind);
+    b->fresh->indirect = block;
+  }
+  if (result == GEMFS_OK && b->top_open) {
+    block = build_alloc(b);
+    result = block == 0U ? GEMFS_ERR_NOSPC : block_write(block, build_top);
+    b->fresh->indirect2 = block;
+  }
+  return result;
+}
+
+/* v3 has no double-indirect blocks: the superblock says v4 before the
+ * first inode that has one is written. */
+static int super_write(void) {
+  memset(sector_buf, 0, sizeof(sector_buf));
+  sb.checksum = crc32(&sb, offsetof(gemfs_super_t, checksum));
+  memcpy(sector_buf, &sb, sizeof(sb));
+  return dev_write(0, 1, sector_buf);
+}
+
+static int need_v4(const gemfs_inode_t *inode) {
+  if (sb.version != GEMFS_V3 || inode_block_count(inode) <= DOUBLE_START) {
+    return GEMFS_OK;
+  }
+  sb.version = GEMFS_V4;
+  serial_print("[GemFS] Now GemFS v4: the first file of more than 1036 "
+               "blocks\n");
+  return super_write();
+}
+
+/*
+ * Write [offset, offset + len) of the contents of a file whose inode was
+ * base (offset at most base's size: no holes) from source, into blocks
+ * from b, with fresh getting the new size and pointers. Bytes of base's
+ * blocks around the range are kept.
+ */
+static int build_write(build_t *b, uint32_t offset, uint32_t len,
+                       gemfs_source_t source, void *ctx) {
+  uint32_t end = offset + len;
+  uint32_t first = offset / GEMFS_BLOCK_SIZE;
+  uint32_t last = (end - 1U) / GEMFS_BLOCK_SIZE;
+  uint32_t size = b->fresh->size;
+
+  for (uint32_t i = first; i <= last; ++i) {
+    uint32_t start = i * GEMFS_BLOCK_SIZE;
+    uint32_t from = i == first ? offset - start : 0U;
+    uint32_t to = i == last ? end - start : GEMFS_BLOCK_SIZE;
+    uint32_t block;
+    int result;
+
+    if (i > first) {
+      fs_pause();
+    }
+    if (i < b->base_count && (from > 0U || to < GEMFS_BLOCK_SIZE)) {
+      result = inode_map(b->base, i, &block); /* bytes around the range */
+      if (result == GEMFS_OK) {
+        result = block_read(block, data_buf);
+      }
+      if (result != GEMFS_OK) {
+        return result;
+      }
+    } else {
+      memset(data_buf, 0, GEMFS_BLOCK_SIZE);
+    }
+    if (source(ctx, start + from - offset, data_buf + from, to - from) != 0) {
+      return GEMFS_ERR_SOURCE;
+    }
+    if (size - start < GEMFS_BLOCK_SIZE) {
+      memset(data_buf + (size - start), 0, GEMFS_BLOCK_SIZE - (size - start));
+    }
+    block = build_alloc(b);
+    if (block == 0U) {
+      return GEMFS_ERR_NOSPC;
+    }
+    result = block_write(block, data_buf);
+    if (result == GEMFS_OK) {
+      result = build_set(b, i, block);
+    }
+    if (result != GEMFS_OK) {
+      return result;
+    }
+  }
+  return build_finish(b);
+}
+
+/* After the commit: base's blocks that the write replaced. */
+static void build_release_replaced(build_t *b, uint32_t first, uint32_t last) {
+  uint32_t tables = double_tables(b->base_count);
+
+  for (uint32_t i = first; i <= last && i < b->base_count; ++i) {
+    uint32_t block;
+
+    if (inode_map(b->base, i, &block) == GEMFS_OK) {
+      block_release(block);
+    }
+  }
+  if (b->ind_open && b->base_count > DIRECT) {
+    block_release(b->base->indirect);
+  }
+  if (b->top_open && tables > 0U &&
+      map_load(b->base->indirect2, map.top, &map.top_block) == GEMFS_OK) {
+    uint32_t group_last = (last - DOUBLE_START) / POINTERS;
+
+    for (uint32_t g = (uint32_t)b->first_group; g <= group_last && g < tables;
+         ++g) {
+      block_release(map.top[g]);
+    }
+    block_release(b->base->indirect2);
+  }
+}
+
 static int gemfs_write_file(const char *path, uint32_t size,
                             gemfs_source_t source, void *ctx, uint32_t flags,
                             uint32_t version, int user) {
   char name[GEMFS_NAME_MAX + 1];
   gemfs_inode_t fresh;
   gemfs_inode_t old;
+  gemfs_inode_t empty;
+  build_t build;
   uint32_t parent;
   uint32_t existing;
   uint32_t type = 0;
@@ -1428,7 +2093,7 @@ static int gemfs_write_file(const char *path, uint32_t size,
   if (size > GEMFS_MAX_FILE_SIZE) {
     return GEMFS_ERR_TOOBIG;
   }
-  map_block = 0;
+  map_forget(&map);
   result = path_walk(path, 1, &parent, name);
   if (result == GEMFS_OK) {
     result = inode_read(parent, &old);
@@ -1458,64 +2123,39 @@ static int gemfs_write_file(const char *path, uint32_t size,
     }
   }
   count = (size + GEMFS_BLOCK_SIZE - 1U) / GEMFS_BLOCK_SIZE;
-  /* data, the indirect block, and maybe a block for the directory entry */
-  if (count + (count > DIRECT) + (existing == 0) > free_blocks ||
+  /* data, the pointer tables, and maybe a block for the directory entry */
+  if ((uint64_t)count + (count > DIRECT) + 1U + double_tables(count) +
+          (existing == 0) >
+          free_blocks ||
       (existing == 0 && free_inodes == 0)) {
     return GEMFS_ERR_NOSPC;
   }
 
-  /* 1. new blocks, marked used on the disk before anything points to them */
+  /* 1. the new contents in new blocks; nothing points to them yet */
+  memset(&empty, 0, sizeof(empty));
   memset(&fresh, 0, sizeof(fresh));
   fresh.type = GEMFS_TYPE_FILE;
   fresh.flags = (uint16_t)flags;
   fresh.size = size;
   fresh.parent = parent;
   fresh.version = version;
-  map_block = 0; /* map_buf holds the new table, not a cached block */
-  if (count > DIRECT) {
-    memset(map_buf, 0, sizeof(map_buf));
-    fresh.indirect = block_alloc();
-    if (fresh.indirect == 0) {
-      return GEMFS_ERR_NOSPC;
-    }
+  result = build_begin(&build, &empty, &fresh, count);
+  if (result != GEMFS_OK) {
+    return result;
   }
-  for (uint32_t i = 0; i < count; ++i) {
-    uint32_t block = block_alloc();
-
-    if (block == 0) { /* the free count was wrong */
-      gemfs_undo_blocks(&fresh, i);
-      return GEMFS_ERR_CORRUPT;
-    }
-    if (i < DIRECT) {
-      fresh.direct[i] = block;
-    } else {
-      map_buf[i - DIRECT] = block;
-    }
+  if (count > 0U) {
+    result = build_write(&build, 0, size, source, ctx);
   }
-  result = bitmap_sync();
-
-  /* 2. the data */
-  for (uint32_t i = 0; i < count && result == GEMFS_OK; ++i) {
-    uint32_t offset = i * GEMFS_BLOCK_SIZE;
-    uint32_t chunk = size - offset < GEMFS_BLOCK_SIZE ? size - offset
-                                                       : GEMFS_BLOCK_SIZE;
-
-    if (i > 0) {
-      fs_pause();
-    }
-    memset(data_buf + chunk, 0, GEMFS_BLOCK_SIZE - chunk);
-    if (source(ctx, offset, data_buf, chunk) != 0) {
-      result = GEMFS_ERR_SOURCE;
-      break;
-    }
-    result = block_write(i < DIRECT ? fresh.direct[i] : map_buf[i - DIRECT],
-                         data_buf);
+  /* 2. the bitmap marks them used before anything points to them */
+  if (result == GEMFS_OK) {
+    result = bitmap_sync();
   }
-  if (result == GEMFS_OK && count > DIRECT) {
-    result = block_write(fresh.indirect, map_buf);
+  if (result == GEMFS_OK) {
+    result = need_v4(&fresh);
   }
   if (result != GEMFS_OK) {
-    gemfs_undo_blocks(&fresh, count);
+    build_undo(&build);
+    build_end(&build);
     return result;
   }
 
@@ -1527,10 +2167,10 @@ static int gemfs_write_file(const char *path, uint32_t size,
       result = dir_add(parent, name, number, GEMFS_TYPE_FILE);
     }
     if (result != GEMFS_OK) {
-      memset(&old, 0, sizeof(old));
-      (void)inode_write(number, &old);
+      (void)inode_write(number, &empty);
       inode_release(number);
-      gemfs_undo_blocks(&fresh, count);
+      build_undo(&build);
+      build_end(&build);
       return result;
     }
   } else {
@@ -1539,16 +2179,102 @@ static int gemfs_write_file(const char *path, uint32_t size,
       result = inode_write(existing, &fresh); /* the commit */
     }
     if (result != GEMFS_OK) {
-      gemfs_undo_blocks(&fresh, count);
+      build_undo(&build);
+      build_end(&build);
       return result;
     }
     /* 4. the old contents */
-    map_block = 0;
+    map_forget(&map);
     inode_release_blocks(&old);
     result = bitmap_sync();
   }
+  build_end(&build);
   generation++;
   return result == GEMFS_OK ? (int)size : result;
+}
+
+/*
+ * Part of a file: len bytes at offset of an existing file, offset at most
+ * its size (writing at the size appends). Only the blocks the range
+ * touches are new; the rest of the file stays where it is.
+ */
+static int write_part(const char *path, uint32_t offset, uint32_t len,
+                      gemfs_source_t source, void *ctx, int user) {
+  gemfs_inode_t old;
+  gemfs_inode_t fresh;
+  build_t build;
+  uint32_t number;
+  uint32_t first;
+  uint32_t last;
+  uint32_t end;
+  int result;
+
+  if (fs_device < 0) {
+    return GEMFS_ERR_NOFS;
+  }
+  map_forget(&map);
+  result = path_walk(path, 0, &number, NULL);
+  if (result == GEMFS_OK) {
+    result = inode_read(number, &old);
+  }
+  if (result != GEMFS_OK) {
+    return result;
+  }
+  if (old.type != GEMFS_TYPE_FILE) {
+    return old.type == GEMFS_TYPE_DIR ? GEMFS_ERR_ISDIR : GEMFS_ERR_CORRUPT;
+  }
+  if (old.size > GEMFS_MAX_FILE_SIZE || offset > old.size) {
+    return old.size > GEMFS_MAX_FILE_SIZE ? GEMFS_ERR_CORRUPT : GEMFS_ERR_TOOBIG;
+  }
+  if (user) {
+    const char *name = strrchr(path, '/');
+
+    if (name_is_program(name != NULL ? name + 1 : path) ||
+        (old.flags & GEMFS_FLAG_SYSTEM)) {
+      return GEMFS_ERR_DENIED;
+    }
+  }
+  if (len == 0U) {
+    return 0;
+  }
+  if (len > GEMFS_MAX_FILE_SIZE - offset) {
+    return GEMFS_ERR_TOOBIG;
+  }
+  end = offset + len;
+  first = offset / GEMFS_BLOCK_SIZE;
+  last = (end - 1U) / GEMFS_BLOCK_SIZE;
+  fresh = old;
+  if (end > fresh.size) {
+    fresh.size = end;
+  }
+  if ((uint64_t)(last - first + 1U) + 3U +
+          double_tables(inode_block_count(&fresh)) >
+      free_blocks) {
+    return GEMFS_ERR_NOSPC;
+  }
+  result = build_begin(&build, &old, &fresh, last - first + 1U);
+  if (result == GEMFS_OK) {
+    result = build_write(&build, offset, len, source, ctx);
+    if (result == GEMFS_OK) {
+      result = bitmap_sync();
+    }
+    if (result == GEMFS_OK) {
+      result = need_v4(&fresh);
+    }
+    if (result == GEMFS_OK) {
+      result = inode_write(number, &fresh); /* the commit */
+    }
+    if (result != GEMFS_OK) {
+      build_undo(&build);
+    } else {
+      map_forget(&map);
+      build_release_replaced(&build, first, last);
+      result = bitmap_sync();
+      generation++;
+    }
+    build_end(&build);
+  }
+  return result == GEMFS_OK ? (int)len : result;
 }
 
 static int write_locked(const char *path, uint32_t size,
@@ -1573,6 +2299,27 @@ int gemfs_write_user(const char *path, uint32_t size, gemfs_source_t source,
   return write_locked(path, size, source, ctx, 0, 0, 1);
 }
 
+static int write_part_locked(const char *path, uint32_t offset, uint32_t len,
+                             gemfs_source_t source, void *ctx, int user) {
+  int result = fs_lock();
+
+  if (result == GEMFS_OK) {
+    result = write_part(path, offset, len, source, ctx, user);
+    fs_unlock();
+  }
+  return result;
+}
+
+int gemfs_write_part(const char *path, uint32_t offset, uint32_t len,
+                     gemfs_source_t source, void *ctx) {
+  return write_part_locked(path, offset, len, source, ctx, 0);
+}
+
+int gemfs_write_part_user(const char *path, uint32_t offset, uint32_t len,
+                          gemfs_source_t source, void *ctx) {
+  return write_part_locked(path, offset, len, source, ctx, 1);
+}
+
 static int mkdir_path(const char *path) {
   char name[GEMFS_NAME_MAX + 1];
   gemfs_inode_t dir;
@@ -1584,7 +2331,7 @@ static int mkdir_path(const char *path) {
   if (fs_device < 0) {
     return GEMFS_ERR_NOFS;
   }
-  map_block = 0;
+  map_forget(&map);
   result = path_walk(path, 1, &parent, name);
   if (result == GEMFS_OK) {
     result = inode_read(parent, &dir);
@@ -1715,7 +2462,7 @@ static int rename_path(const char *path, const char *new_name) {
   if (!gemfs_name_valid(new_name)) {
     return GEMFS_ERR_NAME;
   }
-  map_block = 0;
+  map_forget(&map);
   int result = path_walk(path, 1, &parent, name);
   if (result == GEMFS_OK) {
     result = inode_read(parent, &dir);
@@ -1800,7 +2547,7 @@ static int gemfs_remove_one(uint32_t number) {
   if (result != GEMFS_OK) {
     return result;
   }
-  map_block = 0;
+  map_forget(&map);
   inode_release_blocks(&inode);
   result = bitmap_sync();
   memset(&empty, 0, sizeof(empty));
@@ -1823,7 +2570,7 @@ static int delete_path(const char *path) {
   if (fs_device < 0) {
     return GEMFS_ERR_NOFS;
   }
-  map_block = 0;
+  map_forget(&map);
   result = path_walk(path, 0, &target, NULL);
   if (result != GEMFS_OK) {
     return result;
@@ -1978,7 +2725,7 @@ static int delete_user_path(const char *path) {
   if (fs_device < 0) {
     return GEMFS_ERR_NOFS;
   }
-  map_block = 0;
+  map_forget(&map);
   result = path_walk(path, 1, &parent, name);
   if (result == GEMFS_OK) {
     result = path_walk(path, 0, &number, NULL);
@@ -1999,18 +2746,18 @@ int gemfs_delete_user(const char *path) {
   return result;
 }
 
-/* The file being copied: its inode and its indirect block, apart from
- * map_buf and data_buf, which the write of the copy uses. */
+/* The file being copied: its inode and its pointer tables, apart from map
+ * and data_buf, which the write of the copy uses. */
 static gemfs_inode_t copy_inode;
-static uint32_t copy_map[POINTERS];
+static map_cache_t copy_map;
 
 static int copy_source(void *ctx, uint32_t offset, void *dst, uint32_t len) {
-  uint32_t index = offset / GEMFS_BLOCK_SIZE;
-  uint32_t block =
-      index < DIRECT ? copy_inode.direct[index] : copy_map[index - DIRECT];
+  uint32_t block;
 
   (void)ctx;
-  if (scheduler_kill_pending() || !data_block_ok(block) ||
+  if (scheduler_kill_pending() ||
+      inode_map_with(&copy_map, &copy_inode, offset / GEMFS_BLOCK_SIZE,
+                     &block) != GEMFS_OK ||
       block_read(block, dst) != GEMFS_OK) {
     return -1;
   }
@@ -2028,15 +2775,7 @@ static int copy_file(uint32_t number, const char *dst) {
       copy_inode.size > GEMFS_MAX_FILE_SIZE) {
     return GEMFS_ERR_CORRUPT;
   }
-  if (inode_block_count(&copy_inode) > DIRECT) {
-    if (!data_block_ok(copy_inode.indirect)) {
-      return GEMFS_ERR_CORRUPT;
-    }
-    result = block_read(copy_inode.indirect, copy_map);
-    if (result != GEMFS_OK) {
-      return result;
-    }
-  }
+  map_forget(&copy_map);
   result = gemfs_write_file(dst, copy_inode.size, copy_source, NULL, 0, 0, 1);
   return result < 0 ? result : GEMFS_OK;
 }
@@ -2116,7 +2855,7 @@ static int copy_user_path(const char *src, const char *dst) {
   if (fs_device < 0) {
     return GEMFS_ERR_NOFS;
   }
-  map_block = 0;
+  map_forget(&map);
   result = path_walk(src, 1, &parent, name);
   if (result == GEMFS_OK) {
     result = path_walk(src, 0, &number, NULL);
@@ -2162,7 +2901,7 @@ static int copy_user_path(const char *src, const char *dst) {
                                         : copy_file(number, dst);
   if (result != GEMFS_OK) {
     /* a copy is all or nothing: what was made goes */
-    map_block = 0;
+    map_forget(&map);
     if (path_walk(dst, 0, &existing, NULL) == GEMFS_OK) {
       (void)delete_path(dst);
     }
@@ -2190,7 +2929,7 @@ static int list_path(const char *path, gemfs_list_fn_t fn, void *ctx) {
   if (fs_device < 0) {
     return GEMFS_ERR_NOFS;
   }
-  map_block = 0;
+  map_forget(&map);
   result = path_walk(path, 0, &number, NULL);
   if (result == GEMFS_OK) {
     result = inode_read(number, &dir);

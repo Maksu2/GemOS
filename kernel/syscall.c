@@ -27,7 +27,6 @@
 #define SYSCALL_DEBUG_WRITE_MAX 256U
 #define SYSCALL_CONSOLE_WRITE_CHUNK 128U
 /* Longest SYS_file_write: a write keeps the disk until it is done. */
-#define SYSCALL_FILE_WRITE_MAX (1024U * 1024U)
 
 static gemos_console_cell_t console_present_cells[GEMOS_CONSOLE_MAX_CELLS];
 /* These syscalls never give up the CPU between the copy and the commit. */
@@ -399,7 +398,7 @@ static uint32_t syscall_file_write(uintptr_t user_path,
   if (user_path == 0 || user_buffer == 0) {
     return (uint32_t)GEMOS_ERR_INVAL;
   }
-  if (length > SYSCALL_FILE_WRITE_MAX) {
+  if (length > GEMFS_MAX_FILE_SIZE) {
     return (uint32_t)GEMOS_ERR_TOO_BIG;
   }
   status = copy_user_path(path, user_path);
@@ -414,6 +413,69 @@ static uint32_t syscall_file_write(uintptr_t user_path,
     return syscall_file_error(result);
   }
   return (uint32_t)result;
+}
+
+static uint32_t syscall_file_read_at(uintptr_t user_path, uint32_t offset,
+                                     uintptr_t user_buffer, uint32_t length) {
+  char path[GEMFS_PATH_MAX];
+  uint32_t status;
+  int result;
+
+  if (user_path == 0 || (user_buffer == 0 && length != 0U)) {
+    return (uint32_t)GEMOS_ERR_INVAL;
+  }
+  status = copy_user_path(path, user_path);
+  if (status != (uint32_t)GEMOS_OK) {
+    return status;
+  }
+  result = gemfs_read_part(path, offset, length, syscall_user_sink,
+                           &user_buffer);
+  return result < 0 ? syscall_file_error(result) : (uint32_t)result;
+}
+
+static uint32_t syscall_file_write_at(uintptr_t user_path, uint32_t offset,
+                                      uintptr_t user_buffer, uint32_t length) {
+  char path[GEMFS_PATH_MAX];
+  uint32_t status;
+  int result;
+
+  if (user_path == 0 || (user_buffer == 0 && length != 0U)) {
+    return (uint32_t)GEMOS_ERR_INVAL;
+  }
+  status = copy_user_path(path, user_path);
+  if (status != (uint32_t)GEMOS_OK) {
+    return status;
+  }
+  result = gemfs_write_part_user(path, offset, length, syscall_user_source,
+                                 &user_buffer);
+  return result < 0 ? syscall_file_error(result) : (uint32_t)result;
+}
+
+static uint32_t syscall_file_info(uintptr_t user_path, uintptr_t user_info) {
+  char path[GEMFS_PATH_MAX];
+  gemos_file_info_t info;
+  gemfs_stat_t stat;
+  uint32_t status;
+  int result;
+
+  if (user_path == 0 || user_info == 0) {
+    return (uint32_t)GEMOS_ERR_INVAL;
+  }
+  status = copy_user_path(path, user_path);
+  if (status != (uint32_t)GEMOS_OK) {
+    return status;
+  }
+  result = gemfs_stat(path, &stat);
+  if (result < 0) {
+    return syscall_file_error(result);
+  }
+  memset(&info, 0, sizeof(info));
+  info.type = stat.type == GEMFS_TYPE_DIR ? GEMOS_DIRECTORY : GEMOS_FILE;
+  info.size = stat.type == GEMFS_TYPE_DIR ? 0U : stat.size;
+  info.flags = (stat.flags & GEMFS_FLAG_SYSTEM) ? GEMOS_FILE_SYSTEM : 0U;
+  return copy_to_user((void *)user_info, &info, sizeof(info))
+             ? (uint32_t)GEMOS_OK
+             : (uint32_t)GEMOS_ERR_FAULT;
 }
 
 static bool path_ends_in(const char *path, const char *extension) {
@@ -774,6 +836,17 @@ void syscall_interrupt_handler(registers_t *regs) {
     break;
   case SYS_memory:
     regs->eax = (uint32_t)syscall_memory(regs->ebx, (uintptr_t)regs->ecx);
+    break;
+  case SYS_file_read_at:
+    regs->eax = syscall_file_read_at((uintptr_t)regs->ebx, regs->ecx,
+                                     (uintptr_t)regs->edx, regs->esi);
+    break;
+  case SYS_file_write_at:
+    regs->eax = syscall_file_write_at((uintptr_t)regs->ebx, regs->ecx,
+                                      (uintptr_t)regs->edx, regs->esi);
+    break;
+  case SYS_file_info:
+    regs->eax = syscall_file_info((uintptr_t)regs->ebx, (uintptr_t)regs->ecx);
     break;
   default:
     regs->eax = (uint32_t)GEMOS_ERR_NOSYS;

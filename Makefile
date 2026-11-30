@@ -399,6 +399,13 @@ $(KERNEL_BIN): $(KERNEL_ELF)
 #   Sector 8192-:    partition 1, GemFS (type 0x7F), made by tools/mkgemfs
 DISK_SECTORS := 32768
 BOOT_AREA_SECTORS := 8192
+GEMFS_FORMAT_FLAGS :=
+ifeq ($(SELFTEST),1)
+    # room for the big files of kernel/selftest.c; GemFS v3, which the
+    # self-test turns into v4 when it writes the first of them
+    DISK_SECTORS := 131072
+    GEMFS_FORMAT_FLAGS := --gemfs-version 3
+endif
 KERNEL_START_SECTOR := $(shell sed -n 's/^KERNEL_START_SECTOR[[:space:]]*equ[[:space:]]*\([0-9][0-9]*\).*/\1/p' $(BOOT_DIR)/stage2/loader.asm)
 ifeq ($(KERNEL_START_SECTOR),)
     $(error Cannot read KERNEL_START_SECTOR from $(BOOT_DIR)/stage2/loader.asm)
@@ -433,7 +440,8 @@ $(OS_IMAGE): $(BOOT_STAGE1) $(BOOT_STAGE2) $(KERNEL_BIN) tools/mkgemfs
 	@echo "Creating disk image..."
 	@rm -f $@ $@.tmp
 	tools/mkgemfs format $@.tmp --size $$(( $(DISK_SECTORS) * 512 )) \
-	  --boot-area $(BOOT_AREA_SECTORS) --label "GemOS" >/dev/null
+	  --boot-area $(BOOT_AREA_SECTORS) --label "GemOS" $(GEMFS_FORMAT_FLAGS) \
+	  >/dev/null
 	$(call write-boot-area,$@.tmp)
 	@mv $@.tmp $@
 	@echo "Disk image created: $@"

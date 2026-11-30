@@ -12,7 +12,8 @@
  *   - MEMTEST.ELF grows and shrinks its heap (SYS_memory), uses malloc,
  *     realloc, aligned_alloc and calloc, takes all the RAM it can get and
  *     gives it back: every page is free again when it has ended;
- *   - GemFS: directories, a 100 KB file, replacing and deleting, errors, a
+ *   - GemFS: directories, a 100 KB file, a 9 MB one written whole and in
+ *     parts, replacing and deleting, errors, a
  *     write that fails part way, many entries in one directory; the ATA
  *     driver refuses writes to a disk GemFS did not mount; FILETEST.ELF
  *     (over 64 KB, started from GemFS) uses the file syscalls and may not
@@ -762,6 +763,128 @@ static void selftest_fs_rename(const uint8_t *contents) {
                  "fs: a rename cannot make a descendant path too long");
 }
 
+/* -- big files ---------------------------------------------------------------- */
+
+/* A file past the second table under the double-indirect block (GemFS v4),
+ * written whole, then in parts: a range in the middle, an append, a write
+ * that fails half way. Every byte is checked after each step, and a copy
+ * too; deleting both gives every block back. */
+#define BIG_DIR "/bigfiles"
+#define BIG_FILE "/bigfiles/photo.raw"
+#define BIG_COPY "/bigfiles/copy.raw"
+#define BIG_SIZE (9U * 1024U * 1024U + 1234U)
+#define BIG_PART_AT (5U * 1024U * 1024U - 100U)
+#define BIG_PART_LEN 300000U
+#define BIG_APPEND 70000U
+
+static uint8_t big_byte(uint32_t at, uint32_t pass) {
+  return (uint8_t)(at * 13U + (at >> 12) * 7U + pass * 101U);
+}
+
+/* which write the byte at `at` came from */
+static uint32_t big_pass(uint32_t at) {
+  if (at >= BIG_SIZE) {
+    return 2U;
+  }
+  return at >= BIG_PART_AT && at < BIG_PART_AT + BIG_PART_LEN ? 1U : 0U;
+}
+
+typedef struct {
+  uint32_t base;    /* the file offset of the source's first byte */
+  uint32_t pass;
+  uint32_t fail_at; /* fail on the block with this offset, 0 = never */
+  uint32_t parts;   /* 1 once the middle and the end are written */
+  int ok;
+} big_io_t;
+
+static int big_source(void *ctx, uint32_t offset, void *dst, uint32_t len) {
+  big_io_t *io = (big_io_t *)ctx;
+  uint8_t *out = (uint8_t *)dst;
+
+  if (io->fail_at != 0U && io->base + offset + len > io->fail_at) {
+    return -1;
+  }
+  for (uint32_t i = 0; i < len; ++i) {
+    out[i] = big_byte(io->base + offset + i, io->pass);
+  }
+  return 0;
+}
+
+static int big_sink(void *ctx, uint32_t offset, const void *src, uint32_t len) {
+  big_io_t *io = (big_io_t *)ctx;
+  const uint8_t *in = (const uint8_t *)src;
+
+  for (uint32_t i = 0; i < len && io->ok; ++i) {
+    uint32_t at = io->base + offset + i;
+
+    if (in[i] != big_byte(at, io->parts ? big_pass(at) : 0U)) {
+      io->ok = 0;
+    }
+  }
+  return 0;
+}
+
+static int big_matches(const char *path, uint32_t size, uint32_t parts) {
+  big_io_t io = {0, 0, 0, parts, 1};
+  gemfs_stat_t stat;
+
+  return gemfs_stat(path, &stat) == GEMFS_OK && stat.size == size &&
+         gemfs_read_part(path, 0, size + 5000U, big_sink, &io) == (int)size &&
+         io.ok;
+}
+
+static int big_write_part(uint32_t at, uint32_t len, uint32_t pass,
+                          uint32_t fail_at) {
+  big_io_t io = {at, pass, fail_at, 0, 1};
+
+  return gemfs_write_part(BIG_FILE, at, len, big_source, &io);
+}
+
+static void selftest_fs_big(void) {
+  gemfs_usage_t before, middle, after;
+  big_io_t whole = {0, 0, 0, 0, 1};
+  big_io_t tail = {BIG_SIZE + BIG_APPEND - 5U, 0, 0, 1, 1};
+  uint32_t size = BIG_SIZE + BIG_APPEND;
+  int ok;
+
+  ok = gemfs_usage(&before) == GEMFS_OK && gemfs_mkdir(BIG_DIR) == GEMFS_OK &&
+       gemfs_write_from(BIG_FILE, BIG_SIZE, big_source, &whole, 0, 0) ==
+           (int)BIG_SIZE;
+  selftest_check(ok && big_matches(BIG_FILE, BIG_SIZE, 0),
+                 "fs: a 9 MB file (double-indirect block, two tables under "
+                 "it) reads back byte for byte");
+  ok = ok && big_write_part(BIG_PART_AT, BIG_PART_LEN, 1, 0) ==
+                 (int)BIG_PART_LEN &&
+       big_write_part(BIG_SIZE, BIG_APPEND, 2, 0) == (int)BIG_APPEND;
+  selftest_check(ok && big_matches(BIG_FILE, size, 1),
+                 "fs: 300 KB written into the middle and 70 KB appended, the "
+                 "rest of the file as it was");
+  ok = ok && gemfs_usage(&middle) == GEMFS_OK &&
+       big_write_part(BIG_PART_AT - 4096U, 600000U, 3, BIG_PART_AT + 8192U) ==
+           GEMFS_ERR_SOURCE &&
+       big_write_part(size + 1U, 10, 3, 0) == GEMFS_ERR_TOOBIG &&
+       gemfs_usage(&after) == GEMFS_OK &&
+       after.free_blocks == middle.free_blocks;
+  selftest_check(ok && big_matches(BIG_FILE, size, 1),
+                 "fs: a part write that fails half way, or past the end, "
+                 "changes nothing and keeps no block");
+  selftest_check(ok && gemfs_read_part(BIG_FILE, size - 5U, 100, big_sink,
+                                       &tail) == 5 &&
+                     tail.ok &&
+                     gemfs_read_part(BIG_FILE, size, 100, big_sink, &tail) ==
+                         0,
+                 "fs: a read at the end of the big file gets the last bytes, "
+                 "past it none");
+  ok = ok && gemfs_copy_user(BIG_FILE, BIG_COPY) == GEMFS_OK;
+  selftest_check(ok && big_matches(BIG_COPY, size, 1),
+                 "fs: a copy of the big file is the same byte for byte");
+  ok = gemfs_delete(BIG_DIR) == GEMFS_OK && gemfs_usage(&after) == GEMFS_OK;
+  selftest_check(ok && after.free_blocks == before.free_blocks &&
+                     after.free_inodes == before.free_inodes,
+                 "fs: deleting the big files gives every block and inode "
+                 "back");
+}
+
 static void selftest_fs_api(void) {
   gemfs_usage_t before, with_dirs, after, now;
   gemfs_stat_t stat;
@@ -1492,6 +1615,7 @@ static void selftest_fs(void) {
   }
   selftest_fs_persist(); /* before FILETEST.ELF writes its files again */
   selftest_fs_api();
+  selftest_fs_big();
   selftest_fs_write_gate();
   selftest_fs_filetest();
   selftest_fs_fallback();

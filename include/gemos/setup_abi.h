@@ -12,7 +12,7 @@
  * many there are.
  * SYS_install (index): makes that disk a GemOS system disk: the boot
  * loader and the kernel from the floppy, a partition table, and a fresh
- * GemFS on the rest of the disk (up to 4 GB). Everything on it is lost.
+ * GemFS on the rest of the disk (up to 128 GiB). Everything on it is lost.
  * The boot area comes from the medium GemOS started from: the install
  * floppy, or INSTALL.IMG on the install CD, which then comes out of its
  * drive. Returns GEMOS_INSTALLED_*; GEMOS_ERR_TOO_BIG for a disk under

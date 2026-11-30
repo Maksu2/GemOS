@@ -44,6 +44,10 @@ enum {
   SYS_restart = 28,
   /* The program's heap: include/gemos/memory_abi.h */
   SYS_memory = 29,
+  /* Parts of files and their size: include/gemos/fs_abi.h */
+  SYS_file_read_at = 30,
+  SYS_file_write_at = 31,
+  SYS_file_info = 32,
 };
 
 /* timeout_ms for SYS_console_wait_event: no timeout */

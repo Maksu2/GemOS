@@ -7,7 +7,7 @@
  * holds it as the file INSTALL.IMG. Installing copies the boot area, from
  * the medium GemOS started from, to the same sectors of the chosen disk,
  * formats GemFS in a partition from sector 8192 to the end of the disk (at
- * most 4 GB), and writes the boot sector with the partition table last: a
+ * most 128 GiB), and writes the boot sector with the partition table last: a
  * disk where the install stopped half way does not look like a GemOS disk.
  * Then the CD comes out of its drive, so the next start is from the disk.
  */
@@ -36,7 +36,7 @@
 #define SECTOR 512U
 #define STAGE2_SECTORS 32U
 #define CHUNK_SECTORS 64U
-#define GEMFS_MAX_SECTORS ((1U << 20) * 8U) /* 4 GB */
+#define GEMFS_MAX_SECTORS ((1U << 25) * 8U) /* 128 GiB: what LBA28 reaches */
 #define INSTALL_FILE "INSTALL.IMG"
 
 extern uint8_t _binary_setup_image_bin_start[];

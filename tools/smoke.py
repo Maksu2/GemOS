@@ -150,7 +150,7 @@ MATRIX = [
     ("disk-128M", ["--expect-unchanged", "boot"],
      [r"\[GFX\] BGA page flipping enabled",
       r"\[BOOT\] Boot drive 0x00000080",
-      r"\[GemFS\] Mounted GemFS v3 on [^\n]*\(partition from sector 8192\)",
+      r"\[GemFS\] Mounted GemFS v4 on [^\n]*\(partition from sector 8192\)",
       r"\[PROC\] Programs on GemFS: 4 seeded, 0 up to date"]),
     ("32M", ["--memory", "32"], [r"\[MEM\] Heap 0x"]),
     # the CPU class of the Toshiba GemOS is meant for: no CMOV, no FXSR
@@ -177,15 +177,15 @@ MATRIX = [
      [r"\[GemFS\] [^\n]*: superblock checksum mismatch, not mounted",
       r"\[GemFS\] No GemFS disk"]),
     ("second-boot", ["--preboot", "--expect-unchanged", "data"],
-     [r"\[GemFS\] Mounted GemFS v3",
+     [r"\[GemFS\] Mounted GemFS v4",
       r"\[PROC\] Programs on GemFS: 0 seeded, 4 up to date"]),
     # every write takes about 80 ms, as on a busy host (CI once took longer
     # than the old ATA timeout to flush a new disk image)
     ("slow-disk", ["--slow-writes", "12"],
-     [r"\[GemFS\] Mounted GemFS v3",
+     [r"\[GemFS\] Mounted GemFS v4",
       r"\[PROC\] Programs on GemFS: 4 seeded, 0 up to date"]),
     # Shutdown cannot turn the machine off: the kernel halts instead
-    ("no-acpi", ["--no-acpi"], [r"\[GemFS\] Mounted GemFS v3"]),
+    ("no-acpi", ["--no-acpi"], [r"\[GemFS\] Mounted GemFS v4"]),
     # a crash left blocks and inodes that nothing uses: a boot that cannot
     # read the whole tree leaves them, the next one frees them
     ("after-crash", ["--preboot", "--leftovers"],
@@ -979,7 +979,7 @@ class Smoke:
         if boot == 2:
             self.check(re.search(r"\[BOOT\] Boot drive 0x00000080", text),
                        "install: the next start comes from the hard disk")
-            self.check(re.search(r"\[GemFS\] Mounted GemFS v3 on [^\n]*\(partition "
+            self.check(re.search(r"\[GemFS\] Mounted GemFS v4 on [^\n]*\(partition "
                                  r"from sector 8192\): 61440 KB", text),
                        "install: GemFS in the partition fills the rest of the "
                        "disk (60 MB)")

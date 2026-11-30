@@ -132,6 +132,23 @@ static inline int32_t gemos_file_write(const char *name, const char *buffer,
                         length);
 }
 
+static inline int32_t gemos_file_read_at(const char *name, uint32_t offset,
+                                         void *buffer, uint32_t length) {
+  return gemos_syscall4(SYS_file_read_at, (uintptr_t)name, offset,
+                        (uintptr_t)buffer, length);
+}
+
+static inline int32_t gemos_file_write_at(const char *name, uint32_t offset,
+                                          const void *buffer, uint32_t length) {
+  return gemos_syscall4(SYS_file_write_at, (uintptr_t)name, offset,
+                        (uintptr_t)buffer, length);
+}
+
+/* gemos_file_info_t is in fs_abi.h */
+static inline int32_t gemos_file_info(const char *name, void *info) {
+  return gemos_syscall2(SYS_file_info, (uintptr_t)name, (uintptr_t)info);
+}
+
 /* The heap (memory_abi.h); programs normally use malloc instead
  * (userland/common/malloc.h). */
 static inline int32_t gemos_memory(uint32_t size, gemos_memory_t *info) {
