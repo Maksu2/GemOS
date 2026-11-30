@@ -5,8 +5,8 @@
  * Bochs use: 0x604 (QEMU's PIIX4 and ICH9 power management, where SeaBIOS
  * puts it) and 0xB004 (Bochs, QEMU before 2.0). Full ACPI (the register
  * from the FADT, SLP_TYP from \_S5 in the DSDT) would also work on real
- * hardware, but the tables usually lie above 32 MB, which the kernel does
- * not map.
+ * hardware; the kernel now maps the RAM the tables usually lie in, near
+ * its top, but does not read them yet.
  */
 
 #ifndef POWER_H

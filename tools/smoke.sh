@@ -16,7 +16,8 @@
 #              (Shutdown halts instead of turning it off), and a disk
 #              after a crash (blocks and inodes that nothing uses: the
 #              kernel frees them at mount, unless it cannot read the
-#              whole tree)
+#              whole tree), and disks with room after GemFS (it grows
+#              into it at mount, and again on a disk made bigger still)
 #   --editor   the text editor with files: type, Esc and the close button
 #              ask about unsaved text, save as, reopen from the File
 #              Explorer, save again, discard, and a refused save over a
@@ -42,7 +43,7 @@
 # Environment:
 #   QEMU           emulator binary (default: qemu-system-i386)
 #   SMOKE_TIMEOUT  hard limit for the QEMU part in seconds
-#                  (default: 600, with --stress 1800, with --matrix 2700)
+#                  (default: 600, with --stress 1800, with --matrix 3600)
 #   SMOKE_OUT      artifacts directory (default: build/smoke, build/stress,
 #                  build/matrix, build/selftest-run, build/editor, build/explorer,
 #                  build/packages, build/install, build/install-cd)
@@ -93,7 +94,7 @@ if [ "$selftest" -eq 1 ]; then
   target=selftest
 elif [ "$matrix" -eq 1 ]; then
   out="${SMOKE_OUT:-$root/build/matrix}"
-  limit="${SMOKE_TIMEOUT:-2700}"
+  limit="${SMOKE_TIMEOUT:-3600}"
 elif [ "$editor" -eq 1 ]; then
   out="${SMOKE_OUT:-$root/build/editor}"
   limit="${SMOKE_TIMEOUT:-600}"

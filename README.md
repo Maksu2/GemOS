@@ -61,7 +61,8 @@ The desktop opened a text file from Explorer and shut down at 13 MiB of guest RA
 
 ### Memory and execution
 
-- heap and page frame pool sized from the E820 map (the kernel uses RAM below 32 MB; it stops with a message if there is too little)
+- heap and page frame pool sized from the E820 map: the kernel maps all the RAM up to 2 GB, gives the heap a quarter of it and programs the rest; it stops with a message if there is too little
+- programs run at 0x80000000 with a 64 KB stack and a heap they grow and shrink with `SYS_memory`: `malloc` for C programs, `alloc` (Box, Vec, String) for Rust ones
 - 32-bit legacy paging with 4 KB pages
 - separate `CR3` per process
 - shared supervisor-only kernel mapping as the transition model
@@ -89,7 +90,7 @@ The desktop opened a text file from Explorer and shut down at 13 MiB of guest RA
 - ATA PIO with IDENTIFY, timeouts and error checks; without a data disk the system runs without a file system
 - ATAPI CD drives (PIO, read only, eject) and ISO 9660: GemOS installs from its CD, and Version Manager reads packages from any CD
 - PCI and USB sticks on an OHCI controller (read only, Bulk-Only mass storage) with FAT12/16/32: updates and apps from a stick made on a Mac, Windows or Linux
-- GemFS v3 in the partition of the system disk (or on a whole disk): a superblock with a checksum, a block bitmap, inodes and directories, files up to about 4 MB. The kernel mounts only a disk with a valid superblock, never formats one and never writes to a disk it has not mounted; `tools/mkgemfs` makes and inspects disks on the host
+- GemFS v4 in the partition of the system disk (or on a whole disk), up to 128 GiB: a superblock with a checksum, a block bitmap, inodes and directories, files up to 2 GB read and written whole or a part at a time. A file system with room after it on its disk grows into it at mount. The kernel mounts only a disk with a valid superblock (v3 disks of GemOS 0.3 too), formats only in GemOS Setup and never writes to a disk it has not mounted; `tools/mkgemfs` makes and inspects disks on the host
 - writes are ordered so that a crash keeps every file whole: at worst it leaves blocks and inodes that nothing uses, and the next mount frees them
 
 ### Userland transition
@@ -197,7 +198,10 @@ tools/smoke.sh --install-cd # the same from the install CD on a Toshiba-like PC 
 tools/smoke.sh --stress   # 25 cycles of opening, typing into and closing them
 tools/smoke.sh --matrix   # smoke test on 32/64/256 MB, no GemFS partition, 4 MB VRAM,
                           # partitions without GemFS that must stay unchanged, a second boot,
-                          # a slow disk, a machine without ACPI, a disk after a crash
+                          # a slow disk, a machine without ACPI, a disk after a crash,
+                          # a disk with room after GemFS (it grows into it, twice)
+tools/smoke.py --upgrade-from OLD/build/gemos.img  # an older GemOS updates itself from
+                          # a USB stick to this build; the smoke test runs on the result
 tools/smoke.sh --selftest # kernel self-test image: heap, ELF loader, GemFS, FPU, every ring 3
                           # exception; boots twice on the same disks
 make run          # QEMU window with build/disk.img, which keeps its files between runs
@@ -225,7 +229,7 @@ python3 tools/test_qemu_package.py
 
 Actions packages the boot image from the smoke and editor job. The launchers run on macOS arm64, Windows x64 and Linux runners, with a second boot that checks the system disk. Linux also installs GemOS from the packaged install CD. Green **PR checks** publishes the tested packages as a run artifact. Pushing a `v` tag also publishes the assets as a GitHub prerelease after the checks pass.
 
-`make selftest` builds `build/selftest/gemos.img`, a kernel with `kernel/selftest.c`: it checks that heap corruption is detected, that broken ELF files are rejected, that every exception a ring 3 program can raise ends only that program and that each task keeps its FPU state. It exercises GemFS (directories, a 100 KB file, replacing, a failed write, errors, recursive delete) and runs `FILETEST.ELF`, an 83 KB program started from GemFS that writes and reads files through the syscalls and must be refused when it tries to overwrite `UTERM.ELF`. With disk writes slowed down, `LONGIO.ELF` checks long file syscalls: the clock, other tasks and the GUI loop go on during one, three processes share two files without seeing half of a write, and a process killed half way through a write leaves the file as it was. The harness boots it twice on the same disks, so the second boot checks what the first one wrote. Last, it overflows its own kernel stack on purpose to show the guard page at work.
+`make selftest` builds `build/selftest/gemos.img`, a kernel with `kernel/selftest.c`: it checks that heap corruption is detected, that broken ELF files are rejected, that every exception a ring 3 program can raise ends only that program and that each task keeps its FPU state. `MEMTEST.ELF` grows and shrinks its heap, uses `malloc`, `realloc`, `aligned_alloc` and `calloc`, takes all the RAM it can get and gives it back. It exercises GemFS (directories, a 100 KB file, a 9 MB file written whole and in parts, replacing, a failed write, errors, recursive delete) and runs `FILETEST.ELF`, an 83 KB program started from GemFS that writes and reads files through the syscalls and must be refused when it tries to overwrite `UTERM.ELF`. With disk writes slowed down, `LONGIO.ELF` checks long file syscalls: the clock, other tasks and the GUI loop go on during one, three processes share two files without seeing half of a write, and a process killed half way through a write leaves the file as it was. The harness boots it twice on the same disks, so the second boot checks what the first one wrote. Last, it overflows its own kernel stack on purpose to show the guard page at work.
 
 Run under GDB:
 

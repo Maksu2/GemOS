@@ -157,7 +157,9 @@ MATRIX = [
     ("pentium", ["--cpu", "pentium"],
      [r"\[FPU\] Per-task state with FNSAVE"]),
     ("64M", ["--memory", "64"], [r"\[MEM\] Heap 0x"]),
-    ("256M", ["--memory", "256"], [r"not used above 32 MB"]),
+    # the kernel maps all the RAM and programs get it: no "not used above"
+    ("256M", ["--memory", "256"],
+     [r"\[PAGING\] Kernel map of RAM: 0-0x10000000"]),
     ("no-data-disk", ["--no-data-disk", "--expect-unchanged", "data"],
      [r"\[GemFS\] [^\n]*: no GemFS partition, not mounted",
       r"\[GemFS\] No GemFS disk", r"No file system: programs run"]),
@@ -190,6 +192,15 @@ MATRIX = [
     # read the whole tree leaves them, the next one frees them
     ("after-crash", ["--preboot", "--leftovers"],
      [r"\[PROC\] Programs on GemFS: 0 seeded, 4 up to date"]),
+    # a disk with room after GemFS (installed by an older GemOS, or moved
+    # to a bigger disk): the file system grows into it at mount, past what
+    # its first bitmap covers (128 MB), then again past 4 GB (more than
+    # GemFS v3 could be), with its extra bitmap moved to the new room
+    ("grow", ["--disk-size", "300"],
+     [r"\[GemFS\] Grew from 12 MB to 296 MB"]),
+    ("grow-twice", ["--preboot", "--disk-size", "300,6000"],
+     [r"\[GemFS\] Mounted GemFS v4 [^\n]*: 303104 KB",
+      r"\[GemFS\] Grew from 296 MB to 5996 MB"]),
 ]
 
 # Topbar menus (kernel/gui/topbar/topbar.c): "GemOS" at x 10..80, "Apps" at
@@ -354,6 +365,7 @@ MKGPK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mkgpk")
 MKFLOPPY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mkfloppy")
 MKISO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mkiso")
 MKSTICK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mkstick")
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CD_DRIVE = "file=%s,if=ide,index=2,media=cdrom,format=raw"  # secondary master
 
 
@@ -475,11 +487,13 @@ FILETEST_TABLE = bytes((((i >> 8) ^ (i * 13 + 5)) & 0xFF)
                        for i in range(81920))
 
 # --leftovers: files that must come out of the test as they went in, the
-# second one with an indirect block (15 blocks of 4 KB), and what a crash
-# left besides them (see add_leftovers).
+# second one with an indirect block (15 blocks of 4 KB), the third with the
+# double-indirect block (1100 blocks), and what a crash left besides them
+# (see add_leftovers).
 KEPT_SMALL = "/kept/small.txt"
 KEPT_BIG = "/kept/big.bin"
-LEFTOVERS_RECLAIMED = ("[GemFS] Reclaimed 21 blocks and 4 inodes that no "
+KEPT_HUGE = "/kept/huge.bin"
+LEFTOVERS_RECLAIMED = ("[GemFS] Reclaimed 1064 blocks and 5 inodes that no "
                        "file or directory used")
 
 
@@ -493,9 +507,18 @@ def random_bytes(size, seed):
     return random.Random(seed).randbytes(size)
 
 
+# --upgrade-from: files on the old system's disk that the update must
+# keep, all of a size a GemFS v3 disk holds (the photo: 768 blocks)
+def upgrade_files():
+    return {"/Home/kept/small.txt": b"Written before the update.\n",
+            "/Home/kept/big.bin": random_bytes(60 * 1024, 0x4B45),
+            "/Home/kept/photo.bin": random_bytes(3 * 1024 * 1024, 0x5048)}
+
+
 def kept_files():
     return {KEPT_SMALL: b"Kept through a crash and the boot after it.\n",
-            KEPT_BIG: random_bytes(60 * 1024, 0x4B45)}
+            KEPT_BIG: random_bytes(60 * 1024, 0x4B45),
+            KEPT_HUGE: random_bytes(1100 * 4096, 0x4855)}
 
 
 def load_mkgemfs():
@@ -514,7 +537,9 @@ def add_leftovers(path):
     blocks and 4 inodes: 3 blocks of a write that never got to its inode,
     and three deletes that stopped once the entry was gone: /lost.txt (2
     blocks), /lostdir with a file in it (2 blocks) and /lostbig.bin (13
-    blocks and its indirect block). Returns the inode of KEPT_BIG."""
+    blocks and its indirect block); and 1043 blocks and an inode more:
+    /losthuge.bin, 1040 blocks with the indirect block, the double-indirect
+    block and one table under it. Returns the inode of KEPT_BIG."""
     gemfs = load_mkgemfs()
     fs = gemfs.GemFS(path, writable=True)
     try:
@@ -528,7 +553,8 @@ def add_leftovers(path):
         fs.mkdir("/lostdir")
         fs.put("/lostdir/inner.txt", b"In a directory nothing leads to.\n")
         fs.put("/lostbig.bin", random_bytes(13 * gemfs.BLOCK, 2))
-        for name in ("/lost.txt", "/lostdir", "/lostbig.bin"):
+        fs.put("/losthuge.bin", random_bytes(1040 * gemfs.BLOCK, 3))
+        for name in ("/lost.txt", "/lostdir", "/lostbig.bin", "/losthuge.bin"):
             fs.remove_entry(gemfs.ROOT, fs.resolve(name))
         return fs.resolve(KEPT_BIG)
     finally:
@@ -866,7 +892,8 @@ class Smoke:
         os.makedirs(self.out)
         self.disks["boot"] = os.path.join(self.out,
                                           os.path.basename(self.args.image))
-        shutil.copyfile(self.args.image, self.disks["boot"])
+        shutil.copyfile(self.args.upgrade_from or self.args.image,
+                        self.disks["boot"])
         if getattr(self.args, "install", False):
             # the image is the install floppy; the disk starts empty
             self.disks["data"] = os.path.join(self.out, "target.img")
@@ -882,8 +909,11 @@ class Smoke:
             prepare_system_disk(self.disks["boot"], self.args.data_disk,
                                 self.args.no_data_disk)
             self.disks["data"] = self.disks["boot"]
+            self.resize_disk(0)
         if getattr(self.args, "packages", False):
             self.prepare_packages()
+        if self.args.upgrade_from:
+            self.prepare_upgrade()
         if self.args.selftest:
             # a disk without GemFS: the ATA driver must refuse to write it
             self.disks["spare"] = os.path.join(self.out, "spare.img")
@@ -933,6 +963,61 @@ class Smoke:
         self.test_kernel = package[128 + 64:]  # one file, right after the table
         with open(program, "rb") as f:
             self.hello_program = f.read()
+
+    def prepare_upgrade(self):
+        """--upgrade-from: the old system's disk gets files of its user, and
+        the USB stick the GEMOS.GPK of this build, as the user copies it
+        from the release."""
+        disk = self.disks["data"]
+        for name, data in upgrade_files().items():
+            host = os.path.join(self.out, os.path.basename(name))
+            with open(host, "wb") as f:
+                f.write(data)
+            if name == "/Home/kept/small.txt":
+                # the old kernel makes /Home at its first mount, if missing
+                mkgemfs("mkdir", disk, "/Home")
+                mkgemfs("mkdir", disk, "/Home/kept")
+            result = mkgemfs("put", disk, host, name)
+            if result.returncode:
+                raise SmokeError(result.stderr.decode(errors="replace").strip())
+        package = os.path.join(os.path.dirname(self.args.image), "GEMOS.GPK")
+        self.disks["stick"] = os.path.join(self.out, "stick.img")
+        result = subprocess.run([sys.executable, MKSTICK, self.disks["stick"],
+                                 package], capture_output=True)
+        if result.returncode:
+            raise SmokeError(result.stderr.decode(errors="replace").strip())
+        with open(os.path.join(ROOT_DIR, "VERSION")) as f:
+            self.new_version = f.read().strip()
+
+    def upgrade(self):
+        """The old system installs this build's GEMOS.GPK from the stick."""
+        line = self.open_versions("old system")
+        text = self.log_text()
+        self.check("[VERSIONS] USB: 1 package(s), 1 to install" in text,
+                   "upgrade: the old Version Manager offers GemOS %s from "
+                   "the USB stick" % self.new_version, line)
+        self.versions_key(
+            "ret", r"\[PKG\] Installed GemOS %s: \d+ bytes of kernel"
+            % re.escape(self.new_version),
+            "upgrade: Enter installs it into the boot area")
+
+    def check_upgraded(self):
+        """The second boot: the new kernel on the old disk."""
+        text = self.log_text()
+        self.check(re.search(r"\[BOOT\] GemOS %s\r?\n"
+                             % re.escape(self.new_version), text),
+                   "upgrade: the next start runs GemOS %s" % self.new_version)
+        self.check("[GemFS] Mounted GemFS v3" in text,
+                   "upgrade: the GemFS v3 disk of the old system mounts as it is")
+        self.check(re.search(r"\[PROC\] Programs on GemFS: 4 seeded", text),
+                   "upgrade: the programs on GemFS are replaced with the new "
+                   "ones (built for the new user space)")
+
+    def check_upgrade_files(self):
+        for path, data in upgrade_files().items():
+            result = mkgemfs("cat", self.disks["data"], path)
+            self.check(result.returncode == 0 and result.stdout == data,
+                       "upgrade: %s is as it was before the update" % path)
 
     def prepare_explorer_directory(self):
         disk = self.disks.get("data")
@@ -1137,6 +1222,16 @@ class Smoke:
                        else "sha256 %s before, %s after"
                        % (self.hashes[name][:16], after[:16]))
 
+    def resize_disk(self, step):
+        """--disk-size: the system disk grows to its step-th size (the
+        first before any boot, the second after --preboot), with zeros: the
+        room GemFS grows into at mount."""
+        sizes = [int(size) for size in self.args.disk_size.split(",")] \
+            if self.args.disk_size else []
+        if step < len(sizes):
+            with open(self.disks["boot"], "r+b") as f:
+                f.truncate(sizes[step] * 1024 * 1024)
+
     def preboot(self):
         """Boot once on the new disks until the kernel has put its programs
         on GemFS, then shut down: the test runs on the second boot."""
@@ -1150,6 +1245,7 @@ class Smoke:
         finally:
             self.stop_qemu()
         self.check_gemfs("after the first boot")
+        self.resize_disk(1)
 
     def crash_leftovers(self):
         """Leave on the data disk what a crash can leave, and make the
@@ -3231,13 +3327,14 @@ class Smoke:
             self.crash_leftovers()
         self.snapshot_disks()
         boots = 2 if self.args.selftest or self.args.explorer or \
-            self.args.packages or self.args.install else 1
+            self.args.packages or self.args.install or \
+            self.args.upgrade_from else 1
         reboot_hash = None
         for boot in range(1, boots + 1):
             if boot == 2:
                 if self.args.install:
                     self.check_gemfs("after installing")
-                elif self.args.packages:
+                elif self.args.packages or self.args.upgrade_from:
                     self.check_gemfs("before restarting")
                 elif self.args.explorer:
                     self.check_gemfs("before restarting")
@@ -3251,6 +3348,8 @@ class Smoke:
             self.check_packages()
         if self.args.install:
             self.check_install()
+        if self.args.upgrade_from:
+            self.check_upgrade_files()
         if self.args.explorer:
             self.check_explorer_names()
             self.check(sha256(self.disks["data"]) == reboot_hash,
@@ -3265,9 +3364,12 @@ class Smoke:
                 return False
             if not (self.args.install and boot == 1):
                 self.desktop()  # GemOS Setup covers it at once
+            old_system = self.args.upgrade_from and boot == 1
+            if self.args.upgrade_from and boot == 2:
+                self.check_upgraded()
             if not (self.args.selftest or self.args.stress or
                     self.args.editor or self.args.explorer or
-                    self.args.packages or self.args.install):
+                    self.args.packages or self.args.install or old_system):
                 self.cursor_frames()
                 self.clock()
                 self.menu_hover_frames()
@@ -3288,6 +3390,8 @@ class Smoke:
                 self.packages(boot)
             elif self.args.install:
                 self.install(boot)
+            elif old_system:
+                self.upgrade()
             else:
                 for name, menu, item, updates_itself in APPS:
                     self.run_app(name, menu, item, updates_itself)
@@ -3347,8 +3451,16 @@ def main():
     parser.add_argument("--packages", action="store_true",
                         help="install packages from a floppy with Version "
                         "Manager, then restart")
+    parser.add_argument("--upgrade-from", metavar="IMAGE",
+                        help="a system disk of an older GemOS (make all in "
+                        "its checkout): it installs this build's GEMOS.GPK "
+                        "from a USB stick, then the smoke test runs on the "
+                        "updated disk")
     parser.add_argument("--preboot", action="store_true",
                         help="boot once on the new disks before the test")
+    parser.add_argument("--disk-size", metavar="MB[,MB]",
+                        help="the system disk grows to this size before the "
+                        "first boot (and to the second one after --preboot)")
     parser.add_argument("--leftovers", action="store_true",
                         help="after --preboot, leave on the data disk what "
                         "a crash can leave; the kernel must free it")

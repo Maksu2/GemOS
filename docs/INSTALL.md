@@ -45,8 +45,10 @@ list.
      header,
    - writes stage 2 and the kernel to sectors 1… of the disk,
    - formats GemFS in partition 1 from sector 8192 to the end of the disk,
-     at most 4 GB (`gemfs_format`, the same layout as `tools/mkgemfs
-     format`; the only place the kernel formats),
+     at most 128 GiB (`gemfs_format`, GemFS v4, the same layout as
+     `tools/mkgemfs format`; the only place the kernel formats). A disk
+     installed by GemOS 0.3 (GemFS at most 4 GB) grows into the rest at
+     the first start of a newer GemOS ([GEMFS.md](GEMFS.md), Growing),
    - writes the boot sector with stage 1 and the partition table last, so
      a disk where the install stopped does not look like a GemOS disk,
    - after an install from the CD, opens the CD drive (`[SETUP] Ejected

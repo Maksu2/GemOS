@@ -15,7 +15,7 @@ jobs:
   build-and-smoke:
     name: make all + QEMU smoke test
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
 
@@ -73,6 +73,21 @@ jobs:
         shell: bash
         run: tools/smoke.sh --no-build --install-cd 2>&1 | tee build/ci/install-cd.log
 
+      # GemOS 0.3.0, built from its commit, installs this build's
+      # GEMOS.GPK from a USB stick, as a real machine updates; then the
+      # smoke test runs on the updated disk and the user's files are
+      # checked
+      - name: Update from GemOS 0.3.0 test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        run: |
+          git fetch --no-tags --depth 1 origin cbf343d02173e32827db440e6e5d4c47302143a7
+          git worktree add build/ci/base FETCH_HEAD
+          make -C build/ci/base -j"$(nproc)" all > build/ci/base-build.log 2>&1
+          python3 tools/smoke.py --image build/gemos.img \
+            --upgrade-from build/ci/base/build/gemos.img --out build/upgrade \
+            2>&1 | tee build/ci/upgrade.log
+
       - name: Preserve the tested boot image
         uses: actions/upload-artifact@v4
         with:
@@ -108,6 +123,9 @@ jobs:
             build/install-cd/*.png
             build/install-cd/*.log
             build/install-cd/*.txt
+            build/upgrade/*.png
+            build/upgrade/*.log
+            build/upgrade/*.txt
           if-no-files-found: ignore
 
   qemu-packages:
@@ -314,7 +332,7 @@ jobs:
   matrix:
     name: make all + QEMU boot matrix
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
 
