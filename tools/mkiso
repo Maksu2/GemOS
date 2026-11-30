@@ -270,7 +270,9 @@ def main():
     parser.add_argument("--boot", type=Path,
                         help="the 1.44 MB install floppy, started by the BIOS")
     parser.add_argument("--label", default="GEMOS")
-    args = parser.parse_args()
+    # files may come before and after the options (Python 3.12's
+    # parse_args leaves the ones after an option unrecognized)
+    args = parser.parse_intermixed_args()
     if not re.fullmatch(r"[A-Z0-9_]{1,32}", args.label):
         parser.error("the label is up to 32 capitals, digits and _")
     try:

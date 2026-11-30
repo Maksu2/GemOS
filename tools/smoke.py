@@ -862,6 +862,11 @@ class Pointer:
 
 class Smoke:
     def __init__(self, args):
+        # tools/test_rust_userland.py and tools/test_qemu_package.py build
+        # their own arguments without the options added since
+        for name in ("upgrade_from", "disk_size"):
+            if not hasattr(args, name):
+                setattr(args, name, None)
         self.args = args
         self.out = os.path.abspath(args.out)
         self.results = []

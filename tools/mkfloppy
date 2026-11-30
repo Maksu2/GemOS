@@ -148,7 +148,9 @@ def main():
     parser.add_argument("files", nargs="+")
     parser.add_argument("--label", default="")
     parser.add_argument("--force", action="store_true")
-    args = parser.parse_args()
+    # files may come before and after the options (Python 3.12's
+    # parse_args leaves the ones after an option unrecognized)
+    args = parser.parse_intermixed_args()
     try:
         make(args.image, args.files, args.label, args.force)
     except (FloppyError, OSError) as exc:

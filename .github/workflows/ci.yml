@@ -83,7 +83,9 @@ jobs:
         run: |
           git fetch --no-tags --depth 1 origin cbf343d02173e32827db440e6e5d4c47302143a7
           git worktree add build/ci/base FETCH_HEAD
-          make -C build/ci/base -j"$(nproc)" all > build/ci/base-build.log 2>&1
+          # only the system disk: 0.3.0's make all also builds its CD,
+          # which needs Python 3.13 (tools/mkiso's arguments)
+          make -C build/ci/base -j"$(nproc)" build/gemos.img > build/ci/base-build.log 2>&1
           python3 tools/smoke.py --image build/gemos.img \
             --upgrade-from build/ci/base/build/gemos.img --out build/upgrade \
             2>&1 | tee build/ci/upgrade.log
