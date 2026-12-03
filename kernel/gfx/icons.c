@@ -325,6 +325,7 @@ const icon_t icon_system = {0, 0, 0};
 const icon_t icon_setup = {0, 0, 0};
 const icon_t icon_disk = {0, 0, 0};
 const icon_t icon_cd = {0, 0, 0};
+const icon_t icon_paint = {0, 0, 0};
 const icon_t icon_usb = {0, 0, 0};
 
 /* A hard disk seen from the front: case, a slot and the activity light */
@@ -348,6 +349,12 @@ void icon_draw_outline(gfx_context_t *ctx, int x, int y, const icon_t *icon,
                        uint32_t ink) {
   if (icon == &icon_disk) {
     outline_disk(ctx, x, y, 4, ink);
+  } else if (icon == &icon_paint) {
+    gfx_draw_rect(ctx, x + 1, y + 2, 14, 11, ink);
+    gfx_draw_line(ctx, x + 3, y + 10, x + 6, y + 7, ink);
+    gfx_draw_line(ctx, x + 6, y + 7, x + 8, y + 9, ink);
+    gfx_draw_line(ctx, x + 8, y + 9, x + 12, y + 5, ink);
+    gfx_fill_rect(ctx, x + 4, y + 4, 2, 2, ink);
   } else if (icon == &icon_usb) {
     /* a stick standing up: the plug with its two holes, then the body */
     gfx_draw_rect(ctx, x + 5, y + 1, 6, 4, ink);

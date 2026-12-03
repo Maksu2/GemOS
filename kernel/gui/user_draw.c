@@ -17,6 +17,7 @@ const icon_t *user_draw_icon(uint32_t id) {
   case GEMOS_ICON_SETUP: return &icon_setup;
   case GEMOS_ICON_DISK: return &icon_disk;
   case GEMOS_ICON_CD: return &icon_cd;
+  case GEMOS_ICON_PAINT: return &icon_paint;
   case GEMOS_ICON_USB: return &icon_usb;
   default: return 0;
   }

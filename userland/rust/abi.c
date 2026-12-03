@@ -1,4 +1,5 @@
 #include <gemos/user_api.h>
+#include <gemos/canvas.h>
 #include <gemos/fs_abi.h>
 #include <gemos/package_abi.h>
 #include <gemos/setup_abi.h>
@@ -17,6 +18,19 @@ _Static_assert(GEMOS_CONSOLE_EVENT_KEY == 1 &&
                GEMOS_CONSOLE_EVENT_CLOSE_REQUEST == 2 &&
                GEMOS_WAIT_FOREVER == 0xFFFFFFFFU && GEMOS_ERR_INVAL == -1,
                "Update the Rust ABI constants");
+
+_Static_assert(sizeof(gemos_surface_t) == 16 && sizeof(gemos_point_t) == 8 &&
+                   sizeof(gemos_canvas_rect_t) == 16 && GEMOS_CANVAS_KEY_UP == 10 &&
+                   GEMOS_CANVAS_MAX_WIDTH == 1024 && GEMOS_CANVAS_MAX_HEIGHT == 768 &&
+                   GEMOS_ICON_PAINT == 13 && GEMOS_CANVAS_FIXED_WINDOW == 0x80000000U,
+               "Update the Rust canvas ABI");
+
+int32_t gemos_rust_canvas_open(const char *title, uint32_t width,
+                               uint32_t height, uint32_t flags) {
+  return gemos_canvas_open(title, width, height, flags);
+}
+
+uint32_t gemos_rust_ticks_ms(void) { return (uint32_t)gemos_ticks_ms(); }
 
 const uint32_t gemos_rust_key_escape = GEMOS_KEY_ESC;
 

@@ -134,7 +134,7 @@ KERNEL_C_SOURCES := kernel/kernel.c kernel/console.c kernel/gdt.c kernel/idt.c \
                     apps/about/uabout_launcher.c \
                     apps/terminal/terminal.c apps/terminal/uterm_launcher.c \
                     apps/textedit/utextedit_launcher.c \
-                    apps/explorer/explorer.c apps/versions/versions.c \
+                    apps/explorer/explorer.c apps/versions/versions.c apps/paint/paint.c \
                     kernel/fs/gemfs.c kernel/fs/crc32.c kernel/fs/fat12.c \
                     kernel/fs/iso9660.c kernel/fs/fat.c \
                     kernel/pkg/package.c kernel/setup/setup.c \
@@ -190,6 +190,8 @@ KERNEL_OBJS := $(call obj,$(KERNEL_ASM_SOURCES) $(KERNEL_C_SOURCES) \
 USER_CRT0_OBJ := $(call obj,$(USER_CRT0_SOURCE))
 RUST_ABI_OBJ := $(call obj,$(RUST_DIR)/abi.c)
 USER_MALLOC_OBJ := $(call obj,$(USERLAND_DIR)/common/malloc.c)
+CANVAS_OBJS := $(call obj,$(USERLAND_DIR)/canvas/draw.c)
+PAINT_OBJS := $(call obj,$(USERLAND_DIR)/paint/main.c $(USERLAND_DIR)/canvas/bmp.c)
 USRSMOKE_OBJ := $(call obj,$(USRSMOKE_SOURCE))
 UTERM_OBJS := $(call obj,$(UTERM_SOURCES))
 ABOUT_OBJS := $(call obj,$(ABOUT_SOURCES))
@@ -205,7 +207,7 @@ SELFTEST_USER_OBJS := $(call obj,$(USERLAND_DIR)/selftest/faults.S \
                       $(call obj,$(USERLAND_DIR)/selftest/memtest.c \
                                  $(USERLAND_DIR)/common/malloc.c)
 USER_OBJS := $(USER_CRT0_OBJ) $(USRSMOKE_OBJ) $(UTERM_OBJS) $(ABOUT_OBJS) \
-             $(UTEXTEDIT_OBJS)
+             $(UTEXTEDIT_OBJS) $(CANVAS_OBJS) $(PAINT_OBJS)
 ifeq ($(SELFTEST),1)
     USER_OBJS += $(SELFTEST_USER_OBJS)
 endif
@@ -220,7 +222,8 @@ USER_BLOBS := $(OBJ_DIR)/blobs/usrsmoke.elf.o \
               $(OBJ_DIR)/blobs/explorer_image.bin.o \
               $(OBJ_DIR)/blobs/versions_image.bin.o \
               $(OBJ_DIR)/blobs/setup_image.bin.o \
-              $(OBJ_DIR)/blobs/utextedit_image.bin.o
+              $(OBJ_DIR)/blobs/utextedit_image.bin.o \
+              $(OBJ_DIR)/blobs/paint_image.bin.o
 ifeq ($(SELFTEST),1)
     USER_BLOBS += $(OBJ_DIR)/blobs/faults.elf.o $(OBJ_DIR)/blobs/fpucheck.elf.o \
                   $(OBJ_DIR)/blobs/filetest.elf.o $(OBJ_DIR)/blobs/longio.elf.o \
@@ -295,7 +298,10 @@ $(BUILD_DIR)/about.elf: $(USER_CRT0_OBJ) $(ABOUT_OBJS) $(USER_LDSCRIPT)
 $(BUILD_DIR)/utextedit.elf: $(USER_CRT0_OBJ) $(UTEXTEDIT_OBJS) $(USER_LDSCRIPT)
 	$(link-user)
 
-$(RUST_SDK): $(RUST_DIR)/gemos.rs $(RUST_DIR)/window.rs $(RUST_DIR)/fs.rs \
+$(BUILD_DIR)/paint.elf: $(USER_CRT0_OBJ) $(PAINT_OBJS) $(CANVAS_OBJS) $(USER_MALLOC_OBJ) $(call obj,lib/string.c) $(USER_LDSCRIPT)
+	$(link-user)
+
+$(RUST_SDK): $(RUST_DIR)/gemos.rs $(RUST_DIR)/window.rs $(RUST_DIR)/fs.rs $(RUST_DIR)/canvas.rs \
              $(RUST_DIR)/package.rs $(RUST_DIR)/setup.rs $(RUST_DIR)/memory.rs \
              Makefile
 	@mkdir -p $(@D)
@@ -321,10 +327,16 @@ define link-rust
 	  $(filter %.o %.a,$^) -o $@
 endef
 
-RUST_RUNTIME := $(USER_CRT0_OBJ) $(RUST_ABI_OBJ) $(USER_MALLOC_OBJ) \
+RUST_RUNTIME := $(USER_CRT0_OBJ) $(RUST_ABI_OBJ) $(USER_MALLOC_OBJ) $(CANVAS_OBJS) \
                 $(call obj,lib/string.c)
 
 $(RUST_DEMO): $(RUST_RUNTIME) $(RUST_DEMO_LIB) $(USER_LDSCRIPT)
+	$(link-rust)
+
+$(RUST_BUILD_DIR)/libcanvasprobe.a: $(USERLAND_DIR)/selftest/canvas_probe.rs $(RUST_SDK) Makefile
+	$(RUSTC) $(GEMOS_RUSTFLAGS) --crate-name canvasprobe --crate-type staticlib --extern gemos=$(RUST_SDK) $< -o $@
+
+$(BUILD_DIR)/canvasprobe.elf: $(RUST_RUNTIME) $(call obj,$(USERLAND_DIR)/selftest/canvas_abi_probe.c) $(RUST_BUILD_DIR)/libcanvasprobe.a $(USER_LDSCRIPT)
 	$(link-rust)
 
 $(BUILD_DIR)/explorer.elf: $(RUST_RUNTIME) $(RUST_EXPLORER_LIB) $(USER_LDSCRIPT)
@@ -542,7 +554,7 @@ debug: $(DISK_IMAGE)
 # no CMOV, FCMOV, FCOMI or long NOPs (tools/check-i586)
 check-cpu: $(KERNEL_ELF) $(BUILD_DIR)/usrsmoke.elf $(BUILD_DIR)/uterm.elf \
            $(BUILD_DIR)/about.elf $(BUILD_DIR)/utextedit.elf \
-           $(BUILD_DIR)/explorer.elf $(BUILD_DIR)/versions.elf $(BUILD_DIR)/setup.elf
+           $(BUILD_DIR)/explorer.elf $(BUILD_DIR)/versions.elf $(BUILD_DIR)/setup.elf $(BUILD_DIR)/paint.elf
 	tools/check-i586 $^
 
 # Self-test image: the same build with SELFTEST=1 in build/selftest/

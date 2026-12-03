@@ -48,6 +48,9 @@ enum {
   SYS_file_read_at = 30,
   SYS_file_write_at = 31,
   SYS_file_info = 32,
+  SYS_canvas_open = 33,
+  SYS_canvas_present = 34,
+  SYS_canvas_text = 35,
 };
 
 /* timeout_ms for SYS_console_wait_event: no timeout */

@@ -24,6 +24,7 @@ extern const icon_t icon_system;
 extern const icon_t icon_setup; /* GemOS Setup: an arrow down into a disk */
 extern const icon_t icon_disk;  /* a hard disk */
 extern const icon_t icon_cd;
+extern const icon_t icon_paint;
 extern const icon_t icon_usb; /* a USB stick */
 
 /* File explorer */

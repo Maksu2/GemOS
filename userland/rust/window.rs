@@ -25,7 +25,7 @@ pub enum Key {
 }
 
 impl Key {
-    fn from_character(character: u32) -> Self {
+    pub(crate) fn from_character(character: u32) -> Self {
         const MAPPED: [Key; 13] = [
             Key::Backspace, Key::Enter, Key::Escape, Key::Up, Key::Down, Key::Left,
             Key::Right, Key::Home, Key::End, Key::PageUp, Key::PageDown, Key::F2,
@@ -94,6 +94,7 @@ pub enum Icon {
     Disk = 10,
     Cd = 11,
     Usb = 12,
+    Paint = 13,
 }
 
 #[repr(C)]

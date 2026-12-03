@@ -9,6 +9,7 @@
 #include "process.h"
 #include "scheduler.h"
 #include "../apps/textedit/utextedit_launcher.h"
+#include "../apps/paint/paint.h"
 
 #include "../drivers/pit.h"
 #include "../drivers/serial.h"
@@ -500,6 +501,49 @@ static int syscall_window_open(const char *title_ptr, uint32_t width,
   return console_open_window(scheduler_get_current_pid(), title, width, height, icon);
 }
 
+static int syscall_canvas_open(const char *title_ptr, uint32_t width,
+                               uint32_t height, uint32_t flags) {
+  char title[GEMOS_CONSOLE_MAX_TITLE + 1];
+  if (!copy_user_string(title, title_ptr, sizeof(title))) return GEMOS_ERR_FAULT;
+  return console_open_canvas(scheduler_get_current_pid(), title, width, height, flags);
+}
+
+static int syscall_canvas_present(int handle, const void *pointer) {
+  gemos_canvas_update_t update;
+  if (!copy_from_user(&update, pointer, sizeof(update))) return GEMOS_ERR_FAULT;
+  return console_present_canvas(scheduler_get_current_pid(), handle, &update);
+}
+
+static int syscall_canvas_text(const void *pointer) {
+  gemos_canvas_text_t request;
+  char text[GEMOS_DRAW_TEXT_BYTES];
+  if (!copy_from_user(&request, pointer, sizeof(request))) return GEMOS_ERR_FAULT;
+  if (!request.width || request.width > GEMOS_CANVAS_MAX_WIDTH ||
+      !request.height || request.height > GEMOS_CANVAS_MAX_HEIGHT ||
+      request.stride < request.width || request.stride > GEMOS_CANVAS_MAX_WIDTH ||
+      request.x < -2048 || request.x > 2048 || request.y < -2048 || request.y > 2048 ||
+      request.size < 10 || request.size > 24 || request.color > 0xffffffU)
+    return GEMOS_ERR_INVAL;
+  process_t *process = syscall_current_process();
+  size_t span = ((request.height - 1U) * request.stride + request.width) * 4U;
+  if (!process || !request.pixels ||
+      !paging_is_user_range_mapped(process->as.page_directory,
+                                   (uintptr_t)request.pixels, span, 1) ||
+      !copy_user_string(text, request.text, sizeof(text))) return GEMOS_ERR_FAULT;
+
+  gfx_context_t ctx;
+  gfx_init_context(&ctx, request.pixels, request.width, request.height,
+                   request.stride * 4U, 32);
+  static fpu_state_t process_fpu;
+  static fpu_state_t clean_fpu;
+  fpu_save(&process_fpu);
+  fpu_init_state(&clean_fpu);
+  fpu_restore(&clean_fpu);
+  font_draw_pixels(&ctx, request.x, request.y, text, (int)request.size, request.color);
+  fpu_restore(&process_fpu);
+  return GEMOS_OK;
+}
+
 static int syscall_window_present(int handle, const void *commands, uint32_t count) {
   if (count > GEMOS_DRAW_LIMIT) {
     return GEMOS_ERR_TOO_BIG;
@@ -723,6 +767,9 @@ static int syscall_open_path(uintptr_t path_ptr) {
   if (path_ends_in(path, ".txt") || path_ends_in(path, ".gemtext")) {
     return utextedit_launcher_spawn(path) >= 0 ? GEMOS_OK : GEMOS_ERR_BUSY;
   }
+  if (path_ends_in(path, ".bmp")) {
+    return paint_launch(path) >= 0 ? GEMOS_OK : GEMOS_ERR_BUSY;
+  }
   if (path_ends_in(path, ".elf")) {
     return process_spawn_user_from_file(path) >= 0 ? GEMOS_OK : GEMOS_ERR_INVAL;
   }
@@ -844,6 +891,16 @@ void syscall_interrupt_handler(registers_t *regs) {
   case SYS_file_write_at:
     regs->eax = syscall_file_write_at((uintptr_t)regs->ebx, regs->ecx,
                                       (uintptr_t)regs->edx, regs->esi);
+    break;
+  case SYS_canvas_open:
+    regs->eax = (uint32_t)syscall_canvas_open((const char *)regs->ebx, regs->ecx,
+                                             regs->edx, regs->esi);
+    break;
+  case SYS_canvas_present:
+    regs->eax = (uint32_t)syscall_canvas_present((int)regs->ebx, (const void *)regs->ecx);
+    break;
+  case SYS_canvas_text:
+    regs->eax = (uint32_t)syscall_canvas_text((const void *)regs->ebx);
     break;
   case SYS_file_info:
     regs->eax = syscall_file_info((uintptr_t)regs->ebx, (uintptr_t)regs->ecx);

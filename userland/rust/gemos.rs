@@ -5,6 +5,7 @@ extern crate alloc;
 use core::ffi::{CStr, c_char};
 use core::panic::PanicInfo;
 
+pub mod canvas;
 pub mod fs;
 pub mod memory;
 pub mod package;

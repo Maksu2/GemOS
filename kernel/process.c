@@ -436,10 +436,15 @@ int process_spawn_user_with_arg(const char *name, const char *arg) {
 
 int process_spawn_user_image(const char *name, const uint8_t *image,
                              size_t size) {
+  return process_spawn_user_image_with_arg(name, image, size, NULL);
+}
+
+int process_spawn_user_image_with_arg(const char *name, const uint8_t *image,
+                                      size_t size, const char *arg) {
   if (name == NULL || image == NULL) {
     return -1;
   }
-  return process_spawn_loaded(name, NULL, image, size,
+  return process_spawn_loaded(name, arg, image, size,
                               PROCESS_IMAGE_SOURCE_EMBEDDED);
 }
 

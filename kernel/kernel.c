@@ -27,6 +27,7 @@
 #include <string.h>
 
 #include "../kernel/app/app_manager.h"
+#include "../apps/paint/paint.h"
 #include "../kernel/fs/gemfs.h"
 #include "../kernel/include/boot_layout.h"
 #include "../kernel/font/font_mem.h"
@@ -450,6 +451,7 @@ void kernel_main(const boot_info_t *loader_info) {
 
   explorer_init();
   versions_init();
+  paint_init();
 
   serial_print("[BOOT] Window Manager Active\n");
 
@@ -542,6 +544,8 @@ void kernel_main(const boot_info_t *loader_info) {
         } else {
           wm_handle_event(&ev);
         }
+      } else if (ev.type == EVENT_KEY_RELEASE) {
+        wm_handle_event(&ev);
       } else if (ev.type == EVENT_REDRAW_REQUEST) {
         pending_redraw = true;
       }

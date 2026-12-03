@@ -32,6 +32,7 @@ void action_open_log_viewer(void) { app_open("Log Viewer"); }
 void action_open_textedit(void) { app_open("Text Editor"); }
 void action_open_explorer(void) { app_open("Files"); }
 void action_open_versions(void) { app_open("Version Manager"); }
+static void action_open_paint(void) { app_open("Paint"); }
 
 void topbar_init(void) {
   serial_print("[TOPBAR] Initialized\n");
@@ -53,6 +54,7 @@ void topbar_init(void) {
     menu_add_item(menu_apps, "Log Viewer", action_open_log_viewer);
     menu_add_item(menu_apps, "Text Editor", action_open_textedit);
     menu_add_item(menu_apps, "Version Manager", action_open_versions);
+    menu_add_item(menu_apps, "Paint", action_open_paint);
   }
 }
 

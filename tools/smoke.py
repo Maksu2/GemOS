@@ -359,7 +359,7 @@ INSTALL_DISK_SIZE = 64 * 1024 * 1024
 
 # --packages: Version Manager and the apps the packages put in the menu
 VERSIONS_MENU = (MENU_APPS, menu_item(130, 4))    # Apps -> Version Manager
-HELLO_MENU = (MENU_APPS, menu_item(130, 5))       # Apps -> Hello (installed)
+HELLO_MENU = (MENU_APPS, menu_item(130, 6))       # Apps -> Hello (installed)
 TEST_SYSTEM_VERSION = "9.9.9-smoke"
 MKGPK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mkgpk")
 MKFLOPPY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mkfloppy")
@@ -974,6 +974,11 @@ class Smoke:
         the USB stick the GEMOS.GPK of this build, as the user copies it
         from the release."""
         disk = self.disks["data"]
+        filesystem = load_mkgemfs().GemFS(disk)
+        try:
+            self.old_fs_version = filesystem.version
+        finally:
+            filesystem.close()
         for name, data in upgrade_files().items():
             host = os.path.join(self.out, os.path.basename(name))
             with open(host, "wb") as f:
@@ -1012,15 +1017,23 @@ class Smoke:
         self.check(re.search(r"\[BOOT\] GemOS %s\r?\n"
                              % re.escape(self.new_version), text),
                    "upgrade: the next start runs GemOS %s" % self.new_version)
-        self.check("[GemFS] Mounted GemFS v3" in text,
-                   "upgrade: the GemFS v3 disk of the old system mounts as it is")
-        self.check(re.search(r"\[PROC\] Programs on GemFS: 4 seeded", text),
-                   "upgrade: the programs on GemFS are replaced with the new "
-                   "ones (built for the new user space)")
+        self.check("[GemFS] Mounted GemFS v%d" % self.old_fs_version in text,
+                   "upgrade: the old GemFS v%d disk mounts as it is" % self.old_fs_version)
+        programs = re.search(r"\[PROC\] Programs on GemFS: (\d+) seeded, (\d+) up to date", text)
+        self.check(programs is not None and sum(map(int, programs.groups())) == 4,
+                   "upgrade: all four built-in programs are current on GemFS",
+                   programs.group(0) if programs else "")
 
     def check_upgrade_files(self):
+        disk = self.disks["data"]
+        kernel_start = KERNEL_LBA * SECTOR
+        self.check(boot_area(disk)[:kernel_start] ==
+                   boot_area(self.args.upgrade_from)[:kernel_start],
+                   "upgrade: both boot loaders and the partition table are unchanged")
+        self.check(disk_kernel(disk) == disk_kernel(self.args.image),
+                   "upgrade: the boot area holds the exact new kernel")
         for path, data in upgrade_files().items():
-            result = mkgemfs("cat", self.disks["data"], path)
+            result = mkgemfs("cat", disk, path)
             self.check(result.returncode == 0 and result.stdout == data,
                        "upgrade: %s is as it was before the update" % path)
 

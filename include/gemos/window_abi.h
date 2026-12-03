@@ -41,6 +41,7 @@ enum {
   GEMOS_ICON_DISK = 10,    /* a hard disk */
   GEMOS_ICON_CD = 11,      /* a CD */
   GEMOS_ICON_USB = 12,     /* a USB stick */
+  GEMOS_ICON_PAINT = 13,   /* Paint and BMP images */
 };
 
 typedef struct {

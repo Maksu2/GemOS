@@ -145,20 +145,20 @@ static void font_blit(gfx_context_t *ctx, const glyph_cache_entry_t *entry,
   }
 }
 
-void font_draw_text(gfx_context_t *ctx, int x, int y, const char *text,
-                    int size_px, uint32_t color) {
+static void font_draw_scaled(gfx_context_t *ctx, int x, int y, const char *text,
+                             int size_px, uint32_t color, int scale) {
   if (!g_font_loaded || !text || !g_raster_buf)
     return;
 
   // Scale calculation
   /* Apply UI Scale to font size */
-  int size_phys = size_px * ui_scale;
+  int size_phys = size_px * scale;
   float combined_scale = (float)size_phys / g_font.units_per_em;
 
   // Coordinates
   /* Apply UI Scale to position */
-  float pen_x = (float)(x * ui_scale);
-  float pen_y = (float)(y * ui_scale);
+  float pen_x = (float)(x * scale);
+  float pen_y = (float)(y * scale);
 
   // Baseline adjustment
   float ascent_px = g_font.ascender * combined_scale;
@@ -173,7 +173,7 @@ void font_draw_text(gfx_context_t *ctx, int x, int y, const char *text,
           (g_font.ascender - g_font.descender + g_font.line_gap) *
           combined_scale;
       pen_y += line_height;
-      pen_x = (float)(x * ui_scale);
+      pen_x = (float)(x * scale);
       baseline_y = pen_y + ascent_px;
       continue;
     }
@@ -188,6 +188,16 @@ void font_draw_text(gfx_context_t *ctx, int x, int y, const char *text,
       pen_x += (float)size_phys / 2.0f;
     }
   }
+}
+
+void font_draw_text(gfx_context_t *ctx, int x, int y, const char *text,
+                    int size_px, uint32_t color) {
+  font_draw_scaled(ctx, x, y, text, size_px, color, (int)ui_scale);
+}
+
+void font_draw_pixels(gfx_context_t *ctx, int x, int y, const char *text,
+                      int size_px, uint32_t color) {
+  font_draw_scaled(ctx, x, y, text, size_px, color, 1);
 }
 
 int font_text_width(const char *text, int size_px) {

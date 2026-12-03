@@ -56,6 +56,8 @@ int process_spawn_user_from_file(const char *name);
  * argv[1]: the file the program should open. NULL for none. */
 int process_spawn_user_with_arg(const char *name, const char *arg);
 /* Start a program from an ELF image in memory. */
+int process_spawn_user_image_with_arg(const char *name, const uint8_t *image,
+                                      size_t size, const char *arg);
 int process_spawn_user_image(const char *name, const uint8_t *image,
                              size_t size);
 #ifdef GEMOS_SELFTEST

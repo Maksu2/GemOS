@@ -58,6 +58,15 @@ jobs:
         shell: bash
         run: tools/smoke.sh --no-build --packages 2>&1 | tee build/ci/packages.log
 
+      - name: Paint and canvas at 32 and 16 bpp
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        run: |
+          make build/canvasprobe.elf
+          tools/check-i586 build/canvasprobe.elf
+          python3 tools/test_paint.py --bpp 32 --out build/paint-32 2>&1 | tee build/ci/paint-32.log
+          python3 tools/test_paint.py --bpp 16 --out build/paint-16 2>&1 | tee build/ci/paint-16.log
+
       # GemOS Setup: start from the install floppy, install on an empty
       # disk, restart, start from the disk
       - name: Install test
@@ -128,6 +137,8 @@ jobs:
             build/upgrade/*.png
             build/upgrade/*.log
             build/upgrade/*.txt
+            build/paint-*/*.png
+            build/paint-*/*.log
           if-no-files-found: ignore
 
   qemu-packages:

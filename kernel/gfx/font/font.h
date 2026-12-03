@@ -14,6 +14,9 @@ void font_load_ttf(uint8_t *data, size_t size);
 void font_draw_text(gfx_context_t *ctx, int x, int y, const char *text,
                     int size_px, uint32_t color);
 
+void font_draw_pixels(gfx_context_t *ctx, int x, int y, const char *text,
+                      int size_px, uint32_t color);
+
 /* Logical width of the first line of text as font_draw_text draws it */
 int font_text_width(const char *text, int size_px);
 

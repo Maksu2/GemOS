@@ -131,6 +131,7 @@ fn draw_entry(frame: &mut Frame, row: Rect, type_x: i32, entry: &DirectoryEntry,
     let (icon, label): (_, &[u8]) = match Kind::of(entry) {
         Kind::Directory => (Icon::Folder, b"Folder"),
         Kind::Text => (Icon::Text, b"Text file"),
+        Kind::Bitmap => (Icon::Paint, b"BMP image"),
         Kind::Program => (Icon::Program, b"Program"),
         Kind::File => (Icon::File, b"File"),
     };

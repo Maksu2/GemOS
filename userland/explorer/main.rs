@@ -190,6 +190,7 @@ impl NamePrompt {
 enum Kind {
     Directory,
     Text,
+    Bitmap,
     Program,
     File,
 }
@@ -201,6 +202,8 @@ impl Kind {
             Self::Directory
         } else if suffix(name, b".txt") || suffix(name, b".gemtext") {
             Self::Text
+        } else if suffix(name, b".bmp") {
+            Self::Bitmap
         } else if suffix(name, b".elf") {
             Self::Program
         } else {
@@ -609,7 +612,7 @@ impl Explorer {
         self.last_click = None;
         match Kind::of(&entry) {
             Kind::Directory => self.navigate(path, window),
-            Kind::Text | Kind::Program => {
+            Kind::Text | Kind::Bitmap | Kind::Program => {
                 self.selected = None;
                 if fs::open(path.cstr()).is_err() {
                     self.set_status(b"Could not start ", entry.name(), true);
