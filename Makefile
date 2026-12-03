@@ -115,7 +115,7 @@ RUST_DATA_IMAGE := $(RUST_BUILD_DIR)/data.img
 # The order below is the link order. entry.S must stay first: stage 2 jumps
 # to the first byte of the kernel image (0x100000), which must be _start.
 KERNEL_ASM_SOURCES := kernel/entry.S kernel/interrupts.S \
-                      kernel/context_switch.S kernel/gdt_flush.S
+                      kernel/context_switch.S kernel/gdt_flush.S drivers/apm.S
 
 KERNEL_C_SOURCES := kernel/kernel.c kernel/console.c kernel/gdt.c kernel/idt.c \
                     kernel/fpu.c \
@@ -131,7 +131,7 @@ KERNEL_C_SOURCES := kernel/kernel.c kernel/console.c kernel/gdt.c kernel/idt.c \
                     kernel/ui/ui_scale.c kernel/ui/menu.c kernel/ui/dock/dock.c \
                     kernel/ui/cursor.c kernel/ui/focus.c kernel/ui/textcon.c \
                     kernel/app/app_manager.c apps/testapp/testapp.c \
-                    apps/about/uabout_launcher.c \
+                    apps/about/uabout_launcher.c apps/system/system_ui.c apps/system/date_time.c \
                     apps/terminal/terminal.c apps/terminal/uterm_launcher.c \
                     apps/textedit/utextedit_launcher.c \
                     apps/explorer/explorer.c apps/versions/versions.c apps/paint/paint.c apps/photos/photos.c \
@@ -152,7 +152,7 @@ endif
 
 DRIVER_SOURCES := drivers/serial.c drivers/vbe.c drivers/pic.c drivers/pit.c \
                   drivers/keyboard.c drivers/mouse.c drivers/ata.c drivers/rtc.c \
-                  drivers/power.c drivers/floppy.c drivers/atapi.c drivers/pci.c \
+                  drivers/power.c drivers/acpi.c drivers/floppy.c drivers/atapi.c drivers/pci.c \
                   drivers/ohci.c drivers/usb.c
 
 LIB_SOURCES := lib/string.c

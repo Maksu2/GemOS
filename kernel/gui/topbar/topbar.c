@@ -23,7 +23,12 @@ static menu_t *menu_apps = NULL;
 static app_t *active_app_with_menu = NULL; /* Cached focus state */
 
 /* The time the clock showed in the last frame, hours * 60 + minutes */
-static int clock_drawn = -1;
+static int clock_drawn = -2;
+
+static int clock_minutes(void) {
+  rtc_date_t date;
+  return rtc_read(&date) != RTC_UNSET ? date.hour * 60 + date.minute : -1;
+}
 
 void action_exit(void) { kernel_request_shutdown(); }
 void action_open_about(void) { app_open("About GemOS"); }
@@ -32,6 +37,7 @@ void action_open_log_viewer(void) { app_open("Log Viewer"); }
 void action_open_textedit(void) { app_open("Text Editor"); }
 void action_open_explorer(void) { app_open("Files"); }
 void action_open_versions(void) { app_open("Version Manager"); }
+static void action_open_date(void) { app_open("Date & Time"); }
 static void action_open_paint(void) { app_open("Paint"); }
 static void action_open_photos(void) { app_open("Photos"); }
 
@@ -45,6 +51,7 @@ void topbar_init(void) {
   if (menu_gemos) {
     menu_add_item(menu_gemos, "About GemOS", action_open_about);
     menu_add_item(menu_gemos, "Shutdown", action_exit);
+    menu_add_item(menu_gemos, "Date & Time", action_open_date);
   }
 
   /* Apps Menu */
@@ -140,24 +147,22 @@ void topbar_render(gfx_context_t *ctx) {
   /* 3. Clock (Right) - Real Time from RTC */
   int clock_x = logical_width - 80;
 
-  uint8_t hours = rtc_get_hours();
-  uint8_t minutes = rtc_get_minutes();
-
-  clock_drawn = hours * 60 + minutes;
-
-  char clock_str[6];
-  clock_str[0] = '0' + (hours / 10);
-  clock_str[1] = '0' + (hours % 10);
-  clock_str[2] = ':';
-  clock_str[3] = '0' + (minutes / 10);
-  clock_str[4] = '0' + (minutes % 10);
-  clock_str[5] = '\0';
+  clock_drawn = clock_minutes();
+  char clock_str[6] = "--:--";
+  if (clock_drawn >= 0) {
+    int hour = clock_drawn / 60;
+    int minute = clock_drawn % 60;
+    clock_str[0] = '0' + hour / 10;
+    clock_str[1] = '0' + hour % 10;
+    clock_str[3] = '0' + minute / 10;
+    clock_str[4] = '0' + minute % 10;
+  }
 
   font_draw_text(ctx, clock_x, 6, clock_str, 14, UI_PAPER);
 }
 
 bool topbar_clock_changed(void) {
-  return rtc_get_hours() * 60 + rtc_get_minutes() != clock_drawn;
+  return clock_minutes() != clock_drawn;
 }
 
 bool topbar_handle_event(event_t *event) {
@@ -173,6 +178,11 @@ bool topbar_handle_event(event_t *event) {
         int origin = 12;
         menu_t *menu = NULL;
 
+        if (x >= (int)(vbe_get_width() / ui_scale) - 85) {
+          menu_hide();
+          action_open_date();
+          return true;
+        }
         if (x >= 10 && x < 10 + TOPBAR_ITEM_WIDTH) {
           menu = menu_gemos;
         } else if (x >= 90 && x < 90 + TOPBAR_ITEM_WIDTH) {

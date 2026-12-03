@@ -3262,8 +3262,8 @@ class Smoke:
     def shutdown(self):
         """GemOS -> Shutdown: the kernel lets a GemFS call in progress
         finish, keeps any other from starting and turns the machine off,
-        so QEMU exits by itself. With --no-acpi nothing turns it off: the
-        kernel halts, and the screen says it is safe to turn it off."""
+        so QEMU exits by itself. With --no-acpi the APM fallback may turn
+        it off. If it halts, the screen says it is safe to turn it off."""
         since = len(self.log_text())
         self.pointer.home()
         self.pointer.move_to(MENU_GEMOS)
@@ -3278,11 +3278,31 @@ class Smoke:
             pass  # QEMU has already turned off
 
         if self.args.no_acpi:
-            halted = self.wait_for(
-                lambda t: "[POWER] Still running" in t[since:], 30.0)
-            self.check(bool(halted),
-                       "shutdown: without ACPI the kernel halts, QEMU stays "
-                       "on", "%.1f s" % (time.monotonic() - start))
+            def fallback(log):
+                if self.qemu.poll() == 0 and "[POWER] Trying BIOS APM" in log[since:]:
+                    return "APM powered off the VM"
+                if "[POWER] Still running" in log[since:]:
+                    return "kernel halted"
+                if "[POWER] Trying BIOS APM" not in log[since:]:
+                    return None
+                # SeaBIOS may halt inside INT 15h when the power controller
+                # cannot turn the machine off. The fallback screen was
+                # drawn before firmware took control.
+                try:
+                    regs = self.monitor.cmd("info registers")
+                except (OSError, SmokeError):
+                    return None
+                cr0 = re.search(rb"CR0=([0-9a-fA-F]+)", regs)
+                if (b"HLT=1" in regs and b"CS =f000" in regs and cr0 and
+                        not int(cr0.group(1), 16) & 1):
+                    return "BIOS halted in real mode"
+                return None
+
+            result = self.wait_for(fallback, 30.0)
+            self.check(bool(result), "shutdown: without ACPI, used APM or halted",
+                       result or "no power-off or halt detected")
+            if result == "APM powered off the VM":
+                return
 
             def problem(image):
                 width, height = (v // UI_SCALE for v in SCREEN_SIZE)

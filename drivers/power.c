@@ -3,13 +3,16 @@
  */
 
 #include "power.h"
+#include "acpi.h"
+#include "pic.h"
 #include "pit.h"
 #include "serial.h"
 #include <io.h>
+#include <string.h>
 
-#define PM1A_CNT_QEMU 0x604   /* QEMU PIIX4/ICH9 PM base 0x600 + 4 */
-#define PM1A_CNT_BOCHS 0xB004 /* Bochs, QEMU before 2.0 */
-#define PM1_SLP_EN 0x2000     /* SLP_EN with SLP_TYP 0: soft off */
+/* Stage 2 no longer uses its 32 KiB disk read buffer once in the kernel. */
+#define APM_BUFFER 0x20000U
+extern const uint8_t apm_thunk_start[], apm_thunk_end[];
 
 /* Time for the machine to act on the write; the PIT stopwatch also runs
  * with interrupts off */
@@ -28,12 +31,24 @@ void power_off(void) {
   serial_drain();
   __asm__ volatile("cli");
 
-  outw(PM1A_CNT_QEMU, PM1_SLP_EN);
-  power_wait();
-  outw(PM1A_CNT_BOCHS, PM1_SLP_EN);
-  power_wait();
+  if (acpi_enter_s5()) {
+    power_wait();
+  }
 
-  serial_print("[POWER] Still running: no ACPI power off here, halted\n");
+  serial_print("[POWER] Trying BIOS APM\n");
+  serial_drain();
+  void *scratch = (void *)APM_BUFFER;
+  memcpy(scratch, apm_thunk_start, (size_t)(apm_thunk_end - apm_thunk_start));
+  /* The firmware runs on the real-mode IVT. The PIC is still programmed
+   * with kernel vectors, so mask every IRQ before handing it control. */
+  outb(PIC1_DATA, 0xff);
+  outb(PIC2_DATA, 0xff);
+  outb(0x70, 0x8d);
+  int apm_detected = ((int (*)(void))scratch)();
+  outb(0x70, 0x0d);
+  serial_print(apm_detected ? "[POWER] APM returned without powering off\n"
+                            : "[POWER] No BIOS APM interface\n");
+  serial_print("[POWER] Still running: firmware did not power off, halted\n");
   serial_drain();
   for (;;) {
     __asm__ volatile("hlt");

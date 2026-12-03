@@ -1,3 +1,4 @@
+#include "../drivers/acpi.h"
 #include "../drivers/keyboard.h"
 #include "../drivers/usb.h"
 #include "../drivers/mouse.h"
@@ -7,6 +8,7 @@
 #include "../drivers/serial.h"
 #include "../drivers/vbe.h"
 #include "../apps/explorer/explorer.h"
+#include "../apps/system/system_ui.h"
 #include "../apps/versions/versions.h"
 #include "pkg/package.h"
 #include "setup/setup.h"
@@ -301,6 +303,7 @@ void kernel_main(const boot_info_t *loader_info) {
     for (;;)
       __asm__ volatile("cli; hlt");
   }
+  acpi_init();
   heap_init(memory.heap_start, memory.heap_size);
 
   /* Initialize Event System */
@@ -454,6 +457,7 @@ void kernel_main(const boot_info_t *loader_info) {
   versions_init();
   paint_init();
   photos_init();
+  date_time_register();
 
   serial_print("[BOOT] Window Manager Active\n");
 
