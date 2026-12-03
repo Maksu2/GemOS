@@ -53,6 +53,7 @@ enum {
   SYS_canvas_text = 35,
   SYS_usb_directory = 36,
   SYS_usb_copy = 37,
+  SYS_wallpaper = 38, /* gemos_wallpaper_t in wallpaper_abi.h */
 };
 
 /* timeout_ms for SYS_console_wait_event: no timeout */

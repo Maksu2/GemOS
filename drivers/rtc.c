@@ -96,6 +96,8 @@ static bool read_hardware(rtc_date_t *out) {
       return false;
     }
     hour = (hour % 12) + ((value[2] & 0x80) ? 12 : 0);
+  } else if (value[2] & 0x80) {
+    return false;
   }
   uint8_t year = unpack(value[5], mode);
   if (year > 99) {

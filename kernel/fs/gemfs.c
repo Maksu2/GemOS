@@ -95,6 +95,7 @@ _Static_assert(sizeof(gemfs_inode_t) == INODE_SIZE, "inode size");
 _Static_assert(sizeof(gemfs_dirent_t) == ENTRY_SIZE, "entry size");
 _Static_assert(SECTOR_SIZE % ENTRY_SIZE == 0, "entries fit within sectors");
 
+static int boot_verified;
 static int fs_device = -1; /* mounted ATA device, -1 = none */
 static uint32_t fs_base;     /* first sector of the file system */
 static uint32_t fs_sectors;  /* sectors from fs_base to the end of it */
@@ -1367,7 +1368,8 @@ void gemfs_init(void) {
     serial_print(" KB and ");
     serial_print_dec(free_inodes);
     serial_print(" inodes free\n");
-    if (gemfs_reclaim()) {
+    boot_verified = gemfs_reclaim();
+    if (boot_verified) {
       gemfs_grow(dev);
     }
   }
@@ -1380,6 +1382,8 @@ void gemfs_init(void) {
 int gemfs_available(void) { return fs_device >= 0; }
 
 int gemfs_device(void) { return fs_device; }
+
+int gemfs_boot_verified(void) { return boot_verified; }
 
 int gemfs_space(uint32_t *total_kib, uint32_t *free_kib) {
   if (fs_device < 0) {

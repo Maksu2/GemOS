@@ -1,4 +1,5 @@
 #include "syscall.h"
+#include "gui/wallpaper.h"
 
 #include "console.h"
 #include "fpu.h"
@@ -644,6 +645,16 @@ static int syscall_usb_copy(const void *request, uintptr_t path_ptr) {
   return result == GEMOS_OK ? usb_files_copy(&ref, path) : result;
 }
 
+static int syscall_wallpaper(const void *pointer) {
+  gemos_wallpaper_t image;
+  char path[GEMFS_PATH_MAX];
+  if (!copy_from_user(&image, pointer, sizeof(image))) {
+    return GEMOS_ERR_FAULT;
+  }
+  int result = (int)copy_user_path(path, (uintptr_t)image.path);
+  return result == GEMOS_OK ? wallpaper_apply(&image, path) : result;
+}
+
 static int syscall_directory_create(uintptr_t path_ptr) {
   char path[GEMFS_PATH_MAX];
   int result = (int)copy_user_path(path, path_ptr);
@@ -923,6 +934,9 @@ void syscall_interrupt_handler(registers_t *regs) {
     break;
   case SYS_usb_copy:
     regs->eax = (uint32_t)syscall_usb_copy((const void *)regs->ebx, regs->ecx);
+    break;
+  case SYS_wallpaper:
+    regs->eax = (uint32_t)syscall_wallpaper((const void *)regs->ebx);
     break;
   case SYS_canvas_open:
     regs->eax = (uint32_t)syscall_canvas_open((const char *)regs->ebx, regs->ecx,

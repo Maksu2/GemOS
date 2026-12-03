@@ -39,6 +39,7 @@ void action_open_explorer(void) { app_open("Files"); }
 void action_open_versions(void) { app_open("Version Manager"); }
 static void action_open_tasks(void) { app_open("Task Manager"); }
 static void action_open_hardware(void) { app_open("Hardware Info"); }
+static void action_open_wallpaper(void) { app_open("Wallpaper"); }
 static void action_open_date(void) { app_open("Date & Time"); }
 static void action_open_paint(void) { app_open("Paint"); }
 static void action_open_photos(void) { app_open("Photos"); }
@@ -56,6 +57,7 @@ void topbar_init(void) {
     menu_add_item(menu_gemos, "Date & Time", action_open_date);
     menu_add_item(menu_gemos, "Task Manager", action_open_tasks);
     menu_add_item(menu_gemos, "Hardware Info", action_open_hardware);
+    menu_add_item(menu_gemos, "Wallpaper", action_open_wallpaper);
   }
 
   /* Apps Menu */

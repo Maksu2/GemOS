@@ -117,7 +117,7 @@ RUST_DATA_IMAGE := $(RUST_BUILD_DIR)/data.img
 KERNEL_ASM_SOURCES := kernel/entry.S kernel/interrupts.S \
                       kernel/context_switch.S kernel/gdt_flush.S drivers/apm.S
 
-KERNEL_C_SOURCES := kernel/kernel.c kernel/console.c kernel/gdt.c kernel/idt.c \
+KERNEL_C_SOURCES := kernel/kernel.c kernel/boot_log.c kernel/console.c kernel/gdt.c kernel/idt.c \
                     kernel/fpu.c \
                     kernel/isr.c kernel/scheduler.c kernel/process.c kernel/elf.c \
                     kernel/syscall.c kernel/heap.c \
@@ -126,13 +126,13 @@ KERNEL_C_SOURCES := kernel/kernel.c kernel/console.c kernel/gdt.c kernel/idt.c \
                     kernel/gfx/rect.c kernel/gfx/context.c kernel/gfx/primitives.c \
                     kernel/gfx/icons.c \
                     kernel/gfx/font/font.c \
-                    kernel/gui/desktop.c kernel/gui/user_draw.c kernel/gui/window/window.c \
+                    kernel/gui/desktop.c kernel/gui/default_wallpaper.c kernel/gui/wallpaper.c kernel/gui/user_draw.c kernel/gui/window/window.c \
                     kernel/gui/wm/wm.c kernel/gui/topbar/topbar.c \
                     kernel/ui/ui_scale.c kernel/ui/menu.c kernel/ui/dock/dock.c \
                     kernel/ui/cursor.c kernel/ui/focus.c kernel/ui/textcon.c \
                     kernel/app/app_manager.c apps/testapp/testapp.c \
                     apps/about/uabout_launcher.c apps/system/system_ui.c apps/system/date_time.c \
-                    apps/system/hardware_info.c apps/system/task_manager.c \
+                    apps/system/hardware_info.c apps/system/task_manager.c apps/system/wallpaper_settings.c \
                     apps/terminal/terminal.c apps/terminal/uterm_launcher.c \
                     apps/textedit/utextedit_launcher.c \
                     apps/explorer/explorer.c apps/versions/versions.c apps/paint/paint.c apps/photos/photos.c \

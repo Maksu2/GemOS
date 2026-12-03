@@ -45,6 +45,8 @@ class LaptopTest(smoke.Smoke):
 
     def test_clock(self):
         clock = self.system_window('Date & Time', 2)
+        if self.args.rtc_base:
+            self.wait_line('[RTC] Date unavailable or reset')
         since = len(self.log_text())
         self.type_text('20310229184705')
         self.monitor.cmd('sendkey ret')
@@ -140,9 +142,11 @@ def main():
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--bpp', type=int, choices=(16, 32), default=32)
     parser.add_argument('--no-acpi', action='store_true')
+    parser.add_argument('--rtc-reset', action='store_true')
     args = parser.parse_args()
     config = options(str(args.out), args.image, args.bpp)
     config.no_acpi = args.no_acpi
+    config.rtc_base = "1999-01-01T00:00:00" if args.rtc_reset else None
     smoke.set_resolution(800, 600)
     if args.bpp == 16:
         smoke.COLOR_BITS = (5, 6, 5)

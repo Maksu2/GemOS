@@ -1,12 +1,14 @@
 #include <gemos/image.h>
 #include <gemos/fs_abi.h>
 #include <gemos/paths.h>
+#include <gemos/wallpaper_abi.h>
 #include "../common/malloc.h"
 #include <string.h>
 
+/* Fit the footer into the 480-pixel logical work area at 1920x1080. */
 enum {
-  WIDTH = 620, HEIGHT = 468, VIEW_X = 12, VIEW_Y = 41, VIEW_W = 596, VIEW_H = 394,
-  FOOTER = 441,
+  WIDTH = 620, HEIGHT = 450, VIEW_X = 12, VIEW_Y = 41, VIEW_W = 596, VIEW_H = 376,
+  FOOTER = 423, WALL_BUTTON_X = 482, WALL_BUTTON_W = 126,
 };
 enum { PAPER = 0xf1efe8, RULE = 0xb8b1a5, INK = 0x191a1b, ACCENT = 0xa9452d };
 enum { OPEN, PREVIOUS, NEXT, FIT, SMALLER, LARGER, ROTATE };
@@ -55,13 +57,20 @@ static void chrome(void) {
     const char *tail = viewer.input + (viewer.typed > 55 ? viewer.typed - 55 : 0);
     text(102, FOOTER + 3, 360, tail, INK);
     text(474, FOOTER + 4, 133, "Enter / Esc", INK);
-  } else if (viewer.message) {
-    text(12, FOOTER + 4, 595, viewer.message, ACCENT);
-  } else if (viewer.path[0]) {
-    text(12, FOOTER + 4, 370, viewer.path, INK);
-    text(396, FOOTER + 4, 210, "PgUp / PgDn   |   Arrows pan", INK);
   } else {
-    text(12, FOOTER + 4, 596, "Open a PNG or JPEG from Files or enter its GemFS path.", INK);
+    if (viewer.message) {
+      text(12, FOOTER + 4, viewer.image.pixels ? 457 : 595, viewer.message, ACCENT);
+    } else if (viewer.path[0]) {
+      text(12, FOOTER + 4, 300, viewer.path, INK);
+      text(318, FOOTER + 4, 156, "PgUp/PgDn | Arrows", INK);
+    } else {
+      text(12, FOOTER + 4, 596, "Open a picture from Files or enter its GemFS path.", INK);
+    }
+    if (viewer.image.pixels) {
+      gemos_canvas_rect_t box = {WALL_BUTTON_X, FOOTER + 1, WALL_BUTTON_W, 25};
+      gemos_draw_rect(&viewer.screen, box, 1, RULE);
+      text(box.x + 9, box.y + 4, box.w - 16, "Set wallpaper", INK);
+    }
   }
   submit(top);
   submit(footer);
@@ -111,6 +120,35 @@ static bool supported(const char *path) {
 
 static void report(const char *line) {
   (void)gemos_debug_write(line, strlen(line));
+}
+
+static int set_wallpaper(const char *path, const gemos_surface_t *image, bool restore) {
+  gemos_wallpaper_t request = {image->pixels, image->width, image->height, image->stride,
+                               path, restore};
+  return gemos_syscall1(SYS_wallpaper, (uintptr_t)&request);
+}
+
+static void wallpaper_button(void) {
+  int result = set_wallpaper(viewer.path, &viewer.image, false);
+  viewer.message = result == GEMOS_OK ? "Wallpaper set and saved." :
+      result == GEMOS_ERR_NOMEM ? "Not enough memory for the wallpaper." :
+      result == GEMOS_ERR_NOENT ? "The source picture has moved or is missing." :
+      result == GEMOS_ERR_BUSY ? "A wallpaper change is in progress." :
+                                "Could not save wallpaper settings on GemFS.";
+  chrome();
+}
+
+static int restore_wallpaper(const char *path) {
+  gemos_surface_t image;
+  int result = gemos_image_open(path, GEMOS_CANVAS_MAX_WIDTH, GEMOS_CANVAS_MAX_HEIGHT, &image);
+  if (result == GEMOS_OK) {
+    result = set_wallpaper(path, &image, true);
+    free(image.pixels);
+  }
+  if (result != GEMOS_OK) {
+    report("[WALLPAPER] Saved image unavailable; using current background\n");
+  }
+  return result == GEMOS_OK ? 0 : 1;
 }
 
 static void load(const char *path) {
@@ -257,6 +295,9 @@ static void key(uint32_t key, uint32_t modifiers) {
 }
 
 int main(int argc, char **argv) {
+  if (argc > 1 && !strcmp(argv[0], GEMOS_WALLPAPER_WORKER)) {
+    return restore_wallpaper(argv[1]);
+  }
   viewer.screen = (gemos_surface_t){malloc((size_t)WIDTH * HEIGHT * 4), WIDTH, HEIGHT, WIDTH};
   if (!viewer.screen.pixels) return 1;
   viewer.window = gemos_canvas_open("Photos", WIDTH, HEIGHT,
@@ -278,6 +319,11 @@ int main(int argc, char **argv) {
     if (event.type == GEMOS_CONSOLE_EVENT_KEY) key(event.character, event.modifiers);
     if (event.type != GEMOS_WINDOW_LEFT_PRESS || viewer.prompt) continue;
     int32_t x = (int32_t)event.key_code, y = (int32_t)event.character;
+    if (viewer.image.pixels && x >= WALL_BUTTON_X && x < WALL_BUTTON_X + WALL_BUTTON_W &&
+        y >= FOOTER + 1 && y < FOOTER + 26) {
+      wallpaper_button();
+      continue;
+    }
     for (unsigned i = 0; i < sizeof(labels) / sizeof(*labels); ++i) {
       gemos_canvas_rect_t box = button(i);
       if (x >= box.x && x < box.x + box.w && y >= box.y && y < box.y + box.h) {

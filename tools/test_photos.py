@@ -142,7 +142,7 @@ class PhotoTest(UsbTest, PaintTest):
         self.pointer.move_to(viewer.title_bar())
         h, w = len(pixels), len(pixels[0])
         left = viewer.x + 1 + 12 + (596 - w) // 2
-        top = viewer.y + 27 + 41 + (394 - h) // 2
+        top = viewer.y + 27 + 41 + (376 - h) // 2
 
         def problem(image):
             for y, row in enumerate(pixels):
@@ -225,7 +225,7 @@ class PhotoTest(UsbTest, PaintTest):
             start = time.monotonic()
             viewer = self.open_photo(files, "Huge.jpg")
             print(f"Photos: 12 MP JPEG reached the window in {time.monotonic() - start:.3f} s (QEMU)", flush=True)
-            origin = (viewer.x + 1 + 12 + 298, viewer.y + 27 + 41 + 197)
+            origin = (viewer.x + 1 + 12 + 298, viewer.y + 27 + 41 + 188)
             issue, _ = self.watch_screen("jpeg-reduced", lambda i:
                 None if i.logical_rgb(origin) == (128,128,128) else "wrong reduced JPEG pixel",
                 smoke.WINDOW_TIMEOUT)

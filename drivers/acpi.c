@@ -135,50 +135,217 @@ static bool aml_byte_integer(const uint8_t **cursor, const uint8_t *end,
   return true;
 }
 
-static bool aml_s5(const uint8_t *p, const uint8_t *end,
-                   uint8_t *a, uint8_t *b) {
-  bool found = false;
-  while ((size_t)(end - p) >= 8) {
-    if (*p++ != 0x08) { /* NameOp */
+static const uint8_t *aml_package(const uint8_t **cursor, const uint8_t *end) {
+  const uint8_t *start = *cursor;
+  if (start == end) {
+    return NULL;
+  }
+  uint8_t lead = *(*cursor)++;
+  uint8_t extra = lead >> 6;
+  if ((size_t)(end - *cursor) < extra || (extra && (lead & 0x30))) {
+    return NULL;
+  }
+  uint32_t length = lead & (extra ? 0x0f : 0x3f);
+  for (uint8_t i = 0; i < extra; ++i) {
+    length |= (uint32_t)*(*cursor)++ << (4U + 8U * i);
+  }
+  return length <= (size_t)(end - start) && length >= (size_t)(*cursor - start)
+             ? start + length : NULL;
+}
+
+static bool aml_name_char(uint8_t c, bool first) {
+  return c == '_' || (c >= 'A' && c <= 'Z') || (!first && c >= '0' && c <= '9');
+}
+
+static bool aml_skip_name(const uint8_t **cursor, const uint8_t *end) {
+  const uint8_t *p = *cursor;
+  if (p < end && *p == 0x5c) { /* RootChar */
+    ++p;
+  } else {
+    while (p < end && *p == 0x5e) { /* ParentPrefixChar */
+      ++p;
+    }
+  }
+  if (p == end) {
+    return false;
+  }
+  unsigned segments = 1;
+  if (*p == 0) {
+    segments = 0;
+    ++p;
+  } else if (*p == 0x2e) { /* DualNamePrefix */
+    segments = 2;
+    ++p;
+  } else if (*p == 0x2f) { /* MultiNamePrefix */
+    ++p;
+    if (p == end || !*p) {
+      return false;
+    }
+    segments = *p++;
+  }
+  if ((size_t)(end - p) < segments * 4U) {
+    return false;
+  }
+  for (unsigned i = 0; i < segments * 4U; ++i) {
+    if (!aml_name_char(p[i], i % 4 == 0)) {
+      return false;
+    }
+  }
+  *cursor = p + segments * 4U;
+  return true;
+}
+
+static bool aml_skip_data(const uint8_t **cursor, const uint8_t *end) {
+  const uint8_t *p = *cursor;
+  if (p == end) {
+    return false;
+  }
+  unsigned bytes;
+  switch (*p++) {
+  case 0: case 1: case 0xff: bytes = 0; break;
+  case 0x0a: bytes = 1; break;
+  case 0x0b: bytes = 2; break;
+  case 0x0c: bytes = 4; break;
+  case 0x0e: bytes = 8; break;
+  case 0x0d: /* StringPrefix */
+    while (p < end && *p) {
+      ++p;
+    }
+    bytes = 1;
+    break;
+  case 0x11: case 0x12: case 0x13: /* Buffer, Package, VarPackage */
+    p = aml_package(&p, end);
+    if (!p) {
+      return false;
+    }
+    bytes = 0;
+    break;
+  default:
+    return aml_skip_name(cursor, end);
+  }
+  if ((size_t)(end - p) < bytes) {
+    return false;
+  }
+  *cursor = p + bytes;
+  return true;
+}
+
+typedef struct {
+  uint8_t a, b;
+  bool found;
+} sleep_types_t;
+
+static bool aml_sleep_types(const uint8_t **cursor, const uint8_t *end,
+                            sleep_types_t *types) {
+  if (*cursor == end || *(*cursor)++ != 0x12 || types->found) {
+    return false;
+  }
+  const uint8_t *limit = aml_package(cursor, end);
+  if (!limit || *cursor == limit) {
+    return false;
+  }
+  uint8_t elements = *(*cursor)++;
+  if (elements < 2 || elements > 4 || !aml_byte_integer(cursor, limit, &types->a) ||
+      !aml_byte_integer(cursor, limit, &types->b)) {
+    return false;
+  }
+  for (uint8_t i = 2; i < elements; ++i) {
+    uint8_t reserved;
+    if (!aml_byte_integer(cursor, limit, &reserved) || reserved) {
+      return false;
+    }
+  }
+  types->found = *cursor == limit;
+  return types->found;
+}
+
+/* Walk static declarations in the root namespace and Scope(\\). Never
+ * search inside raw Buffer data, method bodies or a different namespace.
+ * Firmware that needs AML execution to produce _S5 uses the APM fallback. */
+static bool aml_root(const uint8_t *p, const uint8_t *end, unsigned depth,
+                     sleep_types_t *types) {
+  if (depth > 8) {
+    return false;
+  }
+  while (p < end) {
+    uint8_t op = *p++;
+    if (op == 0x08) { /* NameOp */
+      const uint8_t *name = p;
+      if (!aml_skip_name(&p, end)) {
+        return false;
+      }
+      name += *name == 0x5c;
+      bool s5_name = p - name == 4 && memcmp(name, "_S5_", 4) == 0;
+      if (!(s5_name ? aml_sleep_types(&p, end, types) : aml_skip_data(&p, end))) {
+        return false;
+      }
       continue;
     }
-    const uint8_t *name = p + (*p == 0x5c);
-    if (memcmp(name, "_S5_", 4) || name[4] != 0x12) { /* PackageOp */
+    if (op == 0x06 || op == 0x15) { /* Alias or External */
+      if (!aml_skip_name(&p, end)) {
+        return false;
+      }
+      if (op == 0x06) {
+        if (!aml_skip_name(&p, end)) {
+          return false;
+        }
+      } else if ((size_t)(end - p) >= 2) {
+        p += 2;
+      } else {
+        return false;
+      }
       continue;
     }
-    const uint8_t *start = name + 5;
-    const uint8_t *q = start;
-    uint8_t lead = *q++;
-    uint8_t extra = lead >> 6;
-    if ((size_t)(end - q) < extra || (extra && (lead & 0x30))) {
+    if (op == 0x10 || op == 0x14 || (op >= 0xa0 && op <= 0xa2)) {
+      const uint8_t *limit = aml_package(&p, end);
+      if (!limit) {
+        return false;
+      }
+      if (op == 0x10) { /* Only a root Scope is a source of _S5. */
+        const uint8_t *scope = p;
+        if (!aml_skip_name(&p, limit)) {
+          return false;
+        }
+        if (p - scope == 2 && scope[0] == 0x5c && scope[1] == 0 &&
+            !aml_root(p, limit, depth + 1, types)) {
+          return false;
+        }
+      }
+      p = limit;
+      continue;
+    }
+    if (op == 0xa3) { /* Noop */
+      continue;
+    }
+    if (op != 0x5b || p == end) {
       return false;
     }
-    uint32_t length = lead & (extra ? 0x0f : 0x3f);
-    for (uint8_t i = 0; i < extra; ++i) {
-      length |= (uint32_t)*q++ << (4U + 8U * i);
+    op = *p++;
+    if (op >= 0x81 && op <= 0x87) { /* Field, Device, Processor, etc. */
+      p = aml_package(&p, end);
+      if (!p) {
+        return false;
+      }
+      continue;
     }
-    if (length > (size_t)(end - start) || length <= (size_t)(q - start)) {
+    if ((op != 0x01 && op != 0x02 && op != 0x80 && op != 0x88) ||
+        !aml_skip_name(&p, end)) {
       return false;
     }
-    const uint8_t *limit = start + length;
-    uint8_t elements = *q++;
-    if (found || elements < 2 || elements > 4 ||
-        !aml_byte_integer(&q, limit, a) || !aml_byte_integer(&q, limit, b)) {
-      return false;
+    if (op == 0x01 || op == 0x80) { /* Mutex or OperationRegion */
+      if (p == end) {
+        return false;
+      }
+      ++p;
     }
-    for (uint8_t i = 2; i < elements; ++i) {
-      uint8_t reserved;
-      if (!aml_byte_integer(&q, limit, &reserved) || reserved) {
+    unsigned args = op == 0x80 ? 2 : op == 0x88 ? 3 : 0;
+    while (args--) {
+      if (!aml_skip_data(&p, end)) {
         return false;
       }
     }
-    if (q != limit) {
-      return false;
-    }
-    found = true;
-    p = limit;
   }
-  return found;
+  return true;
 }
 
 static uint16_t control_port(const uint8_t *fadt, uint32_t length,
@@ -189,10 +356,10 @@ static uint16_t control_port(const uint8_t *fadt, uint32_t length,
     uint32_t port = read32(gas + 4);
     return gas[0] == 1 && gas[1] >= 16 && gas[2] == 0 &&
                    (gas[3] == 0 || gas[3] == 2) && !read32(gas + 8) &&
-                   port && port <= 0xfffeU ? (uint16_t)port : 0;
+                   port >= 0x100U && port <= 0xfffeU && !(port & 1U) ? (uint16_t)port : 0;
   }
   uint32_t port = read32(fadt + legacy);
-  return port && port <= 0xfffeU ? (uint16_t)port : 0;
+  return port >= 0x100U && port <= 0xfffeU && !(port & 1U) ? (uint16_t)port : 0;
 }
 
 void acpi_init(void) {
@@ -248,10 +415,12 @@ void acpi_init(void) {
     if (!aml) {
       aml = table(read32(fadt + 40), "DSDT", &aml_size);
     }
-    if (!aml || !aml_s5(aml + SDT_HEADER, aml + aml_size,
-                         &s5.type_a, &s5.type_b)) {
+    sleep_types_t types = {0};
+    if (!aml || !aml_root(aml + SDT_HEADER, aml + aml_size, 0, &types) || !types.found) {
       continue;
     }
+    s5.type_a = types.a;
+    s5.type_b = types.b;
     s5.pm1a = a;
     s5.pm1b = b;
     uint32_t smi = read32(fadt + 48);

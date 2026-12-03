@@ -113,6 +113,7 @@ static void open(void) {
     rtc_source_t source = rtc_read(&date);
     switch (source) {
     case RTC_UNSET:
+      serial_print("[RTC] Date unavailable or reset\n");
       date = (rtc_date_t){2000, 1, 1, 0, 0, 0};
       status = "RTC date unavailable or reset. Enter the current date and time.";
       break;

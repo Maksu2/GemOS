@@ -91,6 +91,8 @@ void gemfs_init(void);
 int gemfs_available(void);
 /* The ATA device GemFS is mounted on, -1 for none. */
 int gemfs_device(void);
+/* A mounted volume completed its startup consistency check. */
+int gemfs_boot_verified(void);
 /* In-memory estimate, including metadata. Does not wait on disk I/O. */
 int gemfs_space(uint32_t *total_kib, uint32_t *free_kib);
 

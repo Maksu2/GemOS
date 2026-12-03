@@ -45,7 +45,8 @@ after which tools/mkgemfs check finds nothing wrong. --slow-writes N lets
 QEMU write only N requests per second to the data disk. --expect-unchanged
 data|boot compares the SHA-256 of the disk image ("data") or of its boot
 area in front of the partition ("boot") before and after the test: the
-kernel must not have written a single byte there.
+kernel must not have written a single byte there. Use "files" to compare
+all GemFS directory entries and contents except the boot log.
 
 --install boots --image as the install floppy (make all: build/install.img)
 next to an empty 64 MB disk: GemOS runs in setup mode, GemOS Setup
@@ -144,6 +145,16 @@ def set_resolution(width, height):
     SCREEN_SIZE = (width, height)
     UI_SCALE = 2 if width >= 1920 and height >= 1080 else 1
 
+def wallpaper_sky(y, height):
+    """The vertical gradient outside the built-in wallpaper's crystal."""
+    mid = height // 2
+    if y < mid:
+        a, b, offset, span = (18, 27, 45), (29, 41, 69), y, mid
+    else:
+        a, b, offset, span = (29, 41, 69), (17, 26, 43), y - mid, height - mid
+    return tuple((x * (span - offset) + z * offset) // span for x, z in zip(a, b))
+
+
 # Machine variants for --matrix: name, extra arguments, log lines that
 # must appear (regular expressions).
 MATRIX = [
@@ -178,7 +189,7 @@ MATRIX = [
      ["--data-disk", "damaged", "--expect-unchanged", "data"],
      [r"\[GemFS\] [^\n]*: superblock checksum mismatch, not mounted",
       r"\[GemFS\] No GemFS disk"]),
-    ("second-boot", ["--preboot", "--expect-unchanged", "data"],
+    ("second-boot", ["--preboot", "--expect-unchanged", "files"],
      [r"\[GemFS\] Mounted GemFS v4",
       r"\[PROC\] Programs on GemFS: 0 seeded, 4 up to date"]),
     # every write takes about 80 ms, as on a busy host (CI once took longer
@@ -186,7 +197,7 @@ MATRIX = [
     ("slow-disk", ["--slow-writes", "12"],
      [r"\[GemFS\] Mounted GemFS v4",
       r"\[PROC\] Programs on GemFS: 4 seeded, 0 up to date"]),
-    # Shutdown cannot turn the machine off: the kernel halts instead
+    # Without ACPI, exercise the APM fallback.
     ("no-acpi", ["--no-acpi"], [r"\[GemFS\] Mounted GemFS v4"]),
     # a crash left blocks and inodes that nothing uses: a boot that cannot
     # read the whole tree leaves them, the next one frees them
@@ -500,6 +511,31 @@ LEFTOVERS_RECLAIMED = ("[GemFS] Reclaimed 1064 blocks and 5 inodes that no "
 def mkgemfs(*args):
     return subprocess.run([sys.executable, MKGEMFS] + list(args),
                           capture_output=True)
+
+
+def gemfs_content(path):
+    """File and directory content, independent of the replaceable boot log."""
+    module = load_mkgemfs()
+    fs = module.GemFS(path)
+    try:
+        entries = []
+        pending = [(fs.resolve("/"), "")]
+        while pending:
+            directory, parent = pending.pop()
+            for _, _, number, kind, name in fs.entries(directory):
+                filename = f"{parent}/{name}"
+                inode = fs.read_inode(number)
+                if filename == "/Boot log.txt" and kind == module.TYPE_FILE and inode.flags & 1:
+                    continue
+                if kind == module.TYPE_DIR:
+                    pending.append((number, filename))
+                    content = None
+                else:
+                    content = hashlib.sha256(fs.read_data(inode)).hexdigest()
+                entries.append((filename, kind, inode.flags, inode.version, content))
+        return sorted(entries)
+    finally:
+        fs.close()
 
 
 def random_bytes(size, seed):
@@ -1202,6 +1238,8 @@ class Smoke:
 
     def snapshot_disks(self):
         self.hashes = {name: self.disk_hash(name) for name in self.disks}
+        if "files" in self.args.expect_unchanged:
+            self.original_files = gemfs_content(self.disks["data"])
 
     def check_gemfs(self, when):
         if self.args.no_data_disk or self.args.data_disk != "gemfs":
@@ -1229,6 +1267,10 @@ class Smoke:
         if self.args.selftest:
             unchanged.append("spare")
         for name in unchanged:
+            if name == "files":
+                self.check(self.original_files == gemfs_content(self.disks["data"]),
+                           "disk: files outside the boot log are unchanged")
+                continue
             if name not in self.disks:
                 self.check(False, "disk: %s image unchanged" % name,
                            "no %s disk in this run" % name)
@@ -1277,7 +1319,7 @@ class Smoke:
         before = sha256(data)
         self.start_qemu("leftovers-serial.log")
         try:
-            done = self.wait_for(lambda t: "[PROC] Programs on GemFS" in t,
+            done = self.wait_for(lambda t: "[BOOTLOG] GemFS check incomplete; skipped" in t,
                                  self.args.boot_timeout)
         finally:
             self.stop_qemu()
@@ -1321,7 +1363,13 @@ class Smoke:
         index = 0
         for name in names:
             if name in self.disks:
-                drive = disk % (self.disks[name], index)
+                path = self.disks[name]
+                fault_config = getattr(self.args, "boot_write_fault", None)
+                if name == "boot" and fault_config:
+                    path = f"blkdebug:{fault_config}:{path}"
+                drive = disk % (path, index)
+                if path != self.disks[name]:
+                    drive += ",werror=report"
                 if self.disks[name] == self.disks.get("data") and \
                         self.args.slow_writes:
                     drive += ",throttling.iops-write=%d" % self.args.slow_writes
@@ -1348,8 +1396,10 @@ class Smoke:
         if self.args.cpu:
             cmd += ["-cpu", self.args.cpu]
         now = time.gmtime()
-        cmd += ["-rtc", "base=%04d-%02d-%02dT%02d:%02d:%02d"
-                % (now[:5] + (60 - CLOCK_FLIP,))]
+        base = getattr(self.args, "rtc_base", None)
+        if base is None:
+            base = "%04d-%02d-%02dT%02d:%02d:%02d" % (now[:5] + (60 - CLOCK_FLIP,))
+        cmd += ["-rtc", "base=" + base]
         self.clock_flip_at = time.monotonic() + CLOCK_FLIP
         cmd += [
             "-m", "%dM" % self.args.memory,
@@ -1443,7 +1493,10 @@ class Smoke:
         width, height = (v // UI_SCALE for v in SCREEN_SIZE)
         topbar = (300, 5)
         dock = (width - 60, height - 10)
-        wallpaper = (600, 300)
+        wallpaper = (width - 25, height // 2)
+        built_in = "[GFX] Built-in wallpaper prepared" in self.log_text()
+        background = (wallpaper_sky(wallpaper[1] * UI_SCALE, SCREEN_SIZE[1])
+                      if built_in else DESKTOP_RGB)
 
         def problem(image):
             bar = image.logical_rgb(topbar)
@@ -1454,7 +1507,7 @@ class Smoke:
                 return "topbar pixel is #%02x%02x%02x" % bar
             if image.logical_rgb(dock) != BAR_RGB:
                 return "dock pixel is #%02x%02x%02x" % image.logical_rgb(dock)
-            if wall != DESKTOP_RGB:
+            if wall != background:
                 return "wallpaper pixel is #%02x%02x%02x" % wall
             return None
 
@@ -1476,10 +1529,11 @@ class Smoke:
 
     def cursor_frames(self):
         """A mouse move that changes nothing else draws only the cursor
-        again: no full frame, and no trace of the arrow where it was (the
-        wallpaper is a solid color)."""
+        again: no full frame, and the wallpaper pixels under the old
+        cursor agree with a frame captured before the move."""
         full0, partial0, cursor0 = self.frame_counts()
         self.pointer.home()
+        before = self.screendump("cursor-before", save=False)
         for point in CURSOR_PATH:
             self.pointer.move_to(point)
         full1, partial1, cursor1 = self.frame_counts()
@@ -1500,14 +1554,16 @@ class Smoke:
         bad = []
         for y in range(30 * s, (SCREEN_SIZE[1] // s - DOCK_HEIGHT - 2) * s):
             row = image.pixels[y * stride:(y + 1) * stride]
+            original = before.pixels[y * stride:(y + 1) * stride]
             if y0 <= y < y1:
                 row = row[:x0 * 3] + row[x1 * 3:]
-            if not all_color(row, DESKTOP_RGB):
+                original = original[:x0 * 3] + original[x1 * 3:]
+            if row != original:
                 bad.append(y // s)
         self.check(not bad, "frames: no trace of the cursor on the wallpaper",
                    "cursor-moved.png, %s" % (
                        "rows with other pixels: %s" % spans(sorted(set(bad)))
-                       if bad else "solid desktop"))
+                       if bad else "wallpaper matches the starting frame"))
 
     def clock(self):
         """The clock in the topbar shows the new minute by itself: the GUI
@@ -1564,7 +1620,7 @@ class Smoke:
         issue, _ = self.watch_screen(
             "menu-switched",
             lambda image: None
-            if image.logical_rgb((18, 41)) == DESKTOP_RGB
+            if image.logical_rgb((18, 41)) == image.logical_rgb((image.width // UI_SCALE - 25, 41))
             and image.logical_rgb((95, 41)) == PAPER_RGB
             else "Apps did not replace the GemOS menu",
             self.args.app_timeout,
@@ -2959,7 +3015,10 @@ class Smoke:
 
     def check_explorer_names(self):
         disk = self.disks["data"]
-        for path, entries in [("/", {"Home/", "ABOUT.ELF", "UTERM.ELF", "USRSMOKE.ELF", "UTEXTEDIT.ELF"}),
+        root = {"Home/", "ABOUT.ELF", "UTERM.ELF", "USRSMOKE.ELF", "UTEXTEDIT.ELF"}
+        if "[BOOTLOG] Saved /Boot log.txt" in self.log_text():
+            root.add("Boot log.txt")
+        for path, entries in [("/", root),
                               (EXPLORER_HOME, {"My Work/", "New Notes/", "New Text.txt"}),
                               (RENAME_DIR, {"final notes.txt", "taken.txt"}),
                               (EXPLORER_HOME + "/New Notes", set())]:
@@ -3372,7 +3431,7 @@ class Smoke:
         boots = 2 if self.args.selftest or self.args.explorer or \
             self.args.packages or self.args.install or \
             self.args.upgrade_from else 1
-        reboot_hash = None
+        reboot_files = None
         for boot in range(1, boots + 1):
             if boot == 2:
                 if self.args.install:
@@ -3381,7 +3440,7 @@ class Smoke:
                     self.check_gemfs("before restarting")
                 elif self.args.explorer:
                     self.check_gemfs("before restarting")
-                    reboot_hash = sha256(self.disks["data"])
+                    reboot_files = gemfs_content(self.disks["data"])
                 else:
                     self.check_between_boots()
             if not self.run_once(boot):
@@ -3395,8 +3454,8 @@ class Smoke:
             self.check_upgrade_files()
         if self.args.explorer:
             self.check_explorer_names()
-            self.check(sha256(self.disks["data"]) == reboot_hash,
-                       "disk: reboot and reopening the file made no writes")
+            self.check(gemfs_content(self.disks["data"]) == reboot_files,
+                       "disk: reboot and reopening the file left all other files unchanged")
 
     def run_once(self, boot):
         """One QEMU run of the test; False if it could not finish."""
@@ -3508,11 +3567,10 @@ def main():
                         help="after --preboot, leave on the data disk what "
                         "a crash can leave; the kernel must free it")
     parser.add_argument("--expect-unchanged", action="append", default=[],
-                        choices=("data", "boot"),
-                        help="that disk image must be the same afterwards")
+                        choices=("data", "boot", "files"),
+                        help="compare the disk, boot area or files apart from the boot log")
     parser.add_argument("--no-acpi", action="store_true",
-                        help="a machine without ACPI: Shutdown cannot turn "
-                        "it off")
+                        help="exercise the APM fallback on a machine without ACPI")
     parser.add_argument("--vga-mem", type=int, default=0, metavar="MB",
                         help="VRAM of the QEMU VGA (default: QEMU's 16)")
     parser.add_argument("--cpu", help="QEMU CPU model and feature flags")

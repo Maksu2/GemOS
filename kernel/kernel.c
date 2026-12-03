@@ -14,7 +14,9 @@
 #include "setup/setup.h"
 #include "ui/textcon.h"
 #include "../drivers/ata.h"
+#include "boot_log.h"
 #include "console.h"
+#include "gui/wallpaper.h"
 #include "fpu.h"
 #include "gdt.h"
 #include "idt.h"
@@ -402,7 +404,7 @@ void kernel_main(const boot_info_t *loader_info) {
   gfx_init_context(&screen_ctx, (uint32_t *)backbuffer, screen_width,
                    screen_height, screen_pitch, 32);
 
-  /* Clear screen to Desktop Color immediately */
+  desktop_prepare(screen_width, screen_height);
   desktop_draw(&screen_ctx);
   serial_print("[BOOT] Desktop drawn\n");
 
@@ -460,6 +462,7 @@ void kernel_main(const boot_info_t *loader_info) {
   date_time_register();
   task_manager_register();
   hardware_info_register();
+  wallpaper_settings_register();
 
   serial_print("[BOOT] Window Manager Active\n");
 
@@ -471,6 +474,7 @@ void kernel_main(const boot_info_t *loader_info) {
   process_seed_userland();
 #endif
   package_init(); /* installed apps into the Apps menu */
+  wallpaper_restore();
   setup_init();   /* setup mode: GemOS Setup opens */
 
 #ifdef GEMOS_SELFTEST
@@ -601,6 +605,9 @@ void kernel_main(const boot_info_t *loader_info) {
 
         ms = (uint32_t)(timer_get_ticks() - now);
         frames_full++;
+        if (frames_full == 1) {
+          boot_log_finish();
+        }
         full_ms_total += ms;
         full_ms_max = ms > full_ms_max ? ms : full_ms_max;
       } else if (damage_count > 0) {

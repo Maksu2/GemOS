@@ -14,5 +14,6 @@ char *system_mib(char *end, uint32_t kib);
 void task_manager_register(void);
 void hardware_info_register(void);
 void date_time_register(void);
+void wallpaper_settings_register(void);
 
 #endif

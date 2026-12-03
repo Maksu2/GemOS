@@ -111,14 +111,13 @@ Zasady:
 
 **Zakres:**
 
-- **Porządne wyłączanie:** ACPI (stan S5 z tablic BIOS-u), a APM jako zapas dla starszych BIOS-ów. Toshiba gaśnie sama.
-- **Bateria i zasilacz** w topbarze.
+- **Porządne wyłączanie:** ACPI (stan S5 z tablic BIOS-u), z APM jako zapasem dla starszych BIOS-ów i ekranem ręcznego wyłączenia.
 - **Menedżer zadań:** procesy, pamięć każdego z nich, zakończenie procesu, zajętość RAM-u i dysku.
 - **Informacje o systemie:** procesor, RAM, karta i tryb grafiki, dyski i urządzenia PCI. To pomoże też z „uniwersalnie”, bo widać, czego GemOS nie zna.
-- **Ustawienia:** data i godzina oraz tapeta z obrazka.
-- **Log na dysku:** log startu zapisany w pliku, do diagnozy prawdziwego sprzętu bez kabla szeregowego.
+- **Ustawienia:** ręczna data i godzina oraz tapeta z obrazka. Po utracie ustawień CMOS zegar można ustawić ponownie.
+- **Log na dysku:** jeden plik ostatniego startu do 16 KiB, do diagnozy prawdziwego sprzętu bez kabla szeregowego.
 
-**Na Toshibie:** Shutdown wyłącza laptopa, a stan baterii zgadza się z rzeczywistością.
+**Na Toshibie do sprawdzenia:** czy jej BIOS obsługuje wyłączenie przez ACPI S5 lub APM.
 
 ### 0.8 — Polskie litery
 
