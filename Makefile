@@ -100,6 +100,8 @@ DISK_IMAGE := $(BUILD_DIR)/disk.img
 UPDATE_IMAGE := $(BUILD_DIR)/update.img
 INSTALL_IMAGE := $(BUILD_DIR)/install.img
 SYSTEM_PACKAGE := $(BUILD_DIR)/GEMOS.GPK
+RICHTEXT_PACKAGE := $(BUILD_DIR)/RICHTEXT.GPK
+RICHTEXT_FONTS := $(wildcard assets/richtext/*.GFN) assets/richtext/OFL-FONTS.TXT
 CD_IMAGE := $(BUILD_DIR)/gemos.iso
 RUST_SDK := $(RUST_BUILD_DIR)/libgemos.rlib
 RUST_DEMO_LIB := $(RUST_BUILD_DIR)/librustdemo.a
@@ -252,7 +254,7 @@ $(call obj,kernel/entry.S): VERSION
 # Keep intermediate files (e.g. build/uterm_image.bin) instead of deleting them
 .SECONDARY:
 
-all: $(OS_IMAGE) $(UPDATE_IMAGE) $(INSTALL_IMAGE) $(CD_IMAGE)
+all: $(OS_IMAGE) $(UPDATE_IMAGE) $(INSTALL_IMAGE) $(CD_IMAGE) $(RICHTEXT_PACKAGE)
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
@@ -347,6 +349,18 @@ $(RUST_BUILD_DIR)/libcanvasprobe.a: $(USERLAND_DIR)/selftest/canvas_probe.rs $(R
 
 $(BUILD_DIR)/canvasprobe.elf: $(RUST_RUNTIME) $(call obj,$(USERLAND_DIR)/selftest/canvas_abi_probe.c) $(RUST_BUILD_DIR)/libcanvasprobe.a $(USER_LDSCRIPT)
 	$(link-rust)
+
+$(RUST_BUILD_DIR)/librichtext.a: $(USERLAND_DIR)/richtext/main.rs \
+                                $(wildcard $(USERLAND_DIR)/richtext/*.rs) $(RUST_SDK) Makefile
+	$(RUSTC) $(GEMOS_RUSTFLAGS) --crate-name richtext --crate-type staticlib \
+	  --extern gemos=$(RUST_SDK) $< -o $@
+
+$(BUILD_DIR)/RICHTEXT.ELF: $(RUST_RUNTIME) $(RUST_BUILD_DIR)/librichtext.a $(USER_LDSCRIPT)
+	$(link-rust)
+
+$(RICHTEXT_PACKAGE): $(BUILD_DIR)/RICHTEXT.ELF $(RICHTEXT_FONTS) tools/mkgpk VERSION
+	tools/mkgpk app $@ --name rich-text --title 'Rich Text' --version $(GEMOS_VERSION) \
+	  --program RICHTEXT.ELF $(BUILD_DIR)/RICHTEXT.ELF $(RICHTEXT_FONTS)
 
 $(BUILD_DIR)/explorer.elf: $(RUST_RUNTIME) $(RUST_EXPLORER_LIB) $(USER_LDSCRIPT)
 	$(link-rust)
@@ -566,7 +580,8 @@ debug: $(DISK_IMAGE)
 # no CMOV, FCMOV, FCOMI or long NOPs (tools/check-i586)
 check-cpu: $(KERNEL_ELF) $(BUILD_DIR)/usrsmoke.elf $(BUILD_DIR)/uterm.elf \
            $(BUILD_DIR)/about.elf $(BUILD_DIR)/utextedit.elf \
-           $(BUILD_DIR)/explorer.elf $(BUILD_DIR)/versions.elf $(BUILD_DIR)/setup.elf $(BUILD_DIR)/paint.elf $(BUILD_DIR)/photos.elf
+           $(BUILD_DIR)/explorer.elf $(BUILD_DIR)/versions.elf $(BUILD_DIR)/setup.elf \
+           $(BUILD_DIR)/paint.elf $(BUILD_DIR)/photos.elf $(BUILD_DIR)/RICHTEXT.ELF
 	tools/check-i586 $^
 
 # Self-test image: the same build with SELFTEST=1 in build/selftest/

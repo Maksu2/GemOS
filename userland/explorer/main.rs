@@ -246,6 +246,7 @@ impl NamePrompt {
 enum Kind {
     Directory,
     Text,
+    RichText,
     Bitmap,
     Photo,
     Program,
@@ -259,6 +260,8 @@ impl Kind {
             Self::Directory
         } else if suffix(name, b".txt") || suffix(name, b".gemtext") {
             Self::Text
+        } else if suffix(name, b".rtf") {
+            Self::RichText
         } else if suffix(name, b".bmp") {
             Self::Bitmap
         } else if suffix(name, b".png") || suffix(name, b".jpg") || suffix(name, b".jpeg") {
@@ -801,6 +804,14 @@ impl Explorer {
         self.last_click = None;
         match Kind::of(&entry) {
             Kind::Directory => self.navigate(path, window),
+            Kind::RichText => {
+                self.selected = None;
+                match fs::open(path.cstr()) {
+                    Ok(()) => {}
+                    Err(Error(-6)) => self.set_status(b"", b"Install Rich Text in Version Manager.", true),
+                    Err(_) => self.set_status(b"Could not open ", entry.name(), true),
+                }
+            }
             Kind::Text | Kind::Bitmap | Kind::Photo | Kind::Program => {
                 self.selected = None;
                 if fs::open(path.cstr()).is_err() {

@@ -117,7 +117,17 @@ pub enum Event {
 pub struct Canvas(i32);
 impl Canvas {
     pub fn open(title: &CStr, width: u32, height: u32, icon: Icon, fixed: bool) -> Result<Self> {
-        let flags = icon as u32 | if fixed { 0x8000_0000 } else { 0 };
+        Self::open_flags(title, width, height, icon, fixed, 0)
+    }
+
+    pub fn open_unicode(title: &CStr, width: u32, height: u32, icon: Icon,
+                        fixed: bool) -> Result<Self> {
+        Self::open_flags(title, width, height, icon, fixed, 0x4000_0000)
+    }
+
+    fn open_flags(title: &CStr, width: u32, height: u32, icon: Icon,
+                  fixed: bool, extra: u32) -> Result<Self> {
+        let flags = icon as u32 | extra | if fixed { 0x8000_0000 } else { 0 };
         syscall_result(unsafe { gemos_rust_canvas_open(title.as_ptr(), width, height, flags) })
             .map(Self)
     }

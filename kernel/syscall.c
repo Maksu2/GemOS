@@ -800,6 +800,13 @@ static int syscall_open_path(uintptr_t path_ptr) {
   if (path_ends_in(path, ".txt") || path_ends_in(path, ".gemtext")) {
     return utextedit_launcher_spawn(path) >= 0 ? GEMOS_OK : GEMOS_ERR_BUSY;
   }
+  if (path_ends_in(path, ".rtf")) {
+    const char *program = "/Apps/rich-text/RICHTEXT.ELF";
+    gemfs_stat_t info;
+    if (gemfs_stat(program, &info) != GEMFS_OK || info.type != GEMFS_TYPE_FILE)
+      return GEMOS_ERR_NOENT;
+    return process_spawn_user_with_arg(program, path) >= 0 ? GEMOS_OK : GEMOS_ERR_BUSY;
+  }
   if (path_ends_in(path, ".png") || path_ends_in(path, ".jpg") || path_ends_in(path, ".jpeg")) {
     return photos_launch(path) >= 0 ? GEMOS_OK : GEMOS_ERR_BUSY;
   }

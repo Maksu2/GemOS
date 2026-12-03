@@ -144,7 +144,7 @@ i zgodność opisuje [UTF-8 w GemOS](UTF8.md).
 - pogrubienie, kursywa, przekreślenie i reszta stylów;
 - zapis do podzbioru RTF.
 
-Fonty leżą jako pliki na GemFS, a nie w jądrze, więc dawny limit dyskietki go nie dotyczy. Potrzebuje płótna z 0.5 i polskich liter z 0.8.
+Fonty leżą jako pliki na GemFS, a nie w jądrze, więc dawny limit dyskietki go nie dotyczy. Potrzebuje płótna z 0.5 i polskich liter z 0.8. [Instalacja i podzbiór RTF](RICH-TEXT.md).
 
 ### 0.10 — Sprzęt szerzej
 
