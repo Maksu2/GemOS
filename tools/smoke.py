@@ -1465,7 +1465,10 @@ class Smoke:
             if self.qemu.poll() is not None:
                 raise SmokeError("QEMU exited with status %d"
                                  % self.qemu.returncode)
-            if time.monotonic() > limit:
+            now = time.monotonic()
+            if now >= self.deadline:
+                raise SmokeError("overall smoke deadline exhausted while waiting for the guest")
+            if now >= limit:
                 return None
             time.sleep(0.2)
 
@@ -3663,7 +3666,7 @@ def run_matrix(args):
                "--timeout", "%.0f" % max(budget, 1.0)] + extra
         for pattern in logs:
             cmd += ["--expect-log", pattern]
-        print("== matrix: %s" % name, flush=True)
+        print("== matrix: %s (%.0f s)" % (name, budget), flush=True)
         result = subprocess.run(cmd)
         if result.returncode != 0:
             failed.append(name)
