@@ -134,6 +134,7 @@ fn draw_entry(frame: &mut Frame, row: Rect, type_x: i32, entry: &DirectoryEntry,
         Kind::Directory => (Icon::Folder, b"Folder"),
         Kind::Text => (Icon::Text, b"Text file"),
         Kind::Bitmap => (Icon::Paint, b"BMP image"),
+        Kind::Photo => (Icon::Paint, b"Photo"),
         Kind::Program => (Icon::Program, b"Program"),
         Kind::File => (Icon::File, b"File"),
     };

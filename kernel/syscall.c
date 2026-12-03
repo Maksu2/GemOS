@@ -10,6 +10,7 @@
 #include "scheduler.h"
 #include "../apps/textedit/utextedit_launcher.h"
 #include "../apps/paint/paint.h"
+#include "../apps/photos/photos.h"
 
 #include "../drivers/pit.h"
 #include "../drivers/serial.h"
@@ -787,6 +788,9 @@ static int syscall_open_path(uintptr_t path_ptr) {
   if (result != GEMOS_OK) return result;
   if (path_ends_in(path, ".txt") || path_ends_in(path, ".gemtext")) {
     return utextedit_launcher_spawn(path) >= 0 ? GEMOS_OK : GEMOS_ERR_BUSY;
+  }
+  if (path_ends_in(path, ".png") || path_ends_in(path, ".jpg") || path_ends_in(path, ".jpeg")) {
+    return photos_launch(path) >= 0 ? GEMOS_OK : GEMOS_ERR_BUSY;
   }
   if (path_ends_in(path, ".bmp")) {
     return paint_launch(path) >= 0 ? GEMOS_OK : GEMOS_ERR_BUSY;

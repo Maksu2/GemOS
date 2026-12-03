@@ -194,6 +194,7 @@ int fat_dir_open(uint32_t directory, fat_directory_t *iter) {
 }
 
 static int dir_record(fat_directory_t *iter, const uint8_t **out) {
+  if (iter->slot == UINT32_MAX) return FAT_ERR_CORRUPT;
   if (iter->fixed && !iter->fixed_left) return FAT_END;
   if (!iter->fixed && iter->sector_at == cluster_sectors) {
     int status = chain_step(&iter->chain);

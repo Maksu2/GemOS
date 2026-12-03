@@ -359,7 +359,7 @@ INSTALL_DISK_SIZE = 64 * 1024 * 1024
 
 # --packages: Version Manager and the apps the packages put in the menu
 VERSIONS_MENU = (MENU_APPS, menu_item(130, 4))    # Apps -> Version Manager
-HELLO_MENU = (MENU_APPS, menu_item(130, 6))       # Apps -> Hello (installed)
+HELLO_MENU = (MENU_APPS, menu_item(130, 7))       # Apps -> Hello (installed)
 TEST_SYSTEM_VERSION = "9.9.9-smoke"
 MKGPK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mkgpk")
 MKFLOPPY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mkfloppy")
@@ -2785,9 +2785,14 @@ class Smoke:
         self.check(explorer_pid is not None
                    and "[WINDOW] Opened PID=%s " % explorer_pid.group(1) in log,
                    "explorer: EXPLORER.ELF owns its window in Ring 3")
-        path_end = (window.x + window.w - 53, window.y + 31)
-        self.explorer_screen("home-toolbar", "the path has room across the toolbar",
-                             lambda image: image.logical_rgb(path_end) == PAPER_RGB)
+        # The new source selector occupies the right end of the toolbar.
+        # Leave room for the path between it and the Up button.
+        path_end = (window.x + window.w - 83, window.y + 31)
+        selector = (window.x + window.w - 42, window.y + 31)
+        self.explorer_screen(
+            "home-toolbar", "the path and USB selector have separate space",
+            lambda image: image.logical_rgb(path_end) == PAPER_RGB and
+                          image.logical_rgb(selector) == (0xbf, 0xbb, 0xb0))
         blank = explorer_entry(window, 3)
         menu = self.explorer_context(blank, 2, "context-empty")
         since = len(self.log_text())

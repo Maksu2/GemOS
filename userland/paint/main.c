@@ -1,4 +1,5 @@
 #include <gemos/bmp.h>
+#include <gemos/image.h>
 #include <gemos/fs_abi.h>
 #include <gemos/paths.h>
 #include <gemos/window_abi.h>
@@ -39,7 +40,7 @@ static struct {
   unsigned width_index;
   gemos_point_t origin; /* document coordinate at the viewport's upper left */
   gemos_point_t start, last;
-  bool dragging, dirty, done;
+  bool dragging, dirty, done, imported;
   dialog_t dialog;
   action_t pending;
   char path[GEMOS_PATH_BYTES];
@@ -146,13 +147,13 @@ static void render_footer(void) {
   gemos_draw_fill(&paint.screen, (gemos_canvas_rect_t){0, FOOTER_Y, WIDTH, 1}, BORDER);
   const char *label = NULL;
   switch (paint.dialog) {
-  case DIALOG_OPEN: label = "Open BMP"; break;
-  case DIALOG_SAVE: label = "Save BMP"; break;
+  case DIALOG_OPEN: label = "Open image"; break;
+  case DIALOG_SAVE: label = "Save image"; break;
   case DIALOG_COLOR: label = "Color (RRGGBB)"; break;
   case DIALOG_DISCARD:
   case DIALOG_OVERWRITE:
     text_at(12, FOOTER_Y + 7, 420,
-        paint.dialog == DIALOG_DISCARD ? "Discard unsaved changes?" : "Replace the existing BMP?", ACCENT);
+        paint.dialog == DIALOG_DISCARD ? "Discard unsaved changes?" : "Replace the existing file?", ACCENT);
     button(yes_box, paint.dialog == DIALOG_DISCARD ? "Discard" : "Replace", true);
     button(no_box, "Cancel", false);
     break;
@@ -160,7 +161,7 @@ static void render_footer(void) {
     text_at(12, FOOTER_Y + 7, 592,
         paint.status ? paint.status :
         paint.dirty ? "Unsaved changes   |   Ctrl+S saves   |   Arrows pan" :
-                      "Ctrl+O opens a BMP   |   Ctrl+Z undoes   |   Arrows pan", MUTED);
+                      "Ctrl+O opens an image   |   Ctrl+Z undoes   |   Arrows pan", MUTED);
     break;
   }
   if (label) {
@@ -228,6 +229,7 @@ static void replace_image(gemos_surface_t replacement, const char *path) {
   paint.image = replacement;
   paint.origin = (gemos_point_t){0};
   paint.dirty = false;
+  paint.imported = false;
   strcpy(paint.path, path);
 }
 
@@ -243,72 +245,65 @@ static bool blank_image(void) {
 static void log_line(const char *line) { (void)gemos_debug_write(line, strlen(line)); }
 
 static bool open_image(const char *path) {
-  gemos_file_info_t info;
-  int32_t result = gemos_file_info(path, &info);
-  if (result != GEMOS_OK || info.type != GEMOS_FILE) {
-    status("Could not find that BMP.");
-    return false;
-  }
-  /* Allow room for larger Windows DIB headers and a small metadata area. */
-  if (info.size < 54 || info.size > GEMOS_CANVAS_MAX_WIDTH * GEMOS_CANVAS_MAX_HEIGHT * 3U + 65536U) {
-    status("BMP file size is outside the supported range.");
-    return false;
-  }
-  uint8_t *encoded = malloc(info.size);
-  if (!encoded) { status("Not enough memory to open the BMP."); return false; }
-  int32_t read = gemos_file_read_at(path, 0, encoded, info.size);
   gemos_surface_t loaded;
-  result = read == (int32_t)info.size
-               ? gemos_bmp_decode(encoded, info.size, &loaded) : GEMOS_ERR_IO;
-  free(encoded);
+  int32_t result = gemos_image_open(path, GEMOS_CANVAS_MAX_WIDTH, GEMOS_CANVAS_MAX_HEIGHT, &loaded);
   if (result != GEMOS_OK) {
-    if (result == GEMOS_ERR_TOO_BIG) status("Image exceeds 1024 x 768.");
-    else if (result == GEMOS_ERR_FORMAT) status("Use an uncompressed 24-bit BMP.");
-    else status("Could not read the BMP or allocate its pixels.");
+    if (result == GEMOS_ERR_NOENT) status("Could not find that image.");
+    else if (result == GEMOS_ERR_TOO_BIG) status("Image exceeds the decoding limit.");
+    else if (result == GEMOS_ERR_FORMAT) status("Use a 24-bit BMP, PNG or baseline JPEG.");
+    else status("Could not read or allocate the image.");
+    log_line("[PAINT] Open refused\n");
     return false;
   }
   replace_image(loaded, path);
+  paint.imported = !gemos_image_suffix(path, ".bmp");
   render_toolbar();
   render_view();
-  status("BMP opened.");
-  log_line("[PAINT] Opened BMP\n");
+  status("Image opened.");
+  log_line(gemos_image_suffix(path, ".bmp") ? "[PAINT] Opened BMP\n" : "[PAINT] Opened image\n");
   return true;
 }
 
 static bool save_image(const char *path) {
   uint8_t *encoded;
   size_t length;
-  if (gemos_bmp_encode(&paint.image, &encoded, &length) != GEMOS_OK) {
-    status("Not enough memory to encode the BMP.");
+  bool png = gemos_image_suffix(path, ".png");
+  int result = png ? gemos_png_encode(&paint.image, &encoded, &length) :
+                     gemos_bmp_encode(&paint.image, &encoded, &length);
+  if (result != GEMOS_OK) {
+    status("Not enough memory to encode the image.");
     return false;
   }
   int32_t wrote = gemos_file_write(path, (const char *)encoded, length);
   free(encoded);
   if (wrote != (int32_t)length) {
-    status("Could not save the BMP. Check the path and free space.");
+    status("Could not save the image. Check the path and free space.");
     return false;
   }
   if (path != paint.path) strcpy(paint.path, path);
   paint.dirty = false;
   paint.undo_dirty = true;
+  paint.imported = false;
   render_toolbar();
-  status("BMP saved.");
-  log_line("[PAINT] Saved BMP\n");
+  status(png ? "PNG saved." : "BMP saved.");
+  log_line(png ? "[PAINT] Saved PNG\n" : "[PAINT] Saved BMP\n");
   return true;
 }
 
-static bool bitmap_path(char out[GEMOS_PATH_BYTES], const char *input) {
+static bool image_path(char out[GEMOS_PATH_BYTES], const char *input, bool save) {
   size_t len = strlen(input);
   if (!len) return false;
   const char *prefix = input[0] == '/' ? "" : GEMOS_HOME_PATH "/";
   size_t prefix_len = strlen(prefix);
-  bool extension = len >= 4 && input[len - 4] == '.' &&
-      (input[len - 3] | 32) == 'b' && (input[len - 2] | 32) == 'm' &&
-      (input[len - 1] | 32) == 'p';
-  if (len + prefix_len + (extension ? 0U : 4U) >= GEMOS_PATH_BYTES) return false;
+  const char *leaf = strrchr(input, '/');
+  const char *ext = strrchr(leaf ? leaf + 1 : input, '.');
+  if (ext && !gemos_image_suffix(input, ".bmp") && !gemos_image_suffix(input, ".png") &&
+      (save || (!gemos_image_suffix(input, ".jpg") && !gemos_image_suffix(input, ".jpeg"))))
+    return false;
+  if (len + prefix_len + (ext ? 0U : 4U) >= GEMOS_PATH_BYTES) return false;
   strcpy(out, prefix);
   strcpy(out + prefix_len, input);
-  if (!extension) strcpy(out + prefix_len + len, ".bmp");
+  if (!ext) strcpy(out + prefix_len + len, ".bmp");
   return true;
 }
 
@@ -369,11 +364,15 @@ static void accept_dialog(void) {
     return;
   }
   char path[GEMOS_PATH_BYTES];
-  if (!bitmap_path(path, paint.input)) { status("Enter a valid BMP path."); return; }
+  if (!image_path(path, paint.input, dialog == DIALOG_SAVE)) {
+    status(dialog == DIALOG_SAVE ? "Use a .png or .bmp path." : "Use a .png, .jpg or .bmp path.");
+    return;
+  }
   if (dialog == DIALOG_OPEN) (void)open_image(path);
   else if (dialog == DIALOG_SAVE) {
     gemos_file_info_t info;
-    if (strcmp(path, paint.path) != 0 && gemos_file_info(path, &info) == GEMOS_OK) {
+    if ((paint.imported || strcmp(path, paint.path) != 0) &&
+        gemos_file_info(path, &info) == GEMOS_OK) {
       if (info.type != GEMOS_FILE) { status("That path is a folder."); return; }
       strcpy(paint.pending_save, path);
       start_dialog(DIALOG_OVERWRITE, "");
@@ -416,15 +415,28 @@ static void undo(void) {
   log_line("[PAINT] Undo\n");
 }
 
+static void save_dialog(void) {
+  if (gemos_image_suffix(paint.path, ".jpg") || gemos_image_suffix(paint.path, ".jpeg")) {
+    char suggested[GEMOS_PATH_BYTES];
+    strcpy(suggested, paint.path);
+    strcpy(strrchr(suggested, '.'), ".png");
+    start_dialog(DIALOG_SAVE, suggested);
+  } else {
+    start_dialog(DIALOG_SAVE, paint.path);
+  }
+}
+
 static void file_action(file_button_t item) {
   switch (item) {
   case FILE_NEW: request(ACTION_NEW); break;
   case FILE_OPEN: request(ACTION_OPEN); break;
   case FILE_SAVE:
-    if (paint.path[0]) { (void)save_image(paint.path); break; }
-    start_dialog(DIALOG_SAVE, "");
+    if (!paint.imported && (gemos_image_suffix(paint.path, ".bmp") ||
+                            gemos_image_suffix(paint.path, ".png")))
+      (void)save_image(paint.path);
+    else save_dialog();
     break;
-  case FILE_SAVE_AS: start_dialog(DIALOG_SAVE, paint.path); break;
+  case FILE_SAVE_AS: save_dialog(); break;
   case FILE_UNDO: undo(); break;
   }
 }

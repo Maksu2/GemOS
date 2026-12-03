@@ -90,8 +90,9 @@ BIOS if it was using it. `drivers/usb.c` resets the ports when a caller
 wants a stick, sets up the first mass storage device (Bulk-Only, SCSI
 commands, 512-byte sectors) and reads it; hubs, UHCI/EHCI controllers and
 writing are not there. `kernel/fs/fat.c` reads FAT12/16/32 from the whole
-stick or its first FAT partition, root directory only, and leaves out
-hidden files and the `._NAME` files a Mac writes next to every file.
+stick or its first FAT partition. Version Manager scans the root
+directory and skips hidden files and macOS `._NAME` files. See
+[USB in Files](USB-FILES.md) for importing from subdirectories.
 
 On a Mac: Disk Utility → the stick → Erase, format **MS-DOS (FAT)**,
 scheme **Master Boot Record**; then copy the `.gpk` files into it (any

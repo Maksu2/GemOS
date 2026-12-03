@@ -33,6 +33,7 @@ void action_open_textedit(void) { app_open("Text Editor"); }
 void action_open_explorer(void) { app_open("Files"); }
 void action_open_versions(void) { app_open("Version Manager"); }
 static void action_open_paint(void) { app_open("Paint"); }
+static void action_open_photos(void) { app_open("Photos"); }
 
 void topbar_init(void) {
   serial_print("[TOPBAR] Initialized\n");
@@ -55,6 +56,7 @@ void topbar_init(void) {
     menu_add_item(menu_apps, "Text Editor", action_open_textedit);
     menu_add_item(menu_apps, "Version Manager", action_open_versions);
     menu_add_item(menu_apps, "Paint", action_open_paint);
+    menu_add_item(menu_apps, "Photos", action_open_photos);
   }
 }
 
