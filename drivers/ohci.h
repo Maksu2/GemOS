@@ -16,6 +16,7 @@
 int ohci_init(void);
 int ohci_ports(void);
 int ohci_port_connected(int port);
+void ohci_port_disable(int port);
 
 /* Reset the port: the device on it answers at address 0 afterwards. */
 int ohci_port_reset(int port, int *low_speed);
@@ -23,7 +24,7 @@ int ohci_port_reset(int port, int *low_speed);
 /* A control transfer: the 8-byte setup packet, then length bytes of data
  * in the direction bit 7 of setup[0] says; *done: bytes moved. */
 int ohci_control(uint8_t address, uint8_t max_packet, const uint8_t *setup,
-                 void *data, uint32_t length, uint32_t *done);
+                 void *data, uint32_t length, uint32_t *done, uint32_t timeout_ms);
 
 /* The bulk pipes of the device being used (data toggles start at DATA0). */
 void ohci_bulk_open(uint8_t address, uint8_t in_endpoint, uint16_t in_packet,

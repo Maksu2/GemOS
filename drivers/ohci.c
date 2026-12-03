@@ -94,7 +94,6 @@
 #define TDS_PER_PIPE 8
 #define TD_BYTES 4096U /* one TD crosses one page at most */
 #define PORTS_MAX 15
-#define CONTROL_TIMEOUT_MS 5000U
 
 typedef struct {
   uint32_t info;
@@ -280,7 +279,7 @@ static int run(pipe_t *pipe, const piece_t *pieces, int count,
 }
 
 int ohci_control(uint8_t address, uint8_t max_packet, const uint8_t *setup,
-                 void *data, uint32_t length, uint32_t *done) {
+                 void *data, uint32_t length, uint32_t *done, uint32_t timeout_ms) {
   pipe_t *pipe = &pipes[PIPE_CONTROL];
   piece_t pieces[3];
   int in = (setup[0] & 0x80U) != 0U;
@@ -303,7 +302,7 @@ int ohci_control(uint8_t address, uint8_t max_packet, const uint8_t *setup,
   }
   pieces[count++] =
       (piece_t){(in && length > 0U ? TD_OUT : TD_IN) | TD_DATA1, NULL, 0};
-  result = run(pipe, pieces, count, CONTROL_TIMEOUT_MS, &moved);
+  result = run(pipe, pieces, count, timeout_ms, &moved);
   if (done != NULL) {
     *done = moved;
   }
@@ -362,6 +361,11 @@ int ohci_ports(void) { return regs != NULL ? port_count : 0; }
 int ohci_port_connected(int port) {
   return regs != NULL && port >= 0 && port < port_count &&
          (reg_read(REG_RH_PORT + 4U * (uint32_t)port) & PORT_CCS) != 0U;
+}
+
+void ohci_port_disable(int port) {
+  if (port >= 0 && port < ohci_ports())
+    reg_write(REG_RH_PORT + 4U * (uint32_t)port, PORT_CCS | PORT_CHANGES);
 }
 
 int ohci_port_reset(int port, int *low_speed) {

@@ -83,13 +83,11 @@ installed, not yet running) or **Not a package**.
 
 ## USB sticks
 
-`drivers/ohci.c` drives the USB controller: OHCI, the kind of the late
-1990s (the Toshiba Satellite 2060CDS has an NEC one; QEMU: `-device
-pci-ohci`), found on PCI (`drivers/pci.c`), polled, taken over from the
-BIOS if it was using it. `drivers/usb.c` resets the ports when a caller
-wants a stick, sets up the first mass storage device (Bulk-Only, SCSI
-commands, 512-byte sectors) and reads it; hubs, UHCI/EHCI controllers and
-writing are not there. `kernel/fs/fat.c` reads FAT12/16/32 from the whole
+GemOS supports PCI OHCI (including the NEC controller in the Toshiba
+Satellite 2060CDS) and Intel/VIA-style UHCI. GemOS scans for the first
+readable full-speed mass storage device, directly or behind supported
+hubs. The transport is Bulk-Only with SCSI commands and 512-byte sectors.
+See [hardware 0.9.1](HARDWARE-091.md) for limits. `kernel/fs/fat.c` reads FAT12/16/32 from the whole
 stick or its first FAT partition. Version Manager scans the root
 directory and skips hidden files and macOS `._NAME` files. See
 [USB in Files](USB-FILES.md) for importing from subdirectories.

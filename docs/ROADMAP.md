@@ -101,7 +101,7 @@ Zasady:
 - **Paint** otwiera PNG i JPEG i zapisuje PNG.
 - **Nazwy z polskimi literami** z pendrive'a do etapu 0.8 dostają litery bez ogonków.
 
-**Nie teraz:** zapis na pendrive, kontrolery USB inne niż OHCI (0.10) i HEIC z iPhone'a (na Macu: eksport do JPEG).
+**Nie teraz:** zapis na pendrive, UHCI i huby (0.9.1) oraz HEIC z iPhone'a.
 
 **Na Toshibie:** folder zdjęć z Maca kopiuje się z pendrive'a, a zdjęcie z aparatu otwiera się w rozsądnym czasie.
 
@@ -146,7 +146,7 @@ i zgodność opisuje [UTF-8 w GemOS](UTF8.md).
 
 Fonty leżą jako pliki na GemFS, a nie w jądrze, więc dawny limit dyskietki go nie dotyczy. Potrzebuje płótna z 0.5 i polskich liter z 0.8. [Instalacja i podzbiór RTF](RICH-TEXT.md).
 
-### 0.10 — Sprzęt szerzej
+### 0.9.1 — Sprzęt szerzej
 
 **Cel:** USB i dyski działają na typowym PC z epoki, nie tylko na kontrolerach jak w Toshibie.
 
@@ -156,6 +156,8 @@ Fonty leżą jako pliki na GemFS, a nie w jądrze, więc dawny limit dyskietki g
 - Huby USB.
 - Płyta instalacyjna bez emulacji dyskietki (niżej, „Ograniczenia”).
 - Reszta według tego, co pokażą Informacje o systemie z 0.7 na maszynach, które znajdziemy.
+
+[Limity USB, rozruch płyty i testy](HARDWARE-091.md).
 
 ### 1.0 — stabilizacja i wydanie
 
@@ -180,7 +182,7 @@ Może wejść w dowolnym miejscu po 0.5, kiedy przyjdzie ochota:
             └─> 0.9 Edytor z formatowaniem <────────────────────────────┘
 ```
 
-0.7 (bez tapety) i 0.10 nie zależą od niczego nowego: można je przestawić, jeśli sprzęt tego zażąda.
+0.7 (bez tapety) i 0.9.1 nie zależą od niczego nowego: można je przestawić, jeśli sprzęt tego zażąda.
 
 ## Ograniczenia, o których pamiętamy
 
@@ -189,7 +191,7 @@ Może wejść w dowolnym miejscu po 0.5, kiedy przyjdzie ochota:
   - S3 ViRGE/MX 2 MB, czyli 800×600×32 na wolnym ekranie DSTN;
   - USB przez NEC OHCI, BIOS z ACPI.
   - Napęd CD martwy, a BIOS nie startuje z USB. Aktualizacje idą tylko przez paczkę GPK na pendrivie. Gdy system przestanie startować, ratunkiem jest przełożenie dysku do Asusa i instalacja z płyty.
-- **Dyskietek nie używamy.** Instalacja jest z płyty, aktualizacje przez USB. Płyta startuje jednak instalator jako obraz dyskietki 1,44 MB (emulacja El Torito), więc do świeżej instalacji jądro musi zmieścić się w ok. 1,4 MB. Dziś ma 0,72 MB. Aktualizacja przez USB tego limitu nie ma (obszar startowy dysku: 4 MB). Zanim jądro się zbliży do limitu, płyta przejdzie na start bez emulacji (0.10).
+- **Dyskietek nie używamy.** Instalacja jest z płyty, aktualizacje przez USB. Od 0.9.1 płyta startuje bez emulacji El Torito. Rozmiar instalowanego jądra ogranicza obszar startowy dysku, około 4 MB. Zgodność wsteczna BIOS-u i dotychczasowe limity paczek są opisane w [dokumentacji sprzętu](HARDWARE-091.md).
 - **Zmiana ABI psuje stare paczki aplikacji**, jak przy 0.4. Plan etapu mówi to wprost.
 - **Ograniczenia formatów:** RAM ponad 2 GB nieużywany, dysk do 128 GiB (LBA28).
 

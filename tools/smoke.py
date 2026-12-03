@@ -53,7 +53,8 @@ next to an empty 64 MB disk: GemOS runs in setup mode, GemOS Setup
 installs it on the disk (Enter, Enter), restarts, and the next start comes
 from the disk, with GemFS in its partition. With --boot cdrom --image is
 the install CD (build/gemos.iso) in the CD drive of the secondary channel:
-the BIOS starts its floppy image, Setup reads the boot area from the CD
+the BIOS starts in El Torito no-emulation (or legacy floppy emulation),
+Setup reads the HDD boot area from the CD
 and opens the drive after the install, and on the next start (the CD back
 in) Version Manager reads GEMOS.GPK from it.
 
@@ -1143,15 +1144,14 @@ class Smoke:
                            "CD: the version that runs", line)
             return
         if cd:
-            self.check("[BOOT] Started from a CD (floppy emulation)" in text and
+            self.check(re.search(r"\[BOOT\] Started from a CD \((no|floppy) emulation\)", text) and
                        re.search(r"\[ATAPI\] secondary master: [^\n]*, CD drive",
                                  text),
-                       "install: the BIOS starts the CD as a floppy, the "
-                       "kernel finds the CD drive")
+                       "install: the BIOS starts the CD and the kernel finds the drive")
         self.check("[GemFS] Setup mode: no disk mounted" in text and
-                   re.search(r"\[BOOT\] Boot drive 0x00000000", text),
+                   (cd or re.search(r"\[BOOT\] Boot drive 0x00000000", text)),
                    "install: started from the %s, GemOS mounts no disk"
-                   % ("CD as drive A" if cd else "floppy"))
+                   % ("CD" if cd else "floppy"))
         found = self.wait_for(
             lambda t: re.search(r"\[WINDOW\] Opened PID=\d+ handle=\d+ " +
                                 Window.GEOMETRY, t) and
@@ -1390,11 +1390,16 @@ class Smoke:
         if "cd" in self.disks:
             cmd += ["-drive", CD_DRIVE % self.disks["cd"]]
         if "stick" in self.disks:
-            # the Toshiba's USB controller is an OHCI one too
-            cmd += ["-device", "pci-ohci,id=ohci",
-                    "-drive", "if=none,id=stick,format=raw,file=%s"
-                    % self.disks["stick"],
-                    "-device", "usb-storage,bus=ohci.0,drive=stick,id=stickdev"]
+            controller = getattr(self.args, "usb_controller", "ohci")
+            model = "piix3-usb-uhci" if controller == "uhci" else "pci-ohci"
+            bus = controller + ".0"
+            cmd += ["-device", f"{model},id={controller}",
+                    "-drive", "if=none,id=stick,format=raw,file=%s" % self.disks["stick"]]
+            port = "1"
+            for depth in range(getattr(self.args, "usb_hubs", 0)):
+                cmd += ["-device", f"usb-hub,bus={bus},port={port},id=testhub{depth}"]
+                port += ".1"
+            cmd += ["-device", f"usb-storage,bus={bus},port={port},drive=stick,id=stickdev"]
         if self.args.no_acpi:
             # no ACPI power management, so no port turns the machine off
             cmd += ["-machine", "pc,acpi=off"]
@@ -3580,6 +3585,8 @@ def main():
                         "its checkout): it installs this build's GEMOS.GPK "
                         "from a USB stick, then the smoke test runs on the "
                         "updated disk")
+    parser.add_argument("--usb-controller", choices=("ohci", "uhci"), default="ohci")
+    parser.add_argument("--usb-hubs", type=int, choices=(0, 1, 2), default=0)
     parser.add_argument("--preboot", action="store_true",
                         help="boot once on the new disks before the test")
     parser.add_argument("--disk-size", metavar="MB[,MB]",

@@ -230,7 +230,9 @@ static void boot_info_log(void) {
   serial_print(" bytes, VBE mode 0x");
   serial_print_hex(boot_info.vbe_mode);
   serial_print("\n");
-  if (boot_info.boot_cd) {
+  if (boot_info.boot_cd == 2U) {
+    serial_print("[BOOT] Started from a CD (no emulation)\n");
+  } else if (boot_info.boot_cd == 1U) {
     serial_print("[BOOT] Started from a CD (floppy emulation)\n");
   }
 

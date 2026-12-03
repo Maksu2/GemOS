@@ -117,6 +117,10 @@ class UsbTest(smoke.Smoke):
             since = len(self.log_text())
             self.pointer.click()  # USB source button
             self.wait_line("[EXPLORER] USB root opened", since)
+            controller = getattr(self.args, "usb_controller", None)
+            if controller:
+                self.wait_line(f"[USB] Storage using {controller.upper()}, hub depth "
+                               f"{self.args.usb_hubs}", since)
             since = len(self.log_text())
             self.open_row(window, 0)
             self.wait_line("[EXPLORER] USB folder opened", since)
@@ -153,6 +157,28 @@ class UsbTest(smoke.Smoke):
             since = len(self.log_text())
             self.key("ctrl-v")
             self.wait_line("[EXPLORER] USB copy failed", since)
+
+            if getattr(self.args, "disconnect", False):
+                since = len(self.log_text())
+                self.key("ctrl-u")
+                self.wait_line("[EXPLORER] USB root opened", since)
+                self.pointer.move_to(smoke.explorer_entry(window, 0))
+                self.pointer.click()
+                self.key("ctrl-c")
+                self.key("ctrl-u")
+                before_detach = smoke.mkgemfs("ls", disk, "/Home")
+                self.require(before_detach.returncode == 0 and b'id "stickdev"' in
+                             self.monitor.cmd("info qtree"), "storage is present before detach")
+                self.monitor.cmd("device_del stickdev")
+                self.require(self.wait_for(lambda _: b'id "stickdev"' not in
+                                           self.monitor.cmd("info qtree"), 5),
+                             "QEMU detached the storage device")
+                since = len(self.log_text())
+                self.key("ctrl-v")
+                self.wait_line("[EXPLORER] USB copy failed", since)
+                after_detach = smoke.mkgemfs("ls", disk, "/Home")
+                self.require(after_detach.returncode == 0 and after_detach.stdout == before_detach.stdout,
+                             "a disconnected source leaves GemFS Home unchanged")
 
             self.scan_log()
             self.shutdown()
@@ -196,11 +222,18 @@ def main():
     parser.add_argument("--out", default="build/usb-files-smoke")
     parser.add_argument("--image", default="build/gemos.img")
     parser.add_argument("--bpp", type=int, choices=(16, 32), default=32)
+    parser.add_argument("--usb-controller", choices=("ohci", "uhci"))
+    parser.add_argument("--usb-hubs", type=int, choices=(0, 1, 2), default=0)
+    parser.add_argument("--disconnect", action="store_true")
     args = parser.parse_args()
     smoke.set_resolution(800, 600)
     if args.bpp == 16:
         smoke.COLOR_BITS = (5, 6, 5)
-    test = UsbTest(options(args.out, args.image, args.bpp))
+    config = options(args.out, args.image, args.bpp)
+    config.usb_controller = args.usb_controller or "ohci"
+    config.usb_hubs = args.usb_hubs
+    config.disconnect = args.disconnect
+    test = UsbTest(config)
     try:
         test.run_test()
     except (smoke.SmokeError, OSError) as exc:

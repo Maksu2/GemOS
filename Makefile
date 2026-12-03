@@ -103,6 +103,10 @@ SYSTEM_PACKAGE := $(BUILD_DIR)/GEMOS.GPK
 RICHTEXT_PACKAGE := $(BUILD_DIR)/RICHTEXT.GPK
 RICHTEXT_FONTS := $(wildcard assets/richtext/*.GFN) assets/richtext/OFL-FONTS.TXT
 CD_IMAGE := $(BUILD_DIR)/gemos.iso
+CD_BOOTSTRAP := $(BUILD_DIR)/cdboot.bin
+CD_STAGE2 := $(BUILD_DIR)/cdloader.bin
+CD_BOOT_IMAGE := $(BUILD_DIR)/bootcd.bin
+CD_INSTALL_AREA := $(BUILD_DIR)/install-cd.img
 RUST_SDK := $(RUST_BUILD_DIR)/libgemos.rlib
 RUST_DEMO_LIB := $(RUST_BUILD_DIR)/librustdemo.a
 RUST_EXPLORER_LIB := $(RUST_BUILD_DIR)/libexplorer.a
@@ -156,7 +160,7 @@ endif
 DRIVER_SOURCES := drivers/serial.c drivers/vbe.c drivers/pic.c drivers/pit.c \
                   drivers/keyboard.c drivers/mouse.c drivers/ata.c drivers/rtc.c \
                   drivers/power.c drivers/acpi.c drivers/floppy.c drivers/atapi.c drivers/pci.c \
-                  drivers/ohci.c drivers/usb.c
+                  drivers/ohci.c drivers/uhci.c drivers/usb.c
 
 LIB_SOURCES := lib/string.c
 
@@ -249,12 +253,13 @@ $(call obj,kernel/entry.S): VERSION
 # Targets
 # =============================================================================
 
-.PHONY: all clean run run-setup run-cd debug info selftest rust run-rust test-rust check-cpu
+.PHONY: all install-cd clean run run-setup run-cd debug info selftest rust run-rust test-rust check-cpu
 
 # Keep intermediate files (e.g. build/uterm_image.bin) instead of deleting them
 .SECONDARY:
 
 all: $(OS_IMAGE) $(UPDATE_IMAGE) $(INSTALL_IMAGE) $(CD_IMAGE) $(RICHTEXT_PACKAGE)
+install-cd: $(CD_IMAGE)
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
@@ -528,15 +533,31 @@ $(INSTALL_IMAGE): $(BOOT_STAGE1) $(BOOT_STAGE2) $(KERNEL_BIN)
 	@mv $@.tmp $@
 	@echo "Install floppy created: $@"
 
-# The install CD (docs/INSTALL.md, tools/mkiso): BIOSes start the install
-# floppy from it (El Torito floppy emulation); GemOS Setup reads the boot
-# area from its INSTALL.IMG, Version Manager the system package.
+# The ISO's BIOS boot image and the HDD boot area written by Setup are
+# separate. Neither target uses the legacy install floppy.
+$(CD_BOOTSTRAP): $(BOOT_DIR)/cdrom/boot.asm | $(BUILD_DIR)
+	$(AS) -f bin $< -o $@
+
+$(CD_STAGE2): $(BOOT_DIR)/stage2/loader.asm | $(BUILD_DIR)
+	$(AS) -D ELTORITO_CD=1 -f bin $< -o $@
+
+$(CD_BOOT_IMAGE): $(CD_BOOTSTRAP) $(CD_STAGE2) $(KERNEL_BIN)
+	$(check-kernel-image)
+	cat $^ > $@.tmp
+	mv $@.tmp $@
+
+$(CD_INSTALL_AREA): $(BOOT_STAGE1) $(BOOT_STAGE2) $(KERNEL_BIN)
+	$(check-kernel-image)
+	cat $(BOOT_STAGE1) $(BOOT_STAGE2) > $@.tmp
+	dd if=$(KERNEL_BIN) of=$@.tmp bs=512 seek=$(KERNEL_START_SECTOR) conv=sync,notrunc status=none
+	mv $@.tmp $@
+
 CD_FILES := $(SYSTEM_PACKAGE) README.TXT=tools/release/cd-readme.txt \
             LICENSE.TXT=LICENSE OFL.TXT=assets/OFL.txt
 
-$(CD_IMAGE): $(INSTALL_IMAGE) $(SYSTEM_PACKAGE) tools/mkiso \
+$(CD_IMAGE): $(CD_BOOT_IMAGE) $(CD_INSTALL_AREA) $(SYSTEM_PACKAGE) tools/mkiso \
              tools/release/cd-readme.txt LICENSE assets/OFL.txt
-	tools/mkiso $@ --boot $(INSTALL_IMAGE) $(CD_FILES)
+	tools/mkiso $@ --boot-no-emulation $(CD_BOOT_IMAGE) INSTALL.IMG=$(CD_INSTALL_AREA) $(CD_FILES)
 	@echo "Install CD created: $@"
 
 # Install GemOS in QEMU: the install floppy and an empty 64 MB disk

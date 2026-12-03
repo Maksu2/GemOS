@@ -5,9 +5,7 @@
 
 /*
  * USB sticks (mass storage, Bulk-Only Transport with SCSI commands), read
- * only, on the OHCI controller of the machine (drivers/ohci.c; the
- * Toshiba Satellite 2060CDS has an NEC one, QEMU: -device pci-ohci). USB
- * 1.1 full speed, 12 Mbit/s: a stick of today answers at that speed too.
+ * only, on OHCI or UHCI and supported hubs. USB 1.1 full speed, 12 Mbit/s.
  *
  * usb_init() at boot finds the controller and powers its ports. A stick is
  * looked for only when someone wants to read one:
@@ -19,15 +17,15 @@
  *
  * Only process context (a syscall) may use it, one caller at a time;
  * every wait has a time limit and gives the CPU to other tasks. A stick
- * plugged in or out is noticed at the next usb_disk_begin(). Hubs and
- * low-speed devices (keyboards, mice) are left alone.
+ * plugged in or out is noticed at the next usb_disk_begin(). Low-speed
+ * devices such as keyboards and mice are skipped.
  */
 
 #define USB_SECTOR_SIZE 512U
 
 enum {
   USB_OK = 0,
-  USB_ERR_NO_CONTROLLER = -60, /* no OHCI controller */
+  USB_ERR_NO_CONTROLLER = -60, /* no supported USB controller */
   USB_ERR_NO_DEVICE = -61,     /* no USB stick plugged in */
   USB_ERR_IO = -62,            /* the stick or the controller reported an error */
   USB_ERR_TIMEOUT = -63,       /* no answer in time */
@@ -46,6 +44,9 @@ int usb_disk_begin(void); /* on an error it has ended by itself */
 uint32_t usb_disk_sectors(void);
 int usb_disk_read(uint32_t lba, uint32_t count, void *buf);
 void usb_disk_end(void);
+
+/* Bounded cooperative wait for the USB host drivers in process context. */
+int usb_delay(uint32_t ms);
 
 /* Short English description of a USB_ERR_* code, for logs. */
 const char *usb_error(int error);
