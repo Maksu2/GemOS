@@ -44,6 +44,7 @@ static int    task_count   = 0;
 static int    yield_requested = 0;
 static int    need_resched = 0;   /* a task was woken since the last switch */
 static int    yield_target = -1;  /* scheduler_yield_to(): run it next */
+static scheduler_cpu_ticks_t cpu_ticks;
 
 static uint32_t scheduler_read_esp(void) {
     uint32_t esp;
@@ -160,6 +161,7 @@ static void scheduler_yield_handler(registers_t *regs) {
 
 void scheduler_init(void) {
     memset(tasks, 0, sizeof(tasks));
+    cpu_ticks = (scheduler_cpu_ticks_t){0};
 
     /* Task 0 = the current execution context (the GUI loop in kernel_main).
      * Its ESP is saved the first time it gives up the CPU. */
@@ -333,6 +335,14 @@ uint32_t scheduler_tick(uint32_t current_esp) {
 
     /* 1. Timer bookkeeping (global_ticks, EVENT_TIMER_TICK) */
     pit_tick();
+    ++cpu_ticks.total;
+    if (current_task == IDLE_TASK) {
+        ++cpu_ticks.idle;
+    } else if (task->kind == TASK_KIND_KERNEL) {
+        ++cpu_ticks.kernel;
+    } else {
+        ++task->cpu_ticks;
+    }
 
     /* 2. Acknowledge IRQ0 at the PIC so further IRQs can be signalled */
     pic_send_eoi(0);
@@ -384,6 +394,12 @@ void scheduler_preempt_point(void) {
 }
 
 uint32_t scheduler_current_task(void) { return (uint32_t)current_task; }
+
+scheduler_cpu_ticks_t scheduler_cpu_ticks(void) { return cpu_ticks; }
+
+uint32_t scheduler_task_cpu_ticks(uint32_t task_id) {
+    return tasks[task_id].cpu_ticks;
+}
 
 /*
  * scheduler_interrupt_exit — called by isr_handler before it returns to the

@@ -491,9 +491,10 @@ int process_kill_pid(uint32_t pid, int32_t exit_code) {
   }
 }
 
-int process_list(process_info_t entries[MAX_PROCESSES]) {
+int process_list(process_info_t entries[MAX_PROCESSES], scheduler_cpu_ticks_t *cpu) {
   int count = 0;
   uint32_t flags = irq_save();
+  *cpu = scheduler_cpu_ticks();
   for (int i = 0; i < MAX_PROCESSES; ++i) {
     const process_t *p = &process_table[i];
     if (p->state < PROC_READY || p->state > PROC_BLOCKED) {
@@ -503,6 +504,7 @@ int process_list(process_info_t entries[MAX_PROCESSES]) {
     entry->pid = p->pid;
     entry->state = p->state;
     entry->stop_protected = p->stop_protected;
+    entry->cpu_ticks = scheduler_task_cpu_ticks(p->task_id);
     entry->user_kib = (p->image_pages + PAGING_USER_STACK_PAGES) * 4U +
                       p->heap_size / 1024U;
     memcpy(entry->name, p->name, sizeof(entry->name));

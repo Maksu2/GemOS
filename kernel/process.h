@@ -51,14 +51,14 @@ typedef struct process {
 } process_t;
 
 typedef struct {
-  uint32_t pid, user_kib;
+  uint32_t pid, user_kib, cpu_ticks;
   process_state_t state;
   int stop_protected;
   char name[56];
 } process_info_t;
 
 /* The GUI snapshots process identities, never task-table positions. */
-int process_list(process_info_t entries[MAX_PROCESSES]);
+int process_list(process_info_t entries[MAX_PROCESSES], scheduler_cpu_ticks_t *cpu);
 int process_request_stop(uint32_t pid);
 
 void process_init(void);

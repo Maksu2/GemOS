@@ -47,6 +47,13 @@ const ata_device_t *ata_get_device(int index);
 int ata_read(int index, uint32_t lba, uint32_t count, void *buf);
 int ata_write(int index, uint32_t lba, uint32_t count, const void *buf);
 
+typedef struct {
+  uint32_t read_sectors, written_sectors;
+} ata_io_stats_t;
+
+/* Successful 512-byte sectors for this device, modulo 2^32. No device I/O. */
+ata_io_stats_t ata_io_stats(int index);
+
 /* Let ata_write() change a disk (see above). Until the next ata_init(). */
 void ata_allow_writes(int index);
 

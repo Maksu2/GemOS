@@ -390,6 +390,9 @@ $(BUILD_DIR)/filetest.elf: $(USER_CRT0_OBJ) $(FILETEST_OBJS) $(USER_LDSCRIPT)
 $(BUILD_DIR)/longio.elf: $(USER_CRT0_OBJ) $(LONGIO_OBJS) $(USER_LDSCRIPT)
 	$(link-user)
 
+$(BUILD_DIR)/taskload.elf: $(USER_CRT0_OBJ) $(call obj,$(USERLAND_DIR)/selftest/task_load.c) $(USER_LDSCRIPT)
+	$(link-user)
+
 $(BUILD_DIR)/memtest.elf: $(USER_CRT0_OBJ) $(MEMTEST_OBJS) $(USER_LDSCRIPT)
 	$(link-user)
 

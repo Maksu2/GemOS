@@ -44,6 +44,12 @@
 
 static ata_device_t ata_devices[ATA_MAX_DEVICES];
 static uint8_t ata_writable[ATA_MAX_DEVICES]; /* set by ata_allow_writes */
+static ata_io_stats_t ata_stats[ATA_MAX_DEVICES];
+
+ata_io_stats_t ata_io_stats(int index) {
+  return (index >= 0 && index < ATA_MAX_DEVICES)
+             ? ata_stats[index] : (ata_io_stats_t){0};
+}
 
 uint8_t ata_alt_status(const ata_device_t *dev) {
   /* the alternate status register does not acknowledge an interrupt */
@@ -306,6 +312,7 @@ int ata_read(int index, uint32_t lba, uint32_t count, void *buf) {
       *words++ = inw(dev->io_base + ATA_REG_DATA);
     }
   }
+  ata_stats[index].read_sectors += count;
   return ATA_OK;
 }
 
@@ -375,5 +382,6 @@ int ata_write(int index, uint32_t lba, uint32_t count, const void *buf) {
 #ifdef GEMOS_SELFTEST
   ata_selftest_delay(count);
 #endif
+  ata_stats[index].written_sectors += count;
   return ATA_OK;
 }

@@ -36,9 +36,14 @@ typedef struct {
     uint32_t      ticks_remaining; /* Per-task quantum countdown (decremented only when RUNNING) */
     uint64_t      wake_tick;       /* BLOCKED: wake at this tick, 0 = only scheduler_wake() */
     uint32_t      runs;            /* times the task was given the CPU */
+    uint32_t      cpu_ticks;       /* PIT samples charged to this user task */
     uint8_t       kill_pending;    /* killed inside a syscall: ends when it returns */
     struct process *process;
 } task_t;
+
+typedef struct {
+    uint32_t total, idle, kernel;
+} scheduler_cpu_ticks_t;
 
 /* scheduler_kill_task() */
 #define SCHEDULER_KILL_FAILED   0
@@ -97,6 +102,9 @@ int      scheduler_kill_pending(void);
 /* The task is a process stopped inside a syscall, not in Ring 3. */
 int      scheduler_task_in_kernel(uint32_t task_id);
 uint32_t scheduler_task_runs(uint32_t task_id);
+/* Read together with the process list while IRQ0 is masked. Counters wrap. */
+scheduler_cpu_ticks_t scheduler_cpu_ticks(void);
+uint32_t scheduler_task_cpu_ticks(uint32_t task_id);
 int      scheduler_get_current_pid(void);
 struct process *scheduler_get_current_process(void);
 void     scheduler_release_task(uint32_t task_id);
