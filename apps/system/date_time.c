@@ -68,8 +68,8 @@ static void handle(window_t *w, event_t *event) {
       return;
     }
   } else if (event->type == EVENT_KEY_PRESS) {
-    char ch = event->data.key.character;
-    unsigned key = (unsigned char)ch;
+    uint32_t ch = event->data.key.character;
+    uint32_t key = ch;
     if (ch >= '0' && ch <= '9') {
       input[positions[edit_position]] = ch;
       if (edit_position + 1 < sizeof(positions)) {

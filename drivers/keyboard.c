@@ -22,7 +22,7 @@ static int alt_pressed = 0;
 static int caps_lock = 0;
 
 /* Lowercase scancode map (Scancode Set 1) */
-static char scancode_lower[128] = {
+static const uint8_t scancode_lower[128] = {
     0,   GEMOS_KEY_ESC, '1', '2', '3', '4', '5', '6',
     '7', '8', '9', '0', '-', '=', GEMOS_KEY_BACKSPACE, '\t',
     'q', 'w', 'e', 'r', 't', 'y', 'u', 'i',
@@ -37,7 +37,7 @@ static char scancode_lower[128] = {
 };
 
 /* Uppercase/shifted scancode map */
-static char scancode_upper[128] = {
+static const uint8_t scancode_upper[128] = {
     0,   GEMOS_KEY_ESC, '!', '@', '#', '$', '%', '^',
     '&', '*', '(', ')', '_', '+', GEMOS_KEY_BACKSPACE, '\t',
     'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I',
@@ -60,16 +60,19 @@ static uint32_t keyboard_modifiers(void) {
   if (shift_pressed) {
     modifiers |= GEMOS_KEYMOD_SHIFT;
   }
-  if (alt_pressed) {
+  if (alt_pressed & 1) {
     modifiers |= GEMOS_KEYMOD_ALT;
   }
 
+  if (alt_pressed & 2) {
+    modifiers |= GEMOS_KEYMOD_ALTGR;
+  }
   return modifiers;
 }
 
 uint32_t keyboard_held_modifiers(void) { return keyboard_modifiers(); }
 
-static char extended_character(uint8_t code) {
+static uint32_t extended_character(uint8_t code) {
   switch (code) {
   case 0x48: return GEMOS_KEY_UP;
   case 0x50: return GEMOS_KEY_DOWN;
@@ -84,6 +87,17 @@ static char extended_character(uint8_t code) {
   case 0x35: return '/';
   default: return 0;
   }
+}
+
+static uint16_t polish_letter(uint8_t lower, int upper) {
+  static const uint16_t polish[26][2] = {
+      ['a' - 'a'] = {0x105, 0x104}, ['c' - 'a'] = {0x107, 0x106},
+      ['e' - 'a'] = {0x119, 0x118}, ['l' - 'a'] = {0x142, 0x141},
+      ['n' - 'a'] = {0x144, 0x143}, ['o' - 'a'] = {0xf3, 0xd3},
+      ['s' - 'a'] = {0x15b, 0x15a}, ['x' - 'a'] = {0x17a, 0x179},
+      ['z' - 'a'] = {0x17c, 0x17b},
+  };
+  return polish[lower - 'a'][upper];
 }
 
 static void update_held(int *state, int bit, int down) {
@@ -119,10 +133,13 @@ void keyboard_callback(registers_t *regs) {
   if (code == SC_LALT_PRESS) update_held(&alt_pressed, extended ? 2 : 1, down);
   if (!extended && code == SC_CAPSLOCK && down) caps_lock = !caps_lock;
 
-  char lower = scancode_lower[code];
+  uint8_t lower = scancode_lower[code];
   int letter = lower >= 'a' && lower <= 'z';
   int upper = (shift_pressed != 0) ^ (letter && caps_lock);
-  char character = extended ? extended_character(code) : upper ? scancode_upper[code] : lower;
+  uint32_t character = extended ? extended_character(code) : upper ? scancode_upper[code] : lower;
+  if (!extended && letter && (alt_pressed & 2) && !(alt_pressed & 1) && !ctrl_pressed) {
+    character = polish_letter(lower, upper);
+  }
   event_t ev = {0};
   ev.type = down ? EVENT_KEY_PRESS : EVENT_KEY_RELEASE;
   ev.data.key.key_code = code | (extended ? GEMOS_CANVAS_SCAN_EXTENDED : 0U);

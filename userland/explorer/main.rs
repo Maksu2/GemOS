@@ -160,6 +160,28 @@ struct NamePrompt {
     selected: bool,
 }
 
+fn next_name_byte(bytes: &[u8], index: usize) -> usize {
+    if index == bytes.len() { return index; }
+    let len = match bytes[index] {
+        0xc2..=0xdf => 2,
+        0xe0..=0xef => 3,
+        0xf0..=0xf4 => 4,
+        _ => 1,
+    };
+    let end = index + len;
+    if end <= bytes.len() && core::str::from_utf8(&bytes[index..end]).is_ok() { end }
+    else { index + 1 }
+}
+
+fn previous_name_byte(bytes: &[u8], end: usize) -> usize {
+    if end == 0 { return 0; }
+    let mut candidate = end - 1;
+    while candidate > 0 && end - candidate < 4 && bytes[candidate] & 0xc0 == 0x80 {
+        candidate -= 1;
+    }
+    if next_name_byte(&bytes[..end], candidate) == end { candidate } else { end - 1 }
+}
+
 impl NamePrompt {
     fn new(action: NameAction, initial: &[u8]) -> Self {
         let mut name = [0; NAME_BYTES + 1];
@@ -177,39 +199,39 @@ impl NamePrompt {
     fn valid(&self) -> bool {
         let bytes = self.bytes();
         !bytes.is_empty() && bytes.len() < NAME_BYTES && bytes != b"." &&
-            bytes != b".." && !bytes.contains(&b'/')
+            bytes != b".." && !bytes.contains(&b'/') && core::str::from_utf8(bytes).is_ok()
+    }
+
+    fn replace(&mut self, start: usize, end: usize, text: &[u8]) {
+        let new_len = self.len - (end - start) + text.len();
+        if new_len >= NAME_BYTES { return; }
+        self.name.copy_within(end..self.len, start + text.len());
+        self.name[start..start + text.len()].copy_from_slice(text);
+        self.len = new_len;
+        self.caret = start + text.len();
     }
 
     fn edit(&mut self, key: Key) -> bool {
+        let start = if self.selected { 0 } else { self.caret };
+        let end = if self.selected { self.len } else { self.caret };
         match key {
             Key::Home => self.caret = 0,
             Key::End => self.caret = self.len,
-            Key::Left => self.caret = self.caret.saturating_sub(1),
+            Key::Left => self.caret = previous_name_byte(self.bytes(), start),
             Key::Right if self.selected => self.caret = self.len,
-            Key::Right => self.caret = (self.caret + 1).min(self.len),
-            Key::Byte(0x20..=0x7e) | Key::Backspace | Key::Delete => {
-                if self.selected {
-                    self.len = 0;
-                    self.caret = 0;
-                }
-                match key {
-                    Key::Byte(byte) if self.len < NAME_BYTES => {
-                        self.name.copy_within(self.caret..self.len, self.caret + 1);
-                        self.name[self.caret] = byte;
-                        self.caret += 1;
-                        self.len += 1;
-                    }
-                    Key::Backspace if self.caret > 0 => {
-                        self.name.copy_within(self.caret..self.len, self.caret - 1);
-                        self.caret -= 1;
-                        self.len -= 1;
-                    }
-                    Key::Delete if self.caret < self.len => {
-                        self.name.copy_within(self.caret + 1..self.len, self.caret);
-                        self.len -= 1;
-                    }
-                    _ => {}
-                }
+            Key::Right => self.caret = next_name_byte(self.bytes(), end),
+            Key::Byte(byte @ 0x20..=0x7e) => self.replace(start, end, &[byte]),
+            Key::Unicode(ch) if ch >= '\u{a0}' => {
+                let mut utf8 = [0; 4];
+                self.replace(start, end, ch.encode_utf8(&mut utf8).as_bytes());
+            }
+            Key::Backspace => {
+                let from = if self.selected { start } else { previous_name_byte(self.bytes(), start) };
+                self.replace(from, end, b"");
+            }
+            Key::Delete => {
+                let to = if self.selected { end } else { next_name_byte(self.bytes(), end) };
+                self.replace(start, to, b"");
             }
             _ => return false,
         }
@@ -217,6 +239,7 @@ impl NamePrompt {
         self.selected = false;
         true
     }
+
 }
 
 #[derive(Clone, Copy)]
@@ -688,7 +711,7 @@ impl Explorer {
         let Some(prompt) = &self.prompt else { return; };
         if !prompt.valid() {
             let message: &[u8] = if prompt.len >= NAME_BYTES {
-                b"Name is longer than 55 characters"
+                b"Name is longer than 55 UTF-8 bytes"
             } else {
                 b"Enter a valid name"
             };
@@ -714,7 +737,7 @@ impl Explorer {
                     len += 4;
                 }
                 if len >= NAME_BYTES {
-                    self.set_status(b"", b"Name is longer than 55 characters", true);
+                    self.set_status(b"", b"Name is longer than 55 UTF-8 bytes", true);
                     return;
                 }
                 let Some(path) = self.path.child(&text_name[..len]) else {
@@ -855,10 +878,12 @@ impl Explorer {
                 let start = view::visible_name(prompt, layout.field.w);
                 let x = point.x - layout.field.x - 6;
                 let mut caret = start;
-                while caret < prompt.len &&
-                    gemos::window::text_width(&prompt.name[start..caret + 1], view::FONT) <= x
-                {
-                    caret += 1;
+                while caret < prompt.len {
+                    let next = next_name_byte(prompt.bytes(), caret);
+                    if gemos::window::text_width(&prompt.name[start..next], view::FONT) > x {
+                        break;
+                    }
+                    caret = next;
                 }
                 prompt.caret = caret;
                 prompt.selected = false;

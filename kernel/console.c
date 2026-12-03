@@ -20,6 +20,7 @@
 #include "ui/theme.h"
 #include "../include/gemos/syscall_abi.h"
 
+#include <gemos/utf8.h>
 #include <stddef.h>
 #include <string.h>
 
@@ -73,7 +74,9 @@ typedef struct {
   uint32_t pixel_width, pixel_height;
   window_t *window;
   char title[GEMOS_CONSOLE_MAX_TITLE + 1];
-  char lines[CONSOLE_SCROLLBACK_LINES][CONSOLE_LEGACY_COLS + 1];
+  uint16_t (*lines)[CONSOLE_LEGACY_COLS]; /* allocated on the first legacy write */
+  char utf8[4];
+  unsigned utf8_count;
   uint16_t line_lengths[CONSOLE_SCROLLBACK_LINES];
   uint16_t line_start;
   uint16_t line_count;
@@ -115,7 +118,7 @@ static void console_reset_legacy_screen(console_session_t *session) {
     return;
   }
 
-  memset(session->lines, 0, sizeof(session->lines));
+  session->utf8_count = 0;
   memset(session->line_lengths, 0, sizeof(session->line_lengths));
   session->line_start = 0;
   session->line_count = 1;
@@ -207,10 +210,9 @@ static void console_advance_line(console_session_t *session) {
   session->cursor_col = 0;
   slot = console_line_slot(session, next_index);
   session->line_lengths[slot] = 0;
-  session->lines[slot][0] = '\0';
 }
 
-static void console_append_char(console_session_t *session, char ch) {
+static void console_append_char(console_session_t *session, uint32_t ch) {
   uint16_t slot;
 
   if (session == NULL) {
@@ -229,11 +231,10 @@ static void console_append_char(console_session_t *session, char ch) {
       slot = console_line_slot(session, session->current_line);
       session->cursor_col--;
       session->line_lengths[slot] = session->cursor_col;
-      session->lines[slot][session->cursor_col] = '\0';
     }
     return;
   }
-  if (ch < 0x20 || ch > 0x7E) {
+  if (!gemos_utf8_printable(ch)) {
     return;
   }
 
@@ -243,10 +244,9 @@ static void console_append_char(console_session_t *session, char ch) {
   }
 
   slot = console_line_slot(session, session->current_line);
-  session->lines[slot][session->cursor_col] = ch;
+  session->lines[slot][session->cursor_col] = ch <= 0xffffU ? ch : GEMOS_REPLACEMENT;
   session->cursor_col++;
   session->line_lengths[slot] = session->cursor_col;
-  session->lines[slot][session->cursor_col] = '\0';
 }
 
 static int console_push_event(console_session_t *session,
@@ -307,6 +307,7 @@ static void console_release_session(console_session_t *session) {
   if (session->surface_cells) {
     kfree(session->surface_cells);
   }
+  if (session->lines) kfree(session->lines);
   memset(session, 0, sizeof(*session));
 }
 
@@ -330,14 +331,10 @@ static uint16_t console_surface_slot(const console_session_t *session,
   return (uint16_t)(row * session->surface_cols + col);
 }
 
-/* One character in its cell of the grid. Programs send any byte, but only
- * printable ASCII is drawn: a control character would draw the font's
- * empty box, and a newline would move the rest of the row down. */
+/* One scalar per cell in the fixed-width grid. */
 static void console_draw_cell(window_t *win, int x, int y, uint32_t col,
-                              char ch, uint32_t color) {
-  if (ch <= ' ' || ch > '~') {
-    return;
-  }
+                              uint32_t ch, uint32_t color) {
+  if (ch == ' ' || !gemos_utf8_printable(ch)) return;
   font_draw_cell(&win->ctx, x + (int)(col * CONSOLE_CHAR_WIDTH), y,
                  CONSOLE_CHAR_WIDTH, ch, CONSOLE_FONT_SIZE, color);
 }
@@ -355,7 +352,7 @@ static void console_render_legacy(window_t *win, const console_session_t *sessio
   if ((uint32_t)(win->client_rect.h / CONSOLE_LINE_HEIGHT) < visible_lines) {
     visible_lines = (uint32_t)(win->client_rect.h / CONSOLE_LINE_HEIGHT);
   }
-  if (visible_lines == 0) {
+  if (visible_lines == 0 || !session->lines) {
     return;
   }
 
@@ -369,9 +366,9 @@ static void console_render_legacy(window_t *win, const console_session_t *sessio
   for (uint32_t i = 0; i < visible_lines && first_logical + i < session->line_count;
        ++i) {
     uint16_t slot = console_line_slot(session, (uint16_t)(first_logical + i));
-    const char *line = session->lines[slot];
+    const uint16_t *line = session->lines[slot];
 
-    for (uint32_t col = 0; col < session->cols && line[col] != '\0'; ++col) {
+    for (uint32_t col = 0; col < session->cols && col < session->line_lengths[slot]; ++col) {
       console_draw_cell(win, x, y, col, line[col], CONSOLE_TEXT_COLOR);
     }
     y += CONSOLE_LINE_HEIGHT;
@@ -418,7 +415,9 @@ static void console_render_surface(window_t *win,
                       CONSOLE_CHAR_WIDTH, CONSOLE_LINE_HEIGHT,
                       CONSOLE_SELECTED_BG);
       }
-      console_draw_cell(win, x, y, col, (char)cell->ch,
+      uint32_t cp = (session->flags & GEMOS_CONSOLE_FLAG_UNICODE) && cell->flags
+                    ? cell->flags : (uint8_t)cell->ch;
+      console_draw_cell(win, x, y, col, cp,
                         console_style_color(cell->style));
     }
 
@@ -569,12 +568,17 @@ static void console_handle_event(window_t *win, event_t *event) {
   }
   if (event->type == EVENT_KEY_PRESS || event->type == EVENT_KEY_RELEASE) {
     bool release = event->type == EVENT_KEY_RELEASE;
-    if (session->pixels || (!release && event->data.key.character != 0)) {
+    uint32_t character = event->data.key.character;
+    bool unicode = session->commands || session->pixels
+        ? (session->flags & GEMOS_WINDOW_UNICODE) != 0
+        : (session->flags & GEMOS_CONSOLE_FLAG_UNICODE) != 0;
+    if (!unicode && character >= 0xa0U) character = 0;
+    if (session->pixels || (!release && character != 0)) {
       uint32_t code = event->data.key.key_code;
       if (!session->pixels) code &= 0xffU;
       console_push_event(session, (gemos_console_event_t){
           release ? GEMOS_CANVAS_KEY_UP : GEMOS_CONSOLE_EVENT_KEY, code,
-          (uint32_t)(uint8_t)event->data.key.character, event->data.key.modifiers});
+          character, event->data.key.modifiers});
     }
     return;
   }
@@ -784,7 +788,7 @@ static int console_create_window(uint32_t owner_pid, const char *title,
   }
   win->app = &console_window_app;
   if (graphics) {
-    win->icon = user_draw_icon(canvas ? flags & ~GEMOS_CANVAS_FIXED_WINDOW : flags);
+    win->icon = user_draw_icon(flags & ~(GEMOS_CANVAS_FIXED_WINDOW | GEMOS_WINDOW_UNICODE));
   } else if (strcmp(session->title, "About GemOS") == 0) {
     win->icon = &icon_about;
   } else if (strcmp(session->title, "Text Editor") == 0) {
@@ -932,6 +936,26 @@ int console_test_event(uint32_t owner_pid, gemos_console_event_t event) {
 }
 #endif
 
+/* A write can be split by syscall chunking or by the caller. Keep up to
+ * three pending bytes and resume decoding with the next write. */
+static void console_utf8_byte(console_session_t *session, uint8_t byte) {
+  if (session->utf8_count && (byte & 0xc0U) != 0x80U) {
+    session->utf8_count = 0;
+    console_append_char(session, GEMOS_REPLACEMENT);
+  }
+  if (!session->utf8_count && byte < 0x80U) {
+    console_append_char(session, byte);
+    return;
+  }
+  session->utf8[session->utf8_count++] = (char)byte;
+  unsigned length = gemos_utf8_length((uint8_t)session->utf8[0]);
+  if (session->utf8_count < length) return;
+  uint32_t cp;
+  if (!gemos_utf8_decode(session->utf8, session->utf8_count, &cp)) cp = GEMOS_REPLACEMENT;
+  session->utf8_count = 0;
+  console_append_char(session, cp);
+}
+
 int console_write(uint32_t owner_pid, int handle, const char *buffer,
                   size_t length) {
   console_session_t *session = console_find_owned(owner_pid, handle);
@@ -943,10 +967,14 @@ int console_write(uint32_t owner_pid, int handle, const char *buffer,
     return 0;
   }
 
+  if (!session->lines) {
+    session->lines = kalloc(CONSOLE_SCROLLBACK_LINES * sizeof(*session->lines));
+    if (!session->lines) return GEMOS_ERR_NOMEM;
+  }
   session->render_mode = CONSOLE_RENDER_LEGACY;
 
   for (size_t i = 0; i < length; ++i) {
-    console_append_char(session, buffer[i]);
+    console_utf8_byte(session, (uint8_t)buffer[i]);
   }
 
   session->dirty = 1;

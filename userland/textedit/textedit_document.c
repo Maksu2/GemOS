@@ -1,3 +1,5 @@
+#include <gemos/utf8.h>
+#include <stdbool.h>
 #include "textedit_document.h"
 
 #include <stddef.h>
@@ -221,13 +223,41 @@ void utextedit_document_select_all(utextedit_document_t *document) {
   document->typing = UTEXTEDIT_RUN_NONE;
 }
 
-static int utextedit_is_word(char ch) {
+static uint32_t utextedit_next(const utextedit_document_t *document, uint32_t offset,
+                              uint32_t *cp) {
+  return offset + gemos_utf8_next(document->text + offset, document->length - offset, cp);
+}
+
+static uint32_t utextedit_previous(const utextedit_document_t *document, uint32_t offset) {
+  return gemos_utf8_prev(document->text, offset);
+}
+
+static uint32_t utextedit_codepoint(const utextedit_document_t *document, uint32_t offset) {
+  uint32_t cp = 0;
+  (void)utextedit_next(document, offset, &cp);
+  return cp;
+}
+
+static uint32_t utextedit_lower(uint32_t cp) {
+  if (cp >= 'A' && cp <= 'Z') return cp + ('a' - 'A');
+  switch (cp) {
+  case 0x104: case 0x106: case 0x118: case 0x141: case 0x143:
+  case 0x15a: case 0x179: case 0x17b: return cp + 1;
+  case 0xd3: return 0xf3;
+  default: return cp;
+  }
+}
+
+static int utextedit_is_word(uint32_t ch) {
   return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
-         (ch >= '0' && ch <= '9') || ch == '_';
+         (ch >= '0' && ch <= '9') || ch == '_' ||
+         ch == 0x105 || ch == 0x107 || ch == 0x119 || ch == 0x142 ||
+         ch == 0x144 || ch == 0xf3 || ch == 0x15b || ch == 0x17a ||
+         ch == 0x17c || utextedit_lower(ch) != ch;
 }
 
 /* Characters of one kind: a word, a run of spaces, other punctuation */
-static int utextedit_char_class(char ch) {
+static int utextedit_char_class(uint32_t ch) {
   if (utextedit_is_word(ch)) {
     return 1;
   }
@@ -249,19 +279,22 @@ void utextedit_document_select_word(utextedit_document_t *document) {
     if (start == 0U) {
       return;
     }
-    start--; /* past the end of a line: the word before */
+    start = utextedit_previous(document, start); /* the word before */
     end = start;
   }
-  kind = utextedit_char_class(document->text[start]);
+  kind = utextedit_char_class(utextedit_codepoint(document, start));
   if (kind == 3) {
     return;
   }
-  while (start > 0U && utextedit_char_class(document->text[start - 1U]) == kind) {
-    start--;
+  while (start > 0U) {
+    uint32_t previous = utextedit_previous(document, start);
+    if (utextedit_char_class(utextedit_codepoint(document, previous)) != kind) break;
+    start = previous;
   }
   while (end < document->length &&
-         utextedit_char_class(document->text[end]) == kind) {
-    end++;
+         utextedit_char_class(utextedit_codepoint(document, end)) == kind) {
+    uint32_t cp;
+    end = utextedit_next(document, end, &cp);
   }
   document->anchor = start;
   document->cursor = end;
@@ -322,11 +355,12 @@ int utextedit_document_insert(utextedit_document_t *document,
   return 1;
 }
 
-int utextedit_document_type(utextedit_document_t *document, char ch) {
+int utextedit_document_type(utextedit_document_t *document, uint32_t ch) {
   utextedit_step_t *last;
-
-  if (document == NULL || ((ch < 0x20 || ch > 0x7E) && ch != '\n') ||
-      !utextedit_fits(document, 1U)) {
+  char bytes[4];
+  size_t n = gemos_utf8_encode(ch, bytes);
+  if (document == NULL || !n || (!gemos_utf8_printable(ch) && ch != '\n') ||
+      !utextedit_fits(document, n)) {
     return 0;
   }
   /* a space or a new line starts a new step: undo takes back a word */
@@ -339,15 +373,16 @@ int utextedit_document_type(utextedit_document_t *document, char ch) {
   if (last != NULL && last->insert &&
       last->offset + last->length == document->cursor &&
       last->data + last->length == document->pool_used &&
-      document->pool_used < UTEXTEDIT_HISTORY_BYTES) {
-    document->pool[document->pool_used++] = ch;
-    last->length++;
+      n <= UTEXTEDIT_HISTORY_BYTES - document->pool_used) {
+    utextedit_copy_bytes(document->pool + document->pool_used, bytes, n);
+    document->pool_used += n;
+    last->length += n;
     document->state = last->group;
   } else {
-    utextedit_history_record(document, 1U, document->cursor, &ch, 1U);
+    utextedit_history_record(document, 1U, document->cursor, bytes, n);
   }
-  utextedit_raw_insert(document, document->cursor, &ch, 1U);
-  document->cursor++;
+  utextedit_raw_insert(document, document->cursor, bytes, n);
+  document->cursor += n;
   document->anchor = document->cursor;
   utextedit_document_reset_preferred_col(document);
   return 1;
@@ -357,31 +392,33 @@ int utextedit_document_type(utextedit_document_t *document, char ch) {
 static void utextedit_remove_char(utextedit_document_t *document,
                                   uint32_t offset, uint8_t run) {
   utextedit_step_t *last;
-  char ch = document->text[offset];
+  uint32_t cp;
+  uint32_t n = utextedit_next(document, offset, &cp) - offset;
+  const char *text = document->text + offset;
 
   utextedit_history_begin(document, run);
   last = utextedit_history_last(document);
   if (last != NULL && !last->insert &&
       last->data + last->length == document->pool_used &&
-      document->pool_used < UTEXTEDIT_HISTORY_BYTES &&
-      ((run == UTEXTEDIT_RUN_BACKSPACE && offset + 1U == last->offset) ||
+      n <= UTEXTEDIT_HISTORY_BYTES - document->pool_used &&
+      ((run == UTEXTEDIT_RUN_BACKSPACE && offset + n == last->offset) ||
        (run == UTEXTEDIT_RUN_DELETE && offset == last->offset))) {
     if (run == UTEXTEDIT_RUN_BACKSPACE) {
       /* in front of what the step removed so far */
-      utextedit_copy_bytes(document->pool + last->data + 1U,
+      utextedit_copy_bytes(document->pool + last->data + n,
                            document->pool + last->data, last->length);
-      document->pool[last->data] = ch;
+      utextedit_copy_bytes(document->pool + last->data, text, n);
       last->offset = offset;
     } else {
-      document->pool[last->data + last->length] = ch;
+      utextedit_copy_bytes(document->pool + last->data + last->length, text, n);
     }
-    document->pool_used++;
-    last->length++;
+    document->pool_used += n;
+    last->length += n;
     document->state = last->group;
   } else {
-    utextedit_history_record(document, 0U, offset, &ch, 1U);
+    utextedit_history_record(document, 0U, offset, text, n);
   }
-  utextedit_raw_remove(document, offset, 1U);
+  utextedit_raw_remove(document, offset, n);
 }
 
 int utextedit_document_backspace(utextedit_document_t *document) {
@@ -394,9 +431,8 @@ int utextedit_document_backspace(utextedit_document_t *document) {
   if (document->cursor == 0U) {
     return 0;
   }
-  utextedit_remove_char(document, document->cursor - 1U,
-                        UTEXTEDIT_RUN_BACKSPACE);
-  document->cursor--;
+  document->cursor = utextedit_previous(document, document->cursor);
+  utextedit_remove_char(document, document->cursor, UTEXTEDIT_RUN_BACKSPACE);
   document->anchor = document->cursor;
   utextedit_document_reset_preferred_col(document);
   return 1;
@@ -521,7 +557,7 @@ int utextedit_document_move_left(utextedit_document_t *document, int extend) {
     return utextedit_move_to(document, start, 0);
   }
   return document->cursor > 0U &&
-         utextedit_move_to(document, document->cursor - 1U, extend);
+         utextedit_move_to(document, utextedit_previous(document, document->cursor), extend);
 }
 
 int utextedit_document_move_right(utextedit_document_t *document, int extend) {
@@ -531,19 +567,21 @@ int utextedit_document_move_right(utextedit_document_t *document, int extend) {
   if (!extend && utextedit_document_selection(document, NULL, &end)) {
     return utextedit_move_to(document, end, 0);
   }
+  uint32_t cp;
   return document->cursor < document->length &&
-         utextedit_move_to(document, document->cursor + 1U, extend);
+         utextedit_move_to(document, utextedit_next(document, document->cursor, &cp), extend);
 }
 
 int utextedit_document_move_word_left(utextedit_document_t *document,
                                       int extend) {
   uint32_t offset = document->cursor;
 
-  while (offset > 0U && !utextedit_is_word(document->text[offset - 1U])) {
-    offset--;
-  }
-  while (offset > 0U && utextedit_is_word(document->text[offset - 1U])) {
-    offset--;
+  bool word = false;
+  while (offset > 0U) {
+    uint32_t previous = utextedit_previous(document, offset);
+    if (utextedit_is_word(utextedit_codepoint(document, previous))) word = true;
+    else if (word) break;
+    offset = previous;
   }
   utextedit_document_reset_preferred_col(document);
   return utextedit_move_to(document, offset, extend);
@@ -553,11 +591,13 @@ int utextedit_document_move_word_right(utextedit_document_t *document,
                                        int extend) {
   uint32_t offset = document->cursor;
 
-  while (offset < document->length && utextedit_is_word(document->text[offset])) {
-    offset++;
-  }
-  while (offset < document->length && !utextedit_is_word(document->text[offset])) {
-    offset++;
+  bool after_word = false;
+  while (offset < document->length) {
+    uint32_t cp;
+    uint32_t next = utextedit_next(document, offset, &cp);
+    if (!utextedit_is_word(cp)) after_word = true;
+    else if (after_word) break;
+    offset = next;
   }
   utextedit_document_reset_preferred_col(document);
   return utextedit_move_to(document, offset, extend);
@@ -595,9 +635,10 @@ void utextedit_document_visual_position(const utextedit_document_t *document,
   uint32_t current_row = 0U;
   uint32_t current_col = 0U;
 
-  for (uint32_t index = 0U; index < offset && index < document->length;
-       ++index) {
-    if (document->text[index] == '\n') {
+  for (uint32_t index = 0U; index < offset && index < document->length;) {
+    uint32_t cp;
+    index = utextedit_next(document, index, &cp);
+    if (cp == '\n') {
       current_row++;
       current_col = 0U;
     } else if (++current_col >= wrap_cols) {
@@ -637,11 +678,13 @@ static uint32_t utextedit_offset_at(const utextedit_document_t *document,
   uint32_t row = 0U;
   uint32_t col = 0U;
 
-  for (uint32_t offset = 0U; offset < document->length; ++offset) {
+  for (uint32_t offset = 0U; offset < document->length;) {
+    uint32_t cp;
+    uint32_t next = utextedit_next(document, offset, &cp);
     if (row == target_row && col == target_col) {
       return offset;
     }
-    if (document->text[offset] == '\n') {
+    if (cp == '\n') {
       if (row == target_row) {
         return offset; /* the end of a shorter line */
       }
@@ -649,11 +692,12 @@ static uint32_t utextedit_offset_at(const utextedit_document_t *document,
       col = 0U;
     } else if (++col >= wrap_cols) {
       if (row == target_row) {
-        return offset + 1U == document->length ? offset + 1U : offset;
+        return next == document->length ? next : offset;
       }
       row++;
       col = 0U;
     }
+    offset = next;
   }
   return document->length;
 }
@@ -709,18 +753,18 @@ int utextedit_document_move_to_visual(utextedit_document_t *document,
 
 /* -- find ------------------------------------------------------------------ */
 
-static char utextedit_lower(char ch) {
-  return ch >= 'A' && ch <= 'Z' ? (char)(ch - 'A' + 'a') : ch;
-}
-
 static int utextedit_matches(const utextedit_document_t *document,
                              uint32_t offset, const char *needle,
                              uint32_t length) {
-  for (uint32_t i = 0U; i < length; ++i) {
-    if (utextedit_lower(document->text[offset + i]) !=
-        utextedit_lower(needle[i])) {
-      return 0;
-    }
+  uint32_t end = offset + length;
+  while (length) {
+    uint32_t a, b;
+    size_t n = gemos_utf8_decode(needle, length, &a);
+    size_t m = gemos_utf8_decode(document->text + offset, end - offset, &b);
+    if (!n || m != n || utextedit_lower(a) != utextedit_lower(b)) return 0;
+    needle += n;
+    length -= n;
+    offset += m;
   }
   return 1;
 }
@@ -745,7 +789,7 @@ int utextedit_document_find(utextedit_document_t *document,
                                       ? from
                                       : document->length - length + 1U);
 
-    for (uint32_t offset = start; offset < stop; ++offset) {
+    for (uint32_t offset = start; offset < stop;) {
       if (utextedit_matches(document, offset, needle, length)) {
         document->anchor = offset;
         document->cursor = offset + length;
@@ -753,6 +797,8 @@ int utextedit_document_find(utextedit_document_t *document,
         utextedit_document_reset_preferred_col(document);
         return 1;
       }
+      uint32_t cp;
+      offset = utextedit_next(document, offset, &cp);
     }
   }
   return 0;

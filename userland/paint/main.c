@@ -1,3 +1,4 @@
+#include <gemos/utf8.h>
 #include <gemos/bmp.h>
 #include <gemos/image.h>
 #include <gemos/fs_abi.h>
@@ -169,8 +170,13 @@ static void render_footer(void) {
     gemos_canvas_rect_t input = {119, FOOTER_Y + 3, 322, 23};
     gemos_draw_fill(&paint.screen, input, paint.input_selected ? SELECTED : WHITE);
     gemos_draw_rect(&paint.screen, input, 1, ACCENT);
-    size_t offset = paint.input_length > 43 ? paint.input_length - 43 : 0;
-    text_at(124, FOOTER_Y + 6, 309, paint.input + offset, INK);
+    const char *tail = paint.input;
+    size_t cells = gemos_utf8_count(tail, paint.input_length);
+    while (cells > 43) {
+      (void)gemos_utf8_znext(&tail);
+      --cells;
+    }
+    text_at(124, FOOTER_Y + 6, 309, tail, INK);
     button(yes_box, "OK", true);
     button(no_box, "Cancel", false);
   }
@@ -534,7 +540,8 @@ static void handle_key(uint32_t key, uint32_t modifiers) {
       return;
     }
     bool typing = !(modifiers & (GEMOS_KEYMOD_CTRL | GEMOS_KEYMOD_ALT)) &&
-                  key >= 32 && key < 127;
+                  (paint.dialog == DIALOG_COLOR ? key >= 32 && key < 127
+                                                : gemos_utf8_printable(key));
     if (paint.input_selected && (typing || key == GEMOS_KEY_BACKSPACE)) {
       paint.input_length = 0;
       paint.input[0] = '\0';
@@ -542,10 +549,16 @@ static void handle_key(uint32_t key, uint32_t modifiers) {
       if (key == GEMOS_KEY_BACKSPACE) { render_footer(); return; }
     }
     if (key == GEMOS_KEY_BACKSPACE && paint.input_length) {
-      paint.input[--paint.input_length] = '\0';
-    } else if (typing && paint.input_length + 1 < sizeof(paint.input)) {
-      paint.input[paint.input_length++] = (char)key;
+      paint.input_length = gemos_utf8_prev(paint.input, paint.input_length);
       paint.input[paint.input_length] = '\0';
+    } else if (typing) {
+      char bytes[4];
+      size_t n = gemos_utf8_encode(key, bytes);
+      if (n && paint.input_length + n < sizeof(paint.input)) {
+        memcpy(paint.input + paint.input_length, bytes, n);
+        paint.input_length += n;
+        paint.input[paint.input_length] = '\0';
+      }
     }
     render_footer();
     return;
@@ -579,7 +592,7 @@ int main(int argc, char **argv) {
   if (!paint.screen.pixels || !blank_image()) return 1;
   paint.color = palette[0];
   paint.window = gemos_canvas_open("Paint", WIDTH, HEIGHT,
-                                   GEMOS_ICON_PAINT | GEMOS_CANVAS_FIXED_WINDOW);
+                                   GEMOS_ICON_PAINT | GEMOS_CANVAS_FIXED_WINDOW | GEMOS_WINDOW_UNICODE);
   if (paint.window < 0) return 1;
 
   gemos_draw_fill(&paint.screen, whole(&paint.screen), PAPER);

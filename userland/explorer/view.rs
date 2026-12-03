@@ -83,7 +83,7 @@ fn button(frame: &mut Frame, area: Rect, label: &[u8], color: u32) {
 pub(super) fn visible_name(prompt: &NamePrompt, field_width: i32) -> usize {
     let mut start = 0;
     while start < prompt.caret && text_width(&prompt.name[start..prompt.caret], FONT) > field_width - 13 {
-        start += 1;
+        start = super::next_name_byte(prompt.bytes(), start);
     }
     start
 }

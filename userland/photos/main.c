@@ -1,3 +1,4 @@
+#include <gemos/utf8.h>
 #include <gemos/image.h>
 #include <gemos/fs_abi.h>
 #include <gemos/paths.h>
@@ -54,7 +55,12 @@ static void chrome(void) {
   if (viewer.prompt) {
     text(12, FOOTER + 4, 90, "Open path", ACCENT);
     gemos_draw_rect(&viewer.screen, (gemos_canvas_rect_t){96, FOOTER + 1, 372, 23}, 1, RULE);
-    const char *tail = viewer.input + (viewer.typed > 55 ? viewer.typed - 55 : 0);
+    const char *tail = viewer.input;
+    size_t cells = gemos_utf8_count(tail, viewer.typed);
+    while (cells > 55) {
+      (void)gemos_utf8_znext(&tail);
+      --cells;
+    }
     text(102, FOOTER + 3, 360, tail, INK);
     text(474, FOOTER + 4, 133, "Enter / Esc", INK);
   } else {
@@ -267,12 +273,17 @@ static void key(uint32_t key, uint32_t modifiers) {
   if (viewer.prompt) {
     if (key == GEMOS_KEY_ENTER) { open_path(); return; }
     if (key == GEMOS_KEY_ESC) viewer.prompt = false;
-    else if (key == GEMOS_KEY_BACKSPACE && viewer.typed)
-      viewer.input[--viewer.typed] = 0;
-    else if (!(modifiers & (GEMOS_KEYMOD_CTRL | GEMOS_KEYMOD_ALT)) &&
-             key >= 32 && key < 127 && viewer.typed + 1 < sizeof(viewer.input)) {
-      viewer.input[viewer.typed++] = (char)key;
+    else if (key == GEMOS_KEY_BACKSPACE && viewer.typed) {
+      viewer.typed = gemos_utf8_prev(viewer.input, viewer.typed);
       viewer.input[viewer.typed] = 0;
+    } else if (!(modifiers & (GEMOS_KEYMOD_CTRL | GEMOS_KEYMOD_ALT)) && gemos_utf8_printable(key)) {
+      char bytes[4];
+      size_t n = gemos_utf8_encode(key, bytes);
+      if (n && viewer.typed + n < sizeof(viewer.input)) {
+        memcpy(viewer.input + viewer.typed, bytes, n);
+        viewer.typed += n;
+        viewer.input[viewer.typed] = 0;
+      }
     }
     chrome();
     return;
@@ -301,7 +312,7 @@ int main(int argc, char **argv) {
   viewer.screen = (gemos_surface_t){malloc((size_t)WIDTH * HEIGHT * 4), WIDTH, HEIGHT, WIDTH};
   if (!viewer.screen.pixels) return 1;
   viewer.window = gemos_canvas_open("Photos", WIDTH, HEIGHT,
-                                   GEMOS_CANVAS_FIXED_WINDOW | GEMOS_ICON_PAINT);
+                                   GEMOS_CANVAS_FIXED_WINDOW | GEMOS_ICON_PAINT | GEMOS_WINDOW_UNICODE);
   if (viewer.window < 0) return 1;
   gemos_canvas_rect_t all = {0, 0, WIDTH, HEIGHT};
   gemos_draw_fill(&viewer.screen, all, PAPER);

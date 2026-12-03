@@ -1,3 +1,4 @@
+#include <gemos/utf8.h>
 #include "textedit_state.h"
 #include <gemos/paths.h>
 
@@ -137,8 +138,8 @@ static void utextedit_state_new_document(utextedit_state_t *state) {
 
 /* Read path into the document; 1 on success. A file that does not exist
  * is an error unless missing_ok: then the document starts empty and is
- * saved under that path. The editor keeps printable ASCII and newlines:
- * CR LF becomes LF, a tab a space, other bytes '?'. */
+ * saved under that path. The editor keeps UTF-8 and newlines.
+ * CR LF becomes LF, a tab a space and malformed bytes become question marks. */
 static int utextedit_state_open_file(utextedit_state_t *state,
                                      const char *path, int missing_ok) {
   int32_t length = gemos_file_read(path, utextedit_file_buffer,
@@ -164,26 +165,33 @@ static int utextedit_state_open_file(utextedit_state_t *state,
     return 0;
   }
 
-  for (uint32_t i = 0U; i < (uint32_t)length; ++i) {
-    char ch = utextedit_file_buffer[i];
-
-    if (ch == '\0') {
+  for (int32_t i = 0; i < length; ++i) {
+    if (!utextedit_file_buffer[i]) {
       utextedit_state_set_error(state, "Cannot open: ", "not a text file");
       return 0;
     }
-    if (ch == '\r' && i + 1U < (uint32_t)length &&
-        utextedit_file_buffer[i + 1U] == '\n') {
-      changed++;
+  }
+  for (uint32_t i = 0; i < (uint32_t)length;) {
+    uint32_t cp;
+    size_t n = gemos_utf8_decode(utextedit_file_buffer + i, (uint32_t)length - i, &cp);
+    if (!n) {
+      state->document.text[kept++] = '?';
+      ++i;
+      ++changed;
       continue;
     }
-    if (ch == '\t') {
-      ch = ' ';
-      changed++;
-    } else if (ch != '\n' && (ch < 0x20 || ch > 0x7E)) {
-      ch = '?';
-      changed++;
+    if (cp == '\r' && i + 1U < (uint32_t)length && utextedit_file_buffer[i + 1U] == '\n') {
+      ++changed;
+    } else if (cp == '\t') {
+      state->document.text[kept++] = ' ';
+      ++changed;
+    } else if (cp != '\n' && !gemos_utf8_printable(cp)) {
+      state->document.text[kept++] = '?';
+      ++changed;
+    } else {
+      for (size_t j = 0; j < n; ++j) state->document.text[kept++] = utextedit_file_buffer[i + j];
     }
-    state->document.text[kept++] = ch;
+    i += n;
   }
 
   utextedit_document_loaded(&state->document, kept);
@@ -405,19 +413,23 @@ static void utextedit_state_prompt_key(utextedit_state_t *state,
     break;
   case GEMOS_KEY_BACKSPACE:
     if (state->input_length > 0U) {
-      state->input[--state->input_length] = '\0';
-      state->dirty = 1U;
-    }
-    break;
-  default:
-    /* keep room for the ".txt" a save may add */
-    if (ch >= 0x20U && ch <= 0x7EU &&
-        state->input_length + 5U < sizeof(state->input)) {
-      state->input[state->input_length++] = (char)ch;
+      state->input_length = gemos_utf8_prev(state->input, state->input_length);
       state->input[state->input_length] = '\0';
       state->dirty = 1U;
     }
     break;
+  default: {
+    char bytes[4];
+    size_t n = gemos_utf8_encode(ch, bytes);
+    /* Keep room for the extension a save may add. */
+    if (n && gemos_utf8_printable(ch) && !(event->modifiers & GEMOS_KEYMOD_ALT) &&
+        state->input_length + n + 4U < sizeof(state->input)) {
+      for (size_t i = 0; i < n; ++i) state->input[state->input_length++] = bytes[i];
+      state->input[state->input_length] = '\0';
+      state->dirty = 1U;
+    }
+    break;
+  }
   }
 }
 
@@ -674,8 +686,6 @@ void utextedit_state_handle_event(utextedit_state_t *state,
   utextedit_document_t *document;
   int extend;
   int control;
-  char ch;
-
   if (state == 0 || event == 0) {
     return;
   }
@@ -795,9 +805,9 @@ void utextedit_state_handle_event(utextedit_state_t *state,
                        : utextedit_document_move_end(document, extend));
     break;
   default:
-    ch = (char)(uint8_t)event->character;
-    if (!control && ch >= 0x20 && ch <= 0x7E) {
-      utextedit_state_after_edit(state, utextedit_document_type(document, ch),
+    if (!control && !(event->modifiers & GEMOS_KEYMOD_ALT) &&
+        gemos_utf8_printable(event->character)) {
+      utextedit_state_after_edit(state, utextedit_document_type(document, event->character),
                                  "No room: a document holds 128 KB");
     }
     break;

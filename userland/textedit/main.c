@@ -15,7 +15,8 @@ int main(int argc, char **argv) {
   if (gemos_hosted_app_open(&textedit_app, UTEXTEDIT_TITLE,
                             UTEXTEDIT_START_COLS, UTEXTEDIT_START_ROWS,
                             GEMOS_CONSOLE_FLAG_POINTER |
-                                GEMOS_CONSOLE_FLAG_RESIZABLE) < 0) {
+                                GEMOS_CONSOLE_FLAG_RESIZABLE |
+                                GEMOS_CONSOLE_FLAG_UNICODE) < 0) {
     static const char open_failed[] = "UTEXTEDIT failed to open console\n";
     gemos_debug_write(open_failed, sizeof(open_failed) - 1U);
     return 1;

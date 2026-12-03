@@ -3,6 +3,9 @@
 
 #include <stdint.h>
 
+/* Optional high bit of the icon/flags passed to SYS_window_open and SYS_canvas_open. */
+#define GEMOS_WINDOW_UNICODE 0x40000000U
+
 #define GEMOS_DRAW_LIMIT 192U
 #define GEMOS_DRAW_TEXT_BYTES 128U
 #define GEMOS_MENU_LIMIT 8U

@@ -1,3 +1,4 @@
+#include <gemos/utf8.h>
 #include "usb_files.h"
 #include "fat.h"
 #include "gemfs.h"
@@ -60,7 +61,8 @@ static void entry_name(const fat_entry_t *entry, char dest[GEMOS_NAME_BYTES]) {
   const char *ext = entry->directory ? NULL : strrchr(entry->name, '.');
   size_t suffix = ext ? strlen(ext) : 0;
   if (suffix > 8) suffix = 0;
-  size_t stem = GEMOS_NAME_BYTES - 1U - suffix - 9U;
+  size_t room = GEMOS_NAME_BYTES - 1U - suffix - 9U;
+  size_t stem = gemos_utf8_prefix(entry->name, length, room);
   memcpy(dest, entry->name, stem);
   dest[stem++] = '~';
   static const char hex[] = "0123456789abcdef";

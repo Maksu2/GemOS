@@ -9,6 +9,7 @@ const MENU_LABEL_BYTES: usize = 32;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Key {
     Byte(u8),
+    Unicode(char),
     Backspace,
     Enter,
     Escape,
@@ -35,7 +36,8 @@ impl Key {
         let codes = unsafe { gemos_rust_window_keys };
         match codes.iter().position(|&code| u32::from(code) == character) {
             Some(index) => MAPPED[index],
-            None => Key::Byte(character as u8),
+            None if character < 0x80 => Key::Byte(character as u8),
+            None => Key::Unicode(char::from_u32(character).unwrap_or('\u{fffd}')),
         }
     }
 }
@@ -128,7 +130,12 @@ impl DrawCommand {
 
 fn label<const N: usize>(bytes: &[u8]) -> [u8; N] {
     let mut out = [0; N];
-    let count = bytes.len().min(N - 1);
+    let mut count = bytes.len().min(N - 1);
+    if count < bytes.len() {
+        while count > 0 && bytes[count] & 0xc0 == 0x80 {
+            count -= 1;
+        }
+    }
     out[..count].copy_from_slice(&bytes[..count]);
     out
 }
@@ -222,7 +229,7 @@ pub struct Window(i32);
 
 impl Window {
     pub fn open(title: &CStr, width: u32, height: u32, icon: Icon) -> Result<Self> {
-        syscall_result(unsafe { gemos_rust_window_open(title.as_ptr(), width, height, icon as u32) })
+        syscall_result(unsafe { gemos_rust_window_open(title.as_ptr(), width, height, icon as u32 | 0x4000_0000) })
             .map(Self)
     }
 

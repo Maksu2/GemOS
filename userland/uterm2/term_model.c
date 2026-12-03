@@ -2,6 +2,7 @@
 
 #include "term_util.h"
 
+#include <gemos/utf8.h>
 #include <stddef.h>
 
 static uint16_t term_model_line_slot(const term_model_t *model,
@@ -26,7 +27,7 @@ static void term_model_store_line(term_model_t *model, uint8_t style,
   }
 
   if (copy_length > UTERM2_LINE_MAX) {
-    copy_length = UTERM2_LINE_MAX;
+    copy_length = gemos_utf8_prefix(text, length, UTERM2_LINE_MAX);
   }
 
   if (model->line_count < UTERM2_SCROLLBACK_LINES) {
@@ -75,6 +76,7 @@ void term_model_init(term_model_t *model) {
   model->line_count = 0;
   model->input[0] = '\0';
   model->input_length = 0;
+  model->cursor = 0;
   model->cols = UTERM2_START_COLS;
   model->rows = UTERM2_START_ROWS;
   model->dirty = 1;
@@ -122,7 +124,10 @@ void term_model_append_text(term_model_t *model, uint8_t style,
 
     while (start + chunk < length && text[start + chunk] != '\n' &&
            chunk < UTERM2_LINE_MAX) {
-      chunk++;
+      uint32_t cp;
+      size_t n = gemos_utf8_next(text + start + chunk, length - start - chunk, &cp);
+      if (n > UTERM2_LINE_MAX - chunk) break;
+      chunk += n;
     }
 
     term_model_store_line(model, style, text + start, chunk);
@@ -162,29 +167,53 @@ void term_model_clear_transcript(term_model_t *model) {
   term_model_mark_dirty(model);
 }
 
-int term_model_push_input_char(term_model_t *model, char ch) {
-  if (model == 0 || ch < 0x20 || ch > 0x7E) {
-    return 0;
-  }
-  if (model->input_length + 1U >= UTERM2_INPUT_MAX) {
-    return 0;
-  }
-
-  model->input[model->input_length++] = ch;
+int term_model_push_input_char(term_model_t *model, uint32_t cp) {
+  char bytes[4];
+  size_t n = gemos_utf8_encode(cp, bytes);
+  if (!model || !gemos_utf8_printable(cp) || !n ||
+      model->input_length + n >= UTERM2_INPUT_MAX) return 0;
+  for (size_t i = model->input_length; i > model->cursor; --i)
+    model->input[i - 1 + n] = model->input[i - 1];
+  for (size_t i = 0; i < n; ++i) model->input[model->cursor + i] = bytes[i];
+  model->cursor += n;
+  model->input_length += n;
   model->input[model->input_length] = '\0';
   term_model_mark_dirty(model);
   return 1;
 }
 
-int term_model_backspace(term_model_t *model) {
-  if (model == 0 || model->input_length == 0U) {
-    return 0;
-  }
-
-  model->input_length--;
-  model->input[model->input_length] = '\0';
+static void term_model_remove(term_model_t *model, size_t from, size_t to) {
+  for (size_t i = to; i <= model->input_length; ++i)
+    model->input[from + i - to] = model->input[i];
+  model->input_length -= to - from;
+  model->cursor = from;
   term_model_mark_dirty(model);
+}
+
+int term_model_backspace(term_model_t *model) {
+  if (!model || !model->cursor) return 0;
+  term_model_remove(model, gemos_utf8_prev(model->input, model->cursor), model->cursor);
   return 1;
+}
+
+void term_model_delete(term_model_t *model) {
+  if (model->cursor < model->input_length) {
+    uint32_t cp;
+    size_t n = gemos_utf8_next(model->input + model->cursor,
+                               model->input_length - model->cursor, &cp);
+    term_model_remove(model, model->cursor, model->cursor + n);
+  }
+}
+
+void term_model_move(term_model_t *model, uint32_t key) {
+  uint32_t cp;
+  if (key == GEMOS_KEY_LEFT) model->cursor = gemos_utf8_prev(model->input, model->cursor);
+  if (key == GEMOS_KEY_RIGHT)
+    model->cursor += gemos_utf8_next(model->input + model->cursor,
+                                    model->input_length - model->cursor, &cp);
+  if (key == GEMOS_KEY_HOME) model->cursor = 0;
+  if (key == GEMOS_KEY_END) model->cursor = model->input_length;
+  term_model_mark_dirty(model);
 }
 
 void term_model_take_input(term_model_t *model, char *buffer, size_t capacity) {
@@ -194,6 +223,7 @@ void term_model_take_input(term_model_t *model, char *buffer, size_t capacity) {
 
   term_copy(buffer, capacity, model->input);
   model->input_length = 0;
+  model->cursor = 0;
   model->input[0] = '\0';
   term_model_history_reset_browse(model);
   term_model_mark_dirty(model);
@@ -244,6 +274,7 @@ int term_model_history_prev(term_model_t *model) {
   term_copy(model->input, sizeof(model->input),
             model->history[(uint16_t)model->history_index]);
   model->input_length = (uint16_t)term_strlen(model->input);
+  model->cursor = model->input_length;
   term_model_mark_dirty(model);
   return 1;
 }
@@ -263,6 +294,7 @@ int term_model_history_next(term_model_t *model) {
   }
 
   model->input_length = (uint16_t)term_strlen(model->input);
+  model->cursor = model->input_length;
   term_model_mark_dirty(model);
   return 1;
 }

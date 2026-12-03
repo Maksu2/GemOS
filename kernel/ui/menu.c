@@ -215,7 +215,7 @@ bool menu_handle_event(event_t *event) {
 
   if (event->type == EVENT_KEY_PRESS) {
     int index = active_menu->hover_index;
-    switch ((uint8_t)event->data.key.character) {
+    switch (event->data.key.character) {
     case GEMOS_KEY_UP:
       menu_highlight(index > 0 ? index - 1 : active_menu->item_count - 1);
       break;

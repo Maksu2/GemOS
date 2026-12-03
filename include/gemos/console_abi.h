@@ -41,6 +41,7 @@ enum {
   /* the window has maximize and minimize buttons and its edges and
    * corners can be dragged; the program gets GEMOS_CONSOLE_EVENT_RESIZE */
   GEMOS_CONSOLE_FLAG_RESIZABLE = 1U << 1,
+  GEMOS_CONSOLE_FLAG_UNICODE = 1U << 2, /* code points in events and cells */
 };
 
 enum {
@@ -64,6 +65,7 @@ enum {
   GEMOS_KEYMOD_CTRL = 1U << 0,
   GEMOS_KEYMOD_SHIFT = 1U << 1,
   GEMOS_KEYMOD_ALT = 1U << 2,
+  GEMOS_KEYMOD_ALTGR = 1U << 3,
 };
 
 typedef enum {
@@ -80,6 +82,15 @@ typedef struct {
   uint8_t style;
   uint16_t flags;
 } gemos_console_cell_t;
+
+/* Unicode-enabled consoles use the reserved 16-bit field for non-ASCII.
+ * The four-byte cell layout and all ASCII cells keep their representation. */
+static inline void gemos_console_put_cell(gemos_console_cell_t *cell,
+                                           uint32_t cp, uint8_t style) {
+  cell->ch = cp < 0x80U ? (char)cp : '?';
+  cell->style = style;
+  cell->flags = cp < 0x80U ? 0 : cp <= 0xffffU ? (uint16_t)cp : 0xfffdU;
+}
 
 typedef struct {
   uint32_t type;

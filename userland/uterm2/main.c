@@ -18,7 +18,8 @@ int main(void) {
 
   if (gemos_hosted_app_open(&app_host, UTERM2_TITLE, UTERM2_START_COLS,
                             UTERM2_START_ROWS,
-                            GEMOS_CONSOLE_FLAG_RESIZABLE) < 0) {
+                            GEMOS_CONSOLE_FLAG_RESIZABLE |
+                                GEMOS_CONSOLE_FLAG_UNICODE) < 0) {
     static const char open_failed[] = "UTERM2 failed to open console\n";
     gemos_debug_write(open_failed, sizeof(open_failed) - 1U);
     return 1;

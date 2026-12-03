@@ -1,3 +1,4 @@
+#include <gemos/utf8.h>
 /*
  * GemFS v3, the format is in docs/GEMFS.md.
  *
@@ -660,6 +661,9 @@ static int dir_add(uint32_t dir_number, const char *name, uint32_t number,
   gemfs_inode_t dir;
   uint32_t blocks;
   uint32_t block = 0;
+  /* Legacy entries may contain arbitrary bytes. Enforce UTF-8 on new names
+   * without preventing access to or renaming of existing entries. */
+  if (!gemos_utf8_valid(name, strlen(name))) return GEMFS_ERR_NAME;
   int result = inode_read(dir_number, &dir);
 
   if (result != GEMFS_OK) {
@@ -2117,6 +2121,7 @@ static int gemfs_write_file(const char *path, uint32_t size,
   if (result != GEMFS_OK) {
     return result;
   }
+  if (existing == 0 && !gemos_utf8_valid(name, strlen(name))) return GEMFS_ERR_NAME;
   if (existing != 0 && type != GEMFS_TYPE_FILE) {
     return GEMFS_ERR_ISDIR;
   }
@@ -2358,6 +2363,7 @@ static int mkdir_path(const char *path) {
   if (existing != 0) {
     return GEMFS_ERR_EXIST;
   }
+  if (!gemos_utf8_valid(name, strlen(name))) return GEMFS_ERR_NAME;
   if (free_inodes == 0) {
     return GEMFS_ERR_NOSPC;
   }
@@ -2472,7 +2478,7 @@ static int rename_path(const char *path, const char *new_name) {
   if (fs_device < 0) {
     return GEMFS_ERR_NOFS;
   }
-  if (!gemfs_name_valid(new_name)) {
+  if (!gemfs_name_valid(new_name) || !gemos_utf8_valid(new_name, strlen(new_name))) {
     return GEMFS_ERR_NAME;
   }
   map_forget(&map);

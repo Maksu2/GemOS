@@ -77,9 +77,11 @@ class StorageTest(LaptopTest):
 
     def verify_saved_log(self):
         log = self.log_bytes()
-        self.require(0 < len(log) <= 16 * 1024 and log.count(b'[BOOT] GemOS 0.7.0\n') == 1
+        version = re.search(r'(?m)^\[BOOT\] GemOS (\d+\.\d+\.\d+[^\r\n]*)', self.log_text())
+        banner = f'[BOOT] GemOS {version.group(1)}\n'.encode()
+        self.require(0 < len(log) <= 16 * 1024 and log.count(banner) == 1
                      and b'[BOOT] Window Manager Active' in log and OLD_LOG not in log,
-                     'exactly one current 0.7.0 boot log, at most 16 KiB')
+                     'exactly one current boot log, at most 16 KiB')
 
     def set_wallpaper(self):
         files = self.open_explorer()

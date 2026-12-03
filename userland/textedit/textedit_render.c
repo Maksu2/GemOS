@@ -28,32 +28,34 @@ static utextedit_dialog_t utextedit_render_dialog_box(
 
 static void utextedit_render_put(const utextedit_state_t *state,
                                  gemos_console_cell_t *cells, uint32_t row,
-                                 uint32_t col, uint8_t style, char ch) {
+                                 uint32_t col, uint8_t style, uint32_t ch) {
   if (cells == 0 || row >= state->rows || col >= state->cols) {
     return;
   }
 
-  cells[(row * state->cols) + col].ch = ch;
-  cells[(row * state->cols) + col].style = style;
-  cells[(row * state->cols) + col].flags = 0U;
+  gemos_console_put_cell(&cells[row * state->cols + col], ch, style);
 }
 
 /* The end of text in at most max characters, "..." in front if cut */
 static void utextedit_render_tail(char *out, size_t capacity,
                                   const char *text, size_t max) {
   size_t length = gemos_strlen(text);
-
-  if (length <= max || max < 4U) {
-    gemos_copy(out, capacity, text);
-    return;
+  size_t count = gemos_utf8_count(text, length);
+  size_t prefix = 0;
+  if (count > max && max >= 4U) {
+    size_t skip = count - (max - 3U);
+    while (skip--) (void)gemos_utf8_znext(&text);
+    gemos_copy(out, capacity, "...");
+    prefix = 3;
+    length = gemos_strlen(text);
   }
-  gemos_copy(out, capacity, "...");
-  gemos_copy(out + 3, capacity - 3U, text + length - (max - 3U));
+  length = gemos_utf8_prefix(text, length, capacity - prefix - 1U);
+  gemos_copy_n(out + prefix, capacity - prefix, text, length);
 }
 
 static void utextedit_render_header(const utextedit_state_t *state,
                                     gemos_console_cell_t *cells) {
-  char title_right[UTEXTEDIT_HEADER_NAME_MAX + 3U];
+  char title_right[4U * UTEXTEDIT_HEADER_NAME_MAX + 3U];
   uint32_t room = state->cols - 2U * UTEXTEDIT_CONTENT_COL;
   uint32_t title_length = (uint32_t)gemos_strlen(UTEXTEDIT_TITLE);
   /* the name with " *" next to the title, two spaces between them */
@@ -109,8 +111,9 @@ static void utextedit_render_body(const utextedit_state_t *state,
 
   selected = utextedit_document_selection(&state->document, &selection_start,
                                           &selection_end);
-  for (offset = 0U; offset < state->document.length; ++offset) {
-    char ch = state->document.text[offset];
+  for (offset = 0U; offset < state->document.length;) {
+    uint32_t ch;
+    size_t n = gemos_utf8_next(state->document.text + offset, state->document.length - offset, &ch);
     uint8_t style = selected && offset >= selection_start &&
                             offset < selection_end
                         ? UTEXTEDIT_SELECTED_STYLE
@@ -129,6 +132,7 @@ static void utextedit_render_body(const utextedit_state_t *state,
           UTEXTEDIT_CONTENT_COL + visual_col, style, ch == '\n' ? ' ' : ch);
     }
 
+    offset += n;
     if (ch == '\n') {
       visual_row++;
       visual_col = 0U;
@@ -176,7 +180,8 @@ static void utextedit_render_status(const utextedit_state_t *state,
   gemos_copy(left + offset, sizeof(left) - offset, bytes_text);
   if (utextedit_document_selection(&state->document, &selection_start,
                                    &selection_end)) {
-    gemos_u32_to_text(selection_end - selection_start, selected_text,
+    gemos_u32_to_text(gemos_utf8_count(state->document.text + selection_start,
+                                       selection_end - selection_start), selected_text,
                       sizeof(selected_text));
     offset = gemos_strlen(left);
     gemos_copy(left + offset, sizeof(left) - offset, "  Selected ");
@@ -217,7 +222,7 @@ static void utextedit_render_dialog(const utextedit_state_t *state,
                                     gemos_console_cell_t *cells) {
   utextedit_dialog_t box = utextedit_render_dialog_box(state);
   char line[UTEXTEDIT_DIALOG_TEXT_LIMIT + 1U];
-  char name[UTEXTEDIT_DIALOG_TEXT_LIMIT + 1U];
+  char name[4U * UTEXTEDIT_DIALOG_TEXT_LIMIT + 1U];
   const char *title;
   const char *keys;
   size_t length;
@@ -314,10 +319,8 @@ void utextedit_render_build_frame(const utextedit_state_t *state,
   } else if (state->prompt != UTEXTEDIT_PROMPT_NONE) {
     box = utextedit_render_dialog_box(state);
     frame->cursor_row = box.row + 2U;
-    frame->cursor_col =
-        box.col + 2U +
-        (state->input_length < box.text_max ? state->input_length
-                                            : box.text_max);
+    size_t count = gemos_utf8_count(state->input, state->input_length);
+    frame->cursor_col = box.col + 2U + (count < box.text_max ? count : box.text_max);
   }
   frame->cells = cells;
 }

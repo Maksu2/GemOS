@@ -64,7 +64,7 @@ int utextedit_document_clear_selection(utextedit_document_t *document);
 /* Edits. Each is one step of the undo history; typed characters next to
  * each other join one. They return 1 if the text changed, 0 if not (no
  * room, nothing to delete). A selection is replaced or deleted. */
-int utextedit_document_type(utextedit_document_t *document, char ch);
+int utextedit_document_type(utextedit_document_t *document, uint32_t ch);
 int utextedit_document_insert(utextedit_document_t *document,
                               const char *text, uint32_t length);
 int utextedit_document_backspace(utextedit_document_t *document);

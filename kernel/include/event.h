@@ -26,7 +26,7 @@ typedef struct {
   union {
     struct {
       uint16_t key_code;
-      char character;
+      uint32_t character;
       uint32_t modifiers;
     } key;
     struct {

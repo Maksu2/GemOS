@@ -416,12 +416,21 @@ EDITOR_BIG_TEXT = b"".join(b"line %05d of a file that the editor once could not 
 EDITOR_SELECTED_RGB = (0x7A, 0x3E, 0x2B)  # GEMOS_CONSOLE_STYLE_SELECTED
 # QEMU sendkey names of the characters the test types
 SENDKEY = {" ": "spc", "\n": "ret", ".": "dot", "/": "slash",
-           "+": "shift-equal", "-": "minus"}
+           "+": "shift-equal", "-": "minus", "?": "shift-slash"}
+
+
+POLISH_KEYS = dict(zip("ąćęłńóśźż", "acelnosxz"))
 
 
 def key_names(text):
-    return [SENDKEY.get(ch) or ("shift-" + ch.lower() if ch.isupper() else ch)
-            for ch in text]
+    keys = []
+    for ch in text:
+        if ch.lower() in POLISH_KEYS:
+            keys.append(("shift-" if ch.isupper() else "") + "alt_r-" + POLISH_KEYS[ch.lower()])
+        else:
+            keys.append(SENDKEY.get(ch) or ("shift-" + ch.lower() if ch.isupper() else ch))
+    return keys
+
 
 
 def pixels_changed(before, after):
@@ -1438,7 +1447,7 @@ class Smoke:
     def log_text(self):
         try:
             with open(self.serial_log, "rb") as f:
-                return f.read().decode("latin-1")
+                return f.read().decode("utf-8", errors="replace")
         except FileNotFoundError:
             return ""
 
@@ -1718,10 +1727,16 @@ class Smoke:
         pid, window = opened[0].group(1), Window.parse(opened[0])
         self.pointer.home()
         self.pointer.move_to(window.title_bar())
+        _, rows = window.grid()
+        self.wait_cells("partial-ready", window, {rows - 1: range(2, 8)},
+                        "frames: the Terminal prompt is ready for input")
         full0, partial0, _ = self.frame_counts()
         for key in ["h", "e", "l", "p", "ret"]:
-            self.monitor.cmd("sendkey %s" % key)
-            time.sleep(0.05)
+            self.monitor.cmd("sendkey %s 65" % key)
+            time.sleep(0.15)
+        self.wait_cells("partial-command", window,
+                        {3: [*range(2, 8), *range(9, 13)]},
+                        "frames: the Terminal painted the submitted command")
         full1, partial1, _ = self.frame_counts()
         self.check(full1 == full0 and partial1 > partial0,
                    "frames: typing into %s draws only partial frames" % name,
@@ -2034,6 +2049,9 @@ class Smoke:
         if tall is None:
             raise SmokeError("resize: the top edge did not resize")
         self.pointer.move_to((area.x + area.w - 20, area.y + 20))
+        _, rows = tall.grid()
+        self.wait_cells("resize-tall", tall, {rows - 1: prompt},
+                        "resize: the Terminal repainted after the top edge moved")
         partial = self.screendump("resize-partial")
         differ = self.same_as_full_frame(
             partial, self.full_frame_reference("resize-full"))
@@ -2407,8 +2425,12 @@ class Smoke:
     # -- text editor -----------------------------------------------------------
     def type_text(self, text):
         for name in key_names(text):
-            self.monitor.cmd("sendkey %s" % name)
-            time.sleep(0.03)
+            if "alt_r" in name:
+                self.monitor.cmd("sendkey %s 50" % name)
+                time.sleep(0.13)
+            else:
+                self.monitor.cmd("sendkey %s" % name)
+                time.sleep(0.03)
 
     def start_editor(self, start, what):
         """Start UTEXTEDIT.ELF with start() (a click somewhere); its PID and

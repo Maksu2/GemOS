@@ -1,3 +1,4 @@
+#include <gemos/utf8.h>
 #include "fat.h"
 #include <stddef.h>
 #include <string.h>
@@ -247,22 +248,6 @@ static void long_record(fat_directory_t *iter, const uint8_t *e) {
   --iter->lfn_next;
 }
 
-static char transliterate(uint16_t c) {
-  switch (c) {
-  case 0x104: return 'A'; case 0x105: return 'a';
-  case 0x106: return 'C'; case 0x107: return 'c';
-  case 0x118: return 'E'; case 0x119: return 'e';
-  case 0x141: return 'L'; case 0x142: return 'l';
-  case 0x143: return 'N'; case 0x144: return 'n';
-  case 0xd3:  return 'O'; case 0xf3:  return 'o';
-  case 0x15a: return 'S'; case 0x15b: return 's';
-  case 0x179: case 0x17b: return 'Z';
-  case 0x17a: case 0x17c: return 'z';
-  default:
-    return c >= 32 && c < 127 && c != '/' && c != '\\' ? (char)c : '_';
-  }
-}
-
 static int long_name(const fat_directory_t *iter, const uint8_t *short_entry,
                      char *out) {
   if (!iter->lfn_total || iter->lfn_next) return 0;
@@ -274,16 +259,28 @@ static int long_name(const fat_directory_t *iter, const uint8_t *short_entry,
   uint32_t n = 0, length = iter->lfn_total * 13U;
   int ended = 0;
   for (uint32_t i = 0; i < length; ++i) {
-    uint16_t c = iter->chars[i];
+    uint32_t cp = iter->chars[i];
     if (ended) {
-      if (c != 0xffffU) return 0;
-    } else if (c == 0) {
-      ended = 1;
-    } else if (c == 0xffffU || i >= FAT_LONG_MAX) {
-      return 0;
-    } else if (c < 0x300 || c > 0x36f) {
-      out[n++] = transliterate(c); /* omit combining accents */
+      if (cp != 0xffffU) return 0;
+      continue;
     }
+    if (!cp) {
+      ended = 1;
+      continue;
+    }
+    if (i >= FAT_LONG_MAX || cp < 32U || (cp >= 0x7fU && cp <= 0x9fU) ||
+        cp == 0xffffU || (cp < 128U && strrchr("\"*/:<>?\\|", cp))) return 0;
+    if (cp >= 0xd800U && cp <= 0xdbffU) {
+      if (i + 1 >= length || i + 1 >= FAT_LONG_MAX) return 0;
+      uint32_t low = iter->chars[++i];
+      if (low < 0xdc00U || low > 0xdfffU) return 0;
+      cp = 0x10000U + ((cp - 0xd800U) << 10) + low - 0xdc00U;
+    }
+    char bytes[4];
+    size_t count = gemos_utf8_encode(cp, bytes);
+    if (!count || count >= FAT_LONG_BYTES - n) return 0;
+    memcpy(out + n, bytes, count);
+    n += count;
   }
   out[n] = 0;
   return n != 0 && strcmp(out, ".") != 0 && strcmp(out, "..") != 0;

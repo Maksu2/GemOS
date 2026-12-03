@@ -6,7 +6,8 @@
 /* Read-only FAT12/16/32 on a disk with 512-byte sectors. The owner keeps the
  * disk open exclusively from fat_mount to fat_unmount. */
 #define FAT_NAME_MAX 12
-#define FAT_LONG_MAX 255
+#define FAT_LONG_MAX 255 /* UTF-16 code units */
+#define FAT_LONG_BYTES (FAT_LONG_MAX * 3U + 1U)
 #define FAT_END 1
 
 enum {
@@ -27,7 +28,7 @@ typedef struct {
 
 typedef struct {
   fat_file_t file;
-  char name[FAT_LONG_MAX + 1]; /* transliterated, safe ASCII */
+  char name[FAT_LONG_BYTES]; /* validated UTF-8 */
   uint32_t slot;
   int directory;
 } fat_entry_t;

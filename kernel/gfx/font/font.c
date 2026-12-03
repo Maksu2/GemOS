@@ -1,3 +1,4 @@
+#include <gemos/utf8.h>
 #include "font.h"
 #include <string.h>
 #include "../../font/font_cache.h"
@@ -40,6 +41,7 @@ void font_load_ttf(uint8_t *data, size_t size) {
 static glyph_cache_entry_t *font_glyph(uint32_t cp, int size_phys,
                                        float scale) {
   uint16_t gid = tt_get_glyph_index(&g_font, cp);
+  if (!gid && cp != '?') gid = tt_get_glyph_index(&g_font, '?');
   glyph_cache_entry_t *entry = font_cache_get(gid, (uint16_t)size_phys);
   tt_glyph_t glyph;
 
@@ -165,8 +167,7 @@ static void font_draw_scaled(gfx_context_t *ctx, int x, int y, const char *text,
   float baseline_y = pen_y + ascent_px;
 
   while (*text) {
-    char c = *text;
-    text++;
+    uint32_t c = gemos_utf8_znext(&text);
 
     if (c == '\n') {
       float line_height =
@@ -179,7 +180,7 @@ static void font_draw_scaled(gfx_context_t *ctx, int x, int y, const char *text,
     }
 
     glyph_cache_entry_t *entry =
-        font_glyph((unsigned char)c, size_phys, combined_scale);
+        font_glyph(c, size_phys, combined_scale);
     if (entry) {
       font_blit(ctx, entry, (int)(pen_x + entry->offset_x),
                 (int)(baseline_y + entry->offset_y), color);
@@ -209,9 +210,9 @@ int font_text_width(const char *text, int size_px) {
   float width = 0.0f;
 
   /* the pen as font_draw_text moves it */
-  for (; *text && *text != '\n'; text++) {
+  while (*text && *text != '\n') {
     glyph_cache_entry_t *entry =
-        font_glyph((unsigned char)*text, size_phys, combined_scale);
+        font_glyph(gemos_utf8_znext(&text), size_phys, combined_scale);
     width += entry ? (float)entry->advance : (float)size_phys / 2.0f;
   }
   return (int)width / ui_scale;
@@ -243,22 +244,24 @@ void font_draw_text_fit(gfx_context_t *ctx, int x, int y, const char *text,
   float room = (float)((width - dots) * ui_scale);
   char label[128];
   size_t length = 0;
-  for (; length + 4 < sizeof(label) && text[length] && text[length] != '\n';
-       ++length) {
-    glyph_cache_entry_t *entry =
-        font_glyph((unsigned char)text[length], size_phys, scale);
+  while (*text && *text != '\n') {
+    const char *next = text;
+    uint32_t cp = gemos_utf8_znext(&next);
+    size_t n = (size_t)(next - text);
+    if (length + n + 4 > sizeof(label)) break;
+    glyph_cache_entry_t *entry = font_glyph(cp, size_phys, scale);
     float advance = entry ? (float)entry->advance : (float)size_phys / 2.0f;
-    if (advance > room) {
-      break;
-    }
-    label[length] = text[length];
+    if (advance > room) break;
+    memcpy(label + length, text, n);
+    length += n;
+    text = next;
     room -= advance;
   }
   memcpy(label + length, "...", 4);
   font_draw_text(&clipped, x, y, label, size_px, color);
 }
 
-void font_draw_cell(gfx_context_t *ctx, int x, int y, int cell_w, char c,
+void font_draw_cell(gfx_context_t *ctx, int x, int y, int cell_w, uint32_t c,
                     int size_px, uint32_t color) {
   if (!g_font_loaded || !g_raster_buf)
     return;
@@ -266,7 +269,7 @@ void font_draw_cell(gfx_context_t *ctx, int x, int y, int cell_w, char c,
   int size_phys = size_px * ui_scale;
   float combined_scale = (float)size_phys / g_font.units_per_em;
   glyph_cache_entry_t *entry =
-      font_glyph((unsigned char)c, size_phys, combined_scale);
+      font_glyph(c, size_phys, combined_scale);
 
   if (!entry || !entry->bitmap) {
     return;

@@ -131,7 +131,8 @@ Zasady:
 - edytor, Terminal i Files;
 - długie nazwy FAT przy kopiowaniu z pendrive'a.
 
-Czcionka konsoli startowej z BIOS-u zostaje bez ogonków; to tylko log.
+Czcionka konsoli startowej z BIOS-u zostaje bez ogonków. Zasady nazw, limity
+i zgodność opisuje [UTF-8 w GemOS](UTF8.md).
 
 ### 0.9 — Edytor z formatowaniem
 

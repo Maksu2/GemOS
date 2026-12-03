@@ -22,7 +22,7 @@ JPEG = b64decode(
     "pcoCbr6ZjgKQgVpwAm6+mY4D/9k="
 )
 JPEG_PIXELS = [[(221, 45, 65)] * 16 + [(30, 70, 204)] * 16 for _ in range(16)]
-PATH = "/Home/Zdjecia z Lodzi/Album/"
+PATH = "/Home/Zdjęcia z Łodzi/Album/"
 EXPORTED = "/Home/export.png"
 JPEG_EXPORTED = "/Home/from-jpeg.png"
 
@@ -114,7 +114,7 @@ class PhotoTest(UsbTest, PaintTest):
         self.bad_jpeg = JPEG.replace(b"\xff\xc0", b"\xff\xc2", 1)
         self.bad_png = self.png[:-1] + bytes((self.png[-1] ^ 1,))
         make_stick(stick, [("Sample.png", "SAMPLE.PNG", self.png),
-                           ("Camera.jpg", "CAMERA.JPG", JPEG),
+                           ("Łódź.jpg", "CAMERA.JPG", JPEG),
                            ("Huge.jpg", "HUGE.JPG", self.big),
                            ("Unsupported.jpeg", "BAD.JPG", self.bad_jpeg),
                            ("Bad CRC.png", "BAD.PNG", self.bad_png)])
@@ -170,10 +170,10 @@ class PhotoTest(UsbTest, PaintTest):
         self.key("ctrl-u")
         since = len(self.log_text())
         self.key("ctrl-v")
-        self.wait_line("[EXPLORER] Pasted /Home/Zdjecia z Lodzi", since)
-        self.gemfs_row(files, "/Home", "Zdjecia z Lodzi")
-        self.wait_explorer_path("/Home/Zdjecia z Lodzi")
-        self.gemfs_row(files, "/Home/Zdjecia z Lodzi", "Album")
+        self.wait_line("[EXPLORER] Pasted /Home/Zdjęcia z Łodzi", since)
+        self.gemfs_row(files, "/Home", "Zdjęcia z Łodzi")
+        self.wait_explorer_path("/Home/Zdjęcia z Łodzi")
+        self.gemfs_row(files, "/Home/Zdjęcia z Łodzi", "Album")
         self.wait_explorer_path(PATH.rstrip("/"))
 
     def paint_export(self, source, target, save_as):
@@ -240,13 +240,13 @@ class PhotoTest(UsbTest, PaintTest):
             self.close(viewer)
 
             self.paint_export("Sample.png", "export.png", True)
-            self.paint_export("Camera.jpg", "from-jpeg.png", False)
+            self.paint_export("Łódź.jpg", "from-jpeg.png", False)
             self.scan_log()
             self.shutdown()
         finally:
             self.stop_qemu()
 
-        for name, content in (("Sample.png", self.png), ("Camera.jpg", JPEG), ("Huge.jpg", self.big)):
+        for name, content in (("Sample.png", self.png), ("Łódź.jpg", JPEG), ("Huge.jpg", self.big)):
             result = smoke.mkgemfs("cat", disk, PATH + name)
             self.require(result.returncode == 0 and result.stdout == content,
                          "USB and persisted GemFS bytes match for " + name)
@@ -268,6 +268,13 @@ class PhotoTest(UsbTest, PaintTest):
             self.wait_line("[PHOTOS] Opened image", since)
             viewer = self.wait_window(since, "Photos")
             self.photo_pixels(viewer, self.reference, "export-reopened")
+            self.close(viewer)
+            self.gemfs_row(files, "/Home", "Zdjęcia z Łodzi")
+            self.wait_explorer_path("/Home/Zdjęcia z Łodzi")
+            self.gemfs_row(files, "/Home/Zdjęcia z Łodzi", "Album")
+            self.wait_explorer_path(PATH.rstrip("/"))
+            viewer = self.open_photo(files, "Łódź.jpg")
+            self.photo_pixels(viewer, JPEG_PIXELS, "Polish-photo-reopened", tolerance=2)
             self.scan_log()
             self.shutdown()
         finally:

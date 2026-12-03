@@ -4,6 +4,7 @@
 import argparse
 from pathlib import Path
 import runpy
+import re
 import struct
 import sys
 import time
@@ -12,7 +13,7 @@ import smoke
 from test_paint import fixture as bmp_fixture
 
 
-def make_stick(path, fixtures):
+def make_stick(path, fixtures, malformed_names=False):
     """A normal MBR FAT32 disk with LFNs spanning two directory clusters."""
     fat = runpy.run_path(smoke.MKSTICK)
     fat["make"](str(path), [], 40, "PHOTOS", False)
@@ -61,6 +62,15 @@ def make_stick(path, fixtures):
             records(name, alias, write_chain(content), len(content), 0x20)
             for name, alias, content in files)
         album_content += records("._Świt nad rzeką.bmp", "JUNK.BMP", write_chain(b"junk"), 4, 0x20)
+        if malformed_names:
+            broken = bytearray(records("Błędny.txt", "ZAPAS.TXT", write_chain(b"surrogate"), 9, 0x20))
+            struct.pack_into("<H", broken, 1, 0xd800)  # an unmatched high surrogate
+            album_content += broken
+            broken = bytearray(records("Suma błędu.txt", "SUMA.TXT", write_chain(b"checksum"), 8, 0x20))
+            broken[13] ^= 1
+            album_content += broken
+            album_content += records("a" + "ą" * 40 + ".jpg", "DLUGI.JPG",
+                                     write_chain(b"shortened"), 9, 0x20)
         album = write_chain(album_content + bytes(32))
         parent = write_chain(records("Album", "ALBUM", album, 0, 0x10) + bytes(32))
         damaged = write_chain(big[:1024], broken=True)
@@ -97,7 +107,7 @@ class UsbTest(smoke.Smoke):
         disk = self.disks["data"]
         stick = Path(self.out) / "photos-stick.img"
         self.disks["stick"] = str(stick)
-        photo, big = make_stick(stick, [])
+        photo, big = make_stick(stick, [], malformed_names=True)
         before = smoke.sha256(stick)
         self.start_qemu()
         try:
@@ -120,7 +130,7 @@ class UsbTest(smoke.Smoke):
             self.key("ctrl-u")
             since = len(self.log_text())
             self.key("ctrl-v")
-            self.wait_line("[EXPLORER] Pasted /Home/Swit nad rzeka.bmp", since)
+            self.wait_line("[EXPLORER] Pasted /Home/Świt nad rzeką.bmp", since)
 
             since = len(self.log_text())
             self.key("ctrl-u")
@@ -131,7 +141,7 @@ class UsbTest(smoke.Smoke):
             self.key("ctrl-u")
             since = len(self.log_text())
             self.key("ctrl-v")
-            self.wait_line("[EXPLORER] Pasted /Home/Zdjecia z Lodzi", since)
+            self.wait_line("[EXPLORER] Pasted /Home/Zdjęcia z Łodzi", since)
 
             since = len(self.log_text())
             self.key("ctrl-u")
@@ -154,15 +164,20 @@ class UsbTest(smoke.Smoke):
             self.require(result.returncode == 0 and result.stdout == expected,
                          f"GemFS has the original bytes in {path}")
 
-        identical("/Home/Swit nad rzeka.bmp", photo)
-        album = "/Home/Zdjecia z Lodzi/Album/"
-        identical(album + "Swit nad rzeka.bmp", photo)
-        identical(album + "Rozlegle zdjecie z aparatu.jpg", big)
+        identical("/Home/Świt nad rzeką.bmp", photo)
+        album = "/Home/Zdjęcia z Łodzi/Album/"
+        identical(album + "Świt nad rzeką.bmp", photo)
+        identical(album + "Rozległe zdjęcie z aparatu.jpg", big)
         self.require(smoke.mkgemfs("ls", disk, "/Home/Broken album").returncode != 0,
                      "broken FAT chain rolls back files and the new folder")
         folder = smoke.mkgemfs("ls", disk, album)
-        self.require(folder.returncode == 0 and len(folder.stdout.splitlines()) == 2,
+        self.require(folder.returncode == 0 and len(folder.stdout.splitlines()) == 5,
                      "AppleDouble companion and deleted entries are skipped")
+        identical(album + "ZAPAS.TXT", b"surrogate")
+        identical(album + "SUMA.TXT", b"checksum")
+        shortened = re.search(r" (aą{20}~[0-9a-f]{8}\.jpg)$", folder.stdout.decode("utf-8"), re.M)
+        self.require(shortened, "long UTF-8 name shortens at a code point boundary")
+        identical(album + shortened.group(1), b"shortened")
         self.require(smoke.sha256(stick) == before, "USB image unchanged byte for byte")
         self.check_gemfs("after USB imports")
 
