@@ -57,6 +57,62 @@ class LaptopTest(smoke.Smoke):
         self.pointer.move_to(clock.title_bar())
         time.sleep(0.3)
         self.screendump('clock-set')
+        self.close_window(clock)
+
+    def close_window(self, window):
+        self.pointer.move_to(window.close_button())
+        self.pointer.click()
+
+    def start_terminal(self):
+        since = len(self.log_text())
+        self.choose(smoke.MENU_APPS, 1)
+        pattern = r"\[CONSOLE\] Opened PID=(\d+)"
+        opened = self.require(self.wait_for(lambda log: re.search(pattern, log[since:]), 10),
+                              'Terminal starts from Apps')
+        return int(opened.group(1))
+
+    def test_tasks(self):
+        original = self.start_terminal()
+        tasks = self.system_window('Task Manager', 3)
+        self.click_client(tasks, 58, 107)  # kernel PID 0
+        since = len(self.log_text())
+        self.click_client(tasks, 58, 385)
+        self.wait_line('[TASKS] Protected process', since)
+        self.click_client(tasks, 58, 128)  # Terminal
+        since = len(self.log_text())
+        self.click_client(tasks, 58, 385)
+        self.wait_line(f'[TASKS] Confirmation requested for PID={original}', since)
+        self.pointer.move_to((41, 584))  # first dock item: Terminal
+        self.pointer.click()
+        self.monitor.cmd('sendkey esc')
+        self.wait_line(f'[PROC] Reaped PID={original} exit=0', since)
+        replacement = self.start_terminal()
+        self.require(replacement > original, 'replacement has a fresh PID')
+        self.pointer.move_to(tasks.title_bar())
+        self.pointer.click()
+        since = len(self.log_text())
+        self.click_client(tasks, 58, 385)
+        self.wait_line('[TASKS] Confirmed process is gone', since)
+        self.require(f'[PROC] Reaped PID={replacement}' not in self.log_text(),
+                     'stale confirmation keeps the replacement alive')
+        self.click_client(tasks, 58, 128)
+        since = len(self.log_text())
+        self.click_client(tasks, 58, 385)
+        self.wait_line(f'[TASKS] Confirmation requested for PID={replacement}', since)
+        self.screendump('task-confirmation')
+        self.click_client(tasks, 58, 385)
+        self.wait_line(f'[PROC] Reaped PID={replacement} exit=143', since)
+        self.close_window(tasks)
+
+    def test_hardware(self):
+        hardware = self.system_window('Hardware Info', 4)
+        functions = re.search(r'\[HARDWARE\] PCI functions found: (\d+)', self.log_text())
+        self.require(functions and int(functions.group(1)) >= 5, 'PCI devices were enumerated')
+        self.click_client(hardware, 158, 28)
+        self.pointer.move_to(hardware.title_bar())
+        time.sleep(0.3)
+        self.screendump('hardware-pci')
+        self.close_window(hardware)
 
     def run(self):
         self.prepare_disks()
@@ -66,6 +122,8 @@ class LaptopTest(smoke.Smoke):
             self.require(all(msg in self.log_text() for msg in self.args.expect_log),
                          f'video profile: {self.args.expect_log[0]}')
             self.test_clock()
+            self.test_tasks()
+            self.test_hardware()
             self.shutdown()
             if self.args.no_acpi:
                 self.require('[POWER] Trying BIOS APM' in self.log_text(), 'APM was attempted')

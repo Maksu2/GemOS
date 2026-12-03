@@ -1381,6 +1381,15 @@ int gemfs_available(void) { return fs_device >= 0; }
 
 int gemfs_device(void) { return fs_device; }
 
+int gemfs_space(uint32_t *total_kib, uint32_t *free_kib) {
+  if (fs_device < 0) {
+    return 0;
+  }
+  *total_kib = sb.total_blocks * 4U;
+  *free_kib = free_blocks * 4U;
+  return 1;
+}
+
 /*
  * A fresh GemFS for the installer (kernel/setup/setup.c), the same layout
  * tools/mkgemfs format makes: superblock, bitmap with the metadata blocks

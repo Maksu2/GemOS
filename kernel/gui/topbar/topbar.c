@@ -37,6 +37,8 @@ void action_open_log_viewer(void) { app_open("Log Viewer"); }
 void action_open_textedit(void) { app_open("Text Editor"); }
 void action_open_explorer(void) { app_open("Files"); }
 void action_open_versions(void) { app_open("Version Manager"); }
+static void action_open_tasks(void) { app_open("Task Manager"); }
+static void action_open_hardware(void) { app_open("Hardware Info"); }
 static void action_open_date(void) { app_open("Date & Time"); }
 static void action_open_paint(void) { app_open("Paint"); }
 static void action_open_photos(void) { app_open("Photos"); }
@@ -52,6 +54,8 @@ void topbar_init(void) {
     menu_add_item(menu_gemos, "About GemOS", action_open_about);
     menu_add_item(menu_gemos, "Shutdown", action_exit);
     menu_add_item(menu_gemos, "Date & Time", action_open_date);
+    menu_add_item(menu_gemos, "Task Manager", action_open_tasks);
+    menu_add_item(menu_gemos, "Hardware Info", action_open_hardware);
   }
 
   /* Apps Menu */

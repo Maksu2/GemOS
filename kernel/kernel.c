@@ -458,6 +458,8 @@ void kernel_main(const boot_info_t *loader_info) {
   paint_init();
   photos_init();
   date_time_register();
+  task_manager_register();
+  hardware_info_register();
 
   serial_print("[BOOT] Window Manager Active\n");
 

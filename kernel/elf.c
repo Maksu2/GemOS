@@ -177,6 +177,7 @@ static int elf_map_segment_pages(process_t *process, const elf32_phdr_t *segment
       page_frame_free(frame);
       return 0;
     }
+    ++process->image_pages;
   }
 
   return 1;

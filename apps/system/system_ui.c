@@ -45,3 +45,34 @@ int system_click(window_t *w, const event_t *e, int *x, int *y) {
   *y = e->data.mouse.y - w->client_rect.y;
   return 1;
 }
+
+char *system_append(char *end, const char *text) {
+  while (*text) {
+    *end++ = *text++;
+  }
+  *end = '\0';
+  return end;
+}
+
+char *system_number(char *end, uint32_t number, unsigned base, unsigned digits) {
+  char reversed[10];
+  unsigned length = 0;
+  do {
+    reversed[length++] = "0123456789ABCDEF"[number % base];
+    number /= base;
+  } while (number);
+  for (; digits > length; --digits) {
+    *end++ = '0';
+  }
+  while (length) {
+    *end++ = reversed[--length];
+  }
+  *end = '\0';
+  return end;
+}
+
+char *system_mib(char *end, uint32_t kib) {
+  end = system_number(end, kib / 1024, 10, 1);
+  end = system_append(end, ".");
+  return system_number(end, (kib % 1024) * 10 / 1024, 10, 1);
+}

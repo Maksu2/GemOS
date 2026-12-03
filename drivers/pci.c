@@ -49,8 +49,7 @@ void pci_write16(const pci_device_t *dev, uint8_t offset, uint16_t value) {
   pci_write32(dev, offset, word);
 }
 
-int pci_find_class(uint8_t class_code, uint8_t subclass, uint8_t prog_if,
-                   pci_device_t *out) {
+int pci_walk(int (*visit)(const pci_device_t *, void *), void *context) {
   for (int bus = 0; bus < BUSES; ++bus) {
     for (int device = 0; device < 32; ++device) {
       for (int function = 0; function < 8; ++function) {
@@ -71,9 +70,7 @@ int pci_find_class(uint8_t class_code, uint8_t subclass, uint8_t prog_if,
         dev.class_code = (uint8_t)(class_reg >> 24);
         dev.subclass = (uint8_t)(class_reg >> 16);
         dev.prog_if = (uint8_t)(class_reg >> 8);
-        if (dev.class_code == class_code && dev.subclass == subclass &&
-            dev.prog_if == prog_if) {
-          *out = dev;
+        if (visit(&dev, context)) {
           return 1;
         }
         if (function == 0 &&
@@ -84,6 +81,27 @@ int pci_find_class(uint8_t class_code, uint8_t subclass, uint8_t prog_if,
     }
   }
   return 0;
+}
+
+typedef struct {
+  uint8_t class_code, subclass, prog_if;
+  pci_device_t *out;
+} pci_search_t;
+
+static int match_class(const pci_device_t *device, void *context) {
+  pci_search_t *search = context;
+  if (device->class_code != search->class_code ||
+      device->subclass != search->subclass || device->prog_if != search->prog_if) {
+    return 0;
+  }
+  *search->out = *device;
+  return 1;
+}
+
+int pci_find_class(uint8_t class_code, uint8_t subclass, uint8_t prog_if,
+                   pci_device_t *out) {
+  pci_search_t search = {class_code, subclass, prog_if, out};
+  return pci_walk(match_class, &search);
 }
 
 uint32_t pci_memory_bar(const pci_device_t *dev, int bar) {

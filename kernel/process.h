@@ -23,6 +23,9 @@ typedef enum {
 typedef struct process {
   uint32_t pid;
   uint32_t task_id;
+  uint32_t image_pages;
+  char name[56];
+  int stop_protected;
   process_state_t state;
   address_space_t as;
   uintptr_t entry_eip;
@@ -46,6 +49,17 @@ typedef struct process {
   uint32_t fault_error;
   uint32_t fault_cr2;
 } process_t;
+
+typedef struct {
+  uint32_t pid, user_kib;
+  process_state_t state;
+  int stop_protected;
+  char name[56];
+} process_info_t;
+
+/* The GUI snapshots process identities, never task-table positions. */
+int process_list(process_info_t entries[MAX_PROCESSES]);
+int process_request_stop(uint32_t pid);
 
 void process_init(void);
 /* Put the programs of the kernel image on GemFS where they are missing or
