@@ -114,4 +114,19 @@
 #define GEMOS_LONGIO_WRONG 5       /* read back another pattern */
 #define GEMOS_LONGIO_SURVIVED 6    /* VICTIM: the write returned */
 
+/* MEMTEST.ELF: the heap (SYS_memory) and malloc. It logs
+ * "[MEMTEST] Took N MB" when it has taken all the RAM it could get, and
+ * exits with one of these: */
+#define GEMOS_MEMTEST_OK 0
+#define GEMOS_MEMTEST_QUERY 1     /* SYS_memory's info was wrong */
+#define GEMOS_MEMTEST_DIRECT 2    /* growing or shrinking the heap failed */
+#define GEMOS_MEMTEST_LIMIT 3     /* a size above the limit was accepted */
+#define GEMOS_MEMTEST_SMALL 4     /* small blocks lost their contents */
+#define GEMOS_MEMTEST_REALLOC 5   /* realloc lost the contents */
+#define GEMOS_MEMTEST_ALIGNED 6   /* aligned_alloc gave a wrong address */
+#define GEMOS_MEMTEST_CALLOC 7    /* calloc gave memory that was not zero */
+#define GEMOS_MEMTEST_ALL_RAM 8   /* the big blocks lost their contents */
+#define GEMOS_MEMTEST_GIVE_BACK 9 /* freed memory did not go back */
+#define GEMOS_MEMTEST_STEPS 10
+
 #endif /* GEMOS_SELFTEST_ABI_H */

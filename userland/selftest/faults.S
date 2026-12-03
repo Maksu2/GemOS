@@ -127,7 +127,7 @@ raise_pf_kernel_jump:
     jmp survived
 
 raise_pf_stack:
-1:  push %eax                           /* until below the 8 KB stack */
+1:  push %eax                           /* into the guard page below the stack */
     jmp 1b
 
 raise_x87:

@@ -29,6 +29,9 @@ typedef struct process {
   uintptr_t entry_esp; /* first ESP in Ring 3: argc, argv (crt0.S) */
   uintptr_t image_base;
   uintptr_t image_end;
+  /* the heap (SYS_memory): [heap_base, heap_base + heap_size) is mapped */
+  uintptr_t heap_base;
+  uint32_t heap_size;
   uintptr_t user_stack_top;
   uintptr_t user_stack_bottom;
   int kernel_stack_slot; /* kstack_alloc(), -1 when none */
@@ -65,5 +68,8 @@ int process_kill_pid(uint32_t pid, int32_t exit_code);
 /* Make the process runnable if it is blocked (e.g. waiting for an event). */
 void process_wake(uint32_t pid);
 void process_reap_zombies(void);
+/* SYS_memory for the process: the heap gets size bytes (whole pages). 0 or
+ * GEMOS_ERR_TOO_BIG / GEMOS_ERR_NOMEM, the heap unchanged then. */
+int process_memory_resize(process_t *process, uint32_t size);
 
 #endif /* PROCESS_H */

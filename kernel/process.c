@@ -14,6 +14,7 @@
 #ifdef GEMOS_SELFTEST
 #include "selftest.h"
 #endif
+#include <gemos/syscall_abi.h>
 #include <string.h>
 
 static process_t process_table[MAX_PROCESSES];
@@ -512,4 +513,74 @@ void process_reap_zombies(void) {
 #endif
     process_destroy(process);
   }
+}
+
+/* -- the heap (SYS_memory) ------------------------------------------------- */
+
+/* Pages GemOS keeps for itself: page tables, stacks and images of programs
+ * yet to start. A sixteenth of the pool, 64 to 1024 pages (4 MB). */
+static uint32_t process_memory_reserve(void) {
+  uint32_t reserve = page_frames_total() / 16U;
+
+  if (reserve < 64U) {
+    reserve = 64U;
+  }
+  if (reserve > 1024U) {
+    reserve = 1024U;
+  }
+  return reserve;
+}
+
+static void process_memory_shrink(process_t *process, uint32_t pages) {
+  uint32_t mapped = process->heap_size / PAGE_SIZE;
+
+  while (mapped > pages) {
+    mapped--;
+    page_frame_free(paging_unmap_page(
+        process->as.page_directory,
+        process->heap_base + (uintptr_t)mapped * PAGE_SIZE));
+  }
+  process->heap_size = mapped * PAGE_SIZE;
+}
+
+int process_memory_resize(process_t *process, uint32_t size) {
+  uint32_t limit;
+  uint32_t pages;
+  uint32_t mapped;
+
+  if (process == NULL || process->heap_base == 0) {
+    return GEMOS_ERR_INVAL;
+  }
+  limit = (uint32_t)(PAGING_USER_HEAP_LIMIT - process->heap_base);
+  if (size > limit) {
+    return GEMOS_ERR_TOO_BIG;
+  }
+  pages = (uint32_t)(((uint64_t)size + PAGE_SIZE - 1U) / PAGE_SIZE);
+  mapped = process->heap_size / PAGE_SIZE;
+  if (pages <= mapped) {
+    process_memory_shrink(process, pages);
+    return GEMOS_OK;
+  }
+  /* page tables for the new pages come from the pool too: one per 1024 */
+  if ((uint64_t)(pages - mapped) + (pages - mapped) / 1024U + 1U +
+          process_memory_reserve() >
+      page_frames_free()) {
+    return GEMOS_ERR_NOMEM;
+  }
+  for (uint32_t page = mapped; page < pages; ++page) {
+    uintptr_t frame = page_frame_alloc(); /* zeroed */
+
+    if (frame == 0 ||
+        !paging_map_page(process->as.page_directory,
+                         process->heap_base + (uintptr_t)page * PAGE_SIZE,
+                         frame, PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER)) {
+      if (frame != 0) {
+        page_frame_free(frame);
+      }
+      process_memory_shrink(process, mapped);
+      return GEMOS_ERR_NOMEM;
+    }
+    process->heap_size = (page + 1U) * PAGE_SIZE;
+  }
+  return GEMOS_OK;
 }

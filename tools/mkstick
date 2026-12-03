@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""Make a USB stick image: an MBR and one FAT32 partition with files in it.
+
+  mkstick IMAGE FILE [FILE...] [--size MB] [--label TEXT] [--mac-junk]
+  mkstick ls IMAGE
+
+The layout is the one the Disk Utility of a Mac makes with "MS-DOS (FAT)"
+and "Master Boot Record": partition 1 of type 0x0C from sector 2048,
+FAT32. Every file gets a long file name entry in front of its 8.3 entry,
+as a Mac writes it; --mac-junk adds the "._NAME" companion file a Mac
+leaves next to every file it copies (GemOS must not list them,
+kernel/fs/fat.c). The image is sparse. Standard library only.
+"""
+
+import argparse
+import os
+import re
+import struct
+import sys
+
+SECTOR = 512
+START = 2048
+RESERVED = 32
+FATS = 2
+ROOT_CLUSTERS = 8  # 128 entries: a directory over more than one cluster
+NAME = re.compile(r"^[A-Z0-9_\-~]{1,8}(\.[A-Z0-9_\-~]{1,3})?$")
+
+
+def short_name(name):
+    base, _, ext = name.partition(".")
+    return base.ljust(8).encode() + ext.ljust(3).encode()
+
+
+def checksum(short):
+    total = 0
+    for byte in short:
+        total = (((total & 1) << 7) + (total >> 1) + byte) & 0xFF
+    return total
+
+
+def long_entries(name, short):
+    """The long file name entries of name, in the order they are written."""
+    chars = name.encode("utf-16-le") + b"\0\0"
+    while len(chars) % 26:
+        chars += b"\xff\xff"
+    parts = [chars[i:i + 26] for i in range(0, len(chars), 26)]
+    entries = []
+    for number, part in enumerate(parts, 1):
+        entry = bytearray(32)
+        entry[0] = number | (0x40 if number == len(parts) else 0)
+        entry[1:11] = part[0:10]
+        entry[11] = 0x0F
+        entry[13] = checksum(short)
+        entry[14:26] = part[10:22]
+        entry[28:32] = part[22:26]
+        entries.append(bytes(entry))
+    return list(reversed(entries))
+
+
+def make(path, files, size_mb, label, mac_junk):
+    total = size_mb * 1024 * 1024 // SECTOR
+    sectors = total - START
+    # clusters of one sector: FAT32 needs 65525 of them at least
+    fat_sectors = 1
+    while True:
+        clusters = (sectors - RESERVED - FATS * fat_sectors)
+        need = ((clusters + 2) * 4 + SECTOR - 1) // SECTOR
+        if need <= fat_sectors:
+            break
+        fat_sectors = need
+    if clusters < 65525:
+        raise ValueError("%d MB is too small for FAT32" % size_mb)
+    data = START + RESERVED + FATS * fat_sectors
+
+    entries = []
+    contents = []  # (first cluster, bytes)
+    fat = {}
+    next_cluster = 2 + ROOT_CLUSTERS
+    for cluster in range(2, 2 + ROOT_CLUSTERS):
+        fat[cluster] = cluster + 1 if cluster < 1 + ROOT_CLUSTERS else 0x0FFFFFFF
+
+    def add(long_name, short, payload, attr=0x20):
+        nonlocal next_cluster
+        first = next_cluster if payload else 0
+        count = (len(payload) + SECTOR - 1) // SECTOR
+        for i in range(count):
+            fat[first + i] = first + i + 1 if i < count - 1 else 0x0FFFFFFF
+        next_cluster += count
+        entry = bytearray(32)
+        entry[0:11] = short
+        entry[11] = attr
+        struct.pack_into("<HHI", entry, 20, first >> 16, 0, 0)
+        struct.pack_into("<HI", entry, 26, first & 0xFFFF, len(payload))
+        entries.extend(long_entries(long_name, short))
+        entries.append(bytes(entry))
+        if payload:
+            contents.append((first, payload))
+
+    volume = bytearray(32)
+    volume[0:11] = label.upper().encode()[:11].ljust(11)
+    volume[11] = 0x08
+    entries.append(bytes(volume))
+    for number, path_in in enumerate(files, 1):
+        name = os.path.basename(path_in).upper()
+        if not NAME.match(name):
+            raise ValueError("not an 8.3 file name: %s" % name)
+        with open(path_in, "rb") as f:
+            payload = f.read()
+        if mac_junk:
+            junk = b"\x00\x05\x16\x07" + bytes(4092)  # AppleDouble header
+            add("._" + os.path.basename(path_in),
+                short_name("_%s~%d" % (name.partition(".")[0][:5], number)
+                           + "." + name.partition(".")[2]), junk)
+        add(os.path.basename(path_in), short_name(name), payload)
+    if len(entries) > ROOT_CLUSTERS * SECTOR // 32:
+        raise ValueError("too many files for the root directory")
+    if next_cluster >= clusters + 2:
+        raise ValueError("the files do not fit on %d MB" % size_mb)
+
+    with open(path, "wb") as image:
+        image.truncate(total * SECTOR)
+        mbr = bytearray(SECTOR)
+        mbr[446:462] = struct.pack("<B3sB3sII", 0x00, b"\xfe\xff\xff", 0x0C,
+                                   b"\xfe\xff\xff", START, sectors)
+        mbr[510:512] = b"\x55\xaa"
+        image.seek(0)
+        image.write(mbr)
+
+        boot = bytearray(SECTOR)
+        boot[0:3] = b"\xeb\x58\x90"
+        boot[3:11] = b"GEMOS   "
+        struct.pack_into("<HBHBHHBHHHII", boot, 11, SECTOR, 1, RESERVED, FATS,
+                         0, 0, 0xF8, 0, 32, 64, START, sectors)
+        struct.pack_into("<IHHIHH", boot, 36, fat_sectors, 0, 0, 2, 1, 6)
+        struct.pack_into("<BBBI11s8s", boot, 64, 0x80, 0, 0x29, 0x47454D32,
+                         label.upper().encode()[:11].ljust(11), b"FAT32   ")
+        boot[510:512] = b"\x55\xaa"
+        info = bytearray(SECTOR)
+        struct.pack_into("<I", info, 0, 0x41615252)
+        struct.pack_into("<III", info, 484, 0x61417272, 0xFFFFFFFF, 0xFFFFFFFF)
+        struct.pack_into("<I", info, 508, 0xAA550000)
+        for at in (0, 6):  # the boot sector and its backup
+            image.seek((START + at) * SECTOR)
+            image.write(boot)
+            image.write(info)
+
+        table = bytearray(4 * (next_cluster + 1))
+        struct.pack_into("<II", table, 0, 0x0FFFFFF8, 0x0FFFFFFF)
+        for cluster, value in fat.items():
+            struct.pack_into("<I", table, cluster * 4, value)
+        for copy in range(FATS):
+            image.seek((START + RESERVED + copy * fat_sectors) * SECTOR)
+            image.write(table)
+
+        image.seek(data * SECTOR)
+        image.write(b"".join(entries))
+        for first, payload in contents:
+            image.seek((data + first - 2) * SECTOR)
+            image.write(payload)
+
+
+def listing(path):
+    with open(path, "rb") as image:
+        mbr = image.read(SECTOR)
+        start = struct.unpack_from("<I", mbr, 446 + 8)[0]
+        image.seek(start * SECTOR)
+        boot = image.read(SECTOR)
+        fat_sectors = struct.unpack_from("<I", boot, 36)[0]
+        reserved = struct.unpack_from("<H", boot, 14)[0]
+        data = start + reserved + boot[16] * fat_sectors
+        image.seek(data * SECTOR)
+        root = image.read(ROOT_CLUSTERS * SECTOR)
+    for at in range(0, len(root), 32):
+        entry = root[at:at + 32]
+        if entry[0] == 0:
+            break
+        if entry[11] == 0x0F or entry[11] & 0x08:
+            continue
+        name = entry[0:8].decode().rstrip()
+        ext = entry[8:11].decode().rstrip()
+        size = struct.unpack_from("<I", entry, 28)[0]
+        print("%-12s %8d" % (name + ("." + ext if ext else ""), size))
+
+
+def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "ls":
+        if len(sys.argv) != 3:
+            print("usage: mkstick ls IMAGE", file=sys.stderr)
+            return 2
+        listing(sys.argv[2])
+        return 0
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("image")
+    parser.add_argument("files", nargs="+")
+    parser.add_argument("--size", type=int, default=40, metavar="MB")
+    parser.add_argument("--label", default="GEMOS")
+    parser.add_argument("--mac-junk", action="store_true")
+    # files may come before and after the options (Python 3.12's
+    # parse_args leaves the ones after an option unrecognized)
+    args = parser.parse_intermixed_args()
+    try:
+        make(args.image, args.files, args.size, args.label, args.mac_junk)
+    except (OSError, ValueError) as error:
+        print("mkstick: %s" % error, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

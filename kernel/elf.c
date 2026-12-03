@@ -91,11 +91,15 @@ static int elf_validate_header(const elf32_ehdr_t *header, size_t image_size) {
   return 1;
 }
 
+/* GemOS 0.3 and older put user space at 32-128 MB */
+#define ELF_OLD_USER_BASE 0x02000000U
+#define ELF_OLD_USER_LIMIT 0x08000000U
+
 static int elf_validate_segment(const elf32_phdr_t *segment, size_t image_size,
                                 uintptr_t *lowest_base,
                                 uintptr_t *highest_end) {
-  uintptr_t stack_bottom =
-      PAGING_USER_STACK_TOP - (PAGING_USER_STACK_PAGES * PAGE_SIZE);
+  /* the heap and a guard page lie between the program and its stack */
+  uintptr_t stack_bottom = PAGING_USER_HEAP_LIMIT;
   uintptr_t segment_start;
   uintptr_t segment_end;
 
@@ -219,7 +223,14 @@ int elf_load_into_process(process_t *process, const uint8_t *image,
     elf_load_region_t current_region;
 
     if (!elf_validate_segment(&segments[i], image_size, &lowest_base, &highest_end)) {
-      serial_print("[ELF] Segment validation failed\n");
+      if (segments[i].p_type == ELF_PHDR_TYPE_LOAD &&
+          segments[i].p_vaddr >= ELF_OLD_USER_BASE &&
+          segments[i].p_vaddr < ELF_OLD_USER_LIMIT) {
+        serial_print("[ELF] Built for GemOS 0.3 or older (programs start at "
+                     "0x02000000 there): rebuild it\n");
+      } else {
+        serial_print("[ELF] Segment validation failed\n");
+      }
       return 0;
     }
     if (segments[i].p_type != ELF_PHDR_TYPE_LOAD) {
@@ -256,8 +267,7 @@ int elf_load_into_process(process_t *process, const uint8_t *image,
   }
 
   process->user_stack_top = PAGING_USER_STACK_TOP;
-  process->user_stack_bottom =
-      PAGING_USER_STACK_TOP - (PAGING_USER_STACK_PAGES * PAGE_SIZE);
+  process->user_stack_bottom = PAGING_USER_STACK_BOTTOM;
   for (uintptr_t address = process->user_stack_bottom;
        address < process->user_stack_top; address += PAGE_SIZE) {
     uintptr_t frame = page_frame_alloc();
@@ -297,5 +307,7 @@ int elf_load_into_process(process_t *process, const uint8_t *image,
   process->entry_eip = header->e_entry;
   process->image_base = lowest_base;
   process->image_end = highest_end;
+  process->heap_base = (highest_end + PAGE_SIZE - 1U) & ~(uintptr_t)(PAGE_SIZE - 1U);
+  process->heap_size = 0;
   return 1;
 }

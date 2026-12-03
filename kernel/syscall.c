@@ -15,9 +15,11 @@
 #include "fs/gemfs.h"
 #include "include/heap.h"
 #include "pkg/package.h"
+#include "setup/setup.h"
 #include "gfx/font/font.h"
 #include "../include/gemos/console_abi.h"
 #include <gemos/fs_abi.h>
+#include <gemos/memory_abi.h>
 #include <gemos/paths.h>
 #include <gemos/window_abi.h>
 #include <string.h>
@@ -25,7 +27,6 @@
 #define SYSCALL_DEBUG_WRITE_MAX 256U
 #define SYSCALL_CONSOLE_WRITE_CHUNK 128U
 /* Longest SYS_file_write: a write keeps the disk until it is done. */
-#define SYSCALL_FILE_WRITE_MAX (1024U * 1024U)
 
 static gemos_console_cell_t console_present_cells[GEMOS_CONSOLE_MAX_CELLS];
 /* These syscalls never give up the CPU between the copy and the commit. */
@@ -397,7 +398,7 @@ static uint32_t syscall_file_write(uintptr_t user_path,
   if (user_path == 0 || user_buffer == 0) {
     return (uint32_t)GEMOS_ERR_INVAL;
   }
-  if (length > SYSCALL_FILE_WRITE_MAX) {
+  if (length > GEMFS_MAX_FILE_SIZE) {
     return (uint32_t)GEMOS_ERR_TOO_BIG;
   }
   status = copy_user_path(path, user_path);
@@ -412,6 +413,69 @@ static uint32_t syscall_file_write(uintptr_t user_path,
     return syscall_file_error(result);
   }
   return (uint32_t)result;
+}
+
+static uint32_t syscall_file_read_at(uintptr_t user_path, uint32_t offset,
+                                     uintptr_t user_buffer, uint32_t length) {
+  char path[GEMFS_PATH_MAX];
+  uint32_t status;
+  int result;
+
+  if (user_path == 0 || (user_buffer == 0 && length != 0U)) {
+    return (uint32_t)GEMOS_ERR_INVAL;
+  }
+  status = copy_user_path(path, user_path);
+  if (status != (uint32_t)GEMOS_OK) {
+    return status;
+  }
+  result = gemfs_read_part(path, offset, length, syscall_user_sink,
+                           &user_buffer);
+  return result < 0 ? syscall_file_error(result) : (uint32_t)result;
+}
+
+static uint32_t syscall_file_write_at(uintptr_t user_path, uint32_t offset,
+                                      uintptr_t user_buffer, uint32_t length) {
+  char path[GEMFS_PATH_MAX];
+  uint32_t status;
+  int result;
+
+  if (user_path == 0 || (user_buffer == 0 && length != 0U)) {
+    return (uint32_t)GEMOS_ERR_INVAL;
+  }
+  status = copy_user_path(path, user_path);
+  if (status != (uint32_t)GEMOS_OK) {
+    return status;
+  }
+  result = gemfs_write_part_user(path, offset, length, syscall_user_source,
+                                 &user_buffer);
+  return result < 0 ? syscall_file_error(result) : (uint32_t)result;
+}
+
+static uint32_t syscall_file_info(uintptr_t user_path, uintptr_t user_info) {
+  char path[GEMFS_PATH_MAX];
+  gemos_file_info_t info;
+  gemfs_stat_t stat;
+  uint32_t status;
+  int result;
+
+  if (user_path == 0 || user_info == 0) {
+    return (uint32_t)GEMOS_ERR_INVAL;
+  }
+  status = copy_user_path(path, user_path);
+  if (status != (uint32_t)GEMOS_OK) {
+    return status;
+  }
+  result = gemfs_stat(path, &stat);
+  if (result < 0) {
+    return syscall_file_error(result);
+  }
+  memset(&info, 0, sizeof(info));
+  info.type = stat.type == GEMFS_TYPE_DIR ? GEMOS_DIRECTORY : GEMOS_FILE;
+  info.size = stat.type == GEMFS_TYPE_DIR ? 0U : stat.size;
+  info.flags = (stat.flags & GEMFS_FLAG_SYSTEM) ? GEMOS_FILE_SYSTEM : 0U;
+  return copy_to_user((void *)user_info, &info, sizeof(info))
+             ? (uint32_t)GEMOS_OK
+             : (uint32_t)GEMOS_ERR_FAULT;
 }
 
 static bool path_ends_in(const char *path, const char *extension) {
@@ -575,7 +639,8 @@ static int syscall_package_list(uint32_t source, uintptr_t out, uint32_t max) {
   gemos_package_info_t *list;
   int result;
 
-  if (source != GEMOS_PACKAGE_INSTALLED && source != GEMOS_PACKAGE_FLOPPY) {
+  if (source != GEMOS_PACKAGE_INSTALLED && source != GEMOS_PACKAGE_FLOPPY &&
+      source != GEMOS_PACKAGE_CD && source != GEMOS_PACKAGE_USB) {
     return GEMOS_ERR_INVAL;
   }
   if (max > GEMOS_PACKAGE_LIST_MAX) {
@@ -585,9 +650,9 @@ static int syscall_package_list(uint32_t source, uintptr_t out, uint32_t max) {
   if (list == NULL) {
     return GEMOS_ERR_TOO_BIG;
   }
-  result = source == GEMOS_PACKAGE_FLOPPY
-               ? package_list_floppy(list, GEMOS_PACKAGE_LIST_MAX)
-               : package_list_installed(list, GEMOS_PACKAGE_LIST_MAX);
+  result = source == GEMOS_PACKAGE_INSTALLED
+               ? package_list_installed(list, GEMOS_PACKAGE_LIST_MAX)
+               : package_list_medium(source, list, GEMOS_PACKAGE_LIST_MAX);
   if (result > 0) {
     uint32_t copy = (uint32_t)result < max ? (uint32_t)result : max;
 
@@ -599,7 +664,7 @@ static int syscall_package_list(uint32_t source, uintptr_t out, uint32_t max) {
   return result;
 }
 
-static int syscall_package_install(uintptr_t file_ptr) {
+static int syscall_package_install(uintptr_t file_ptr, uint32_t source) {
   char file[GEMOS_PACKAGE_FILE_MAX];
 
   for (size_t i = 0; i < sizeof(file); ++i) {
@@ -607,10 +672,48 @@ static int syscall_package_install(uintptr_t file_ptr) {
       return GEMOS_ERR_FAULT;
     }
     if (file[i] == '\0') {
-      return package_install(file);
+      return package_install(source, file);
     }
   }
   return GEMOS_ERR_INVAL;
+}
+
+/* The installer (include/gemos/setup_abi.h) */
+static int syscall_disk_list(uintptr_t out, uint32_t max) {
+  gemos_disk_info_t disks[GEMOS_DISK_LIST_MAX];
+  int count = setup_list_disks(disks, GEMOS_DISK_LIST_MAX);
+  uint32_t copy = (uint32_t)count < max ? (uint32_t)count : max;
+
+  if (copy > GEMOS_DISK_LIST_MAX) {
+    copy = GEMOS_DISK_LIST_MAX;
+  }
+  if (copy > 0U && !copy_to_user((void *)out, disks, sizeof(disks[0]) * copy)) {
+    return GEMOS_ERR_FAULT;
+  }
+  return count;
+}
+
+static int syscall_memory(uint32_t size, uintptr_t info_ptr) {
+  process_t *process = syscall_current_process();
+  gemos_memory_t info;
+  int result;
+
+  if (process == NULL) {
+    return GEMOS_ERR_INVAL;
+  }
+  result = size == GEMOS_MEMORY_QUERY ? GEMOS_OK
+                                      : process_memory_resize(process, size);
+  if (info_ptr != 0U) {
+    info.base = (uint32_t)process->heap_base;
+    info.size = process->heap_size;
+    info.limit = (uint32_t)(PAGING_USER_HEAP_LIMIT - process->heap_base);
+    info.free_kb = page_frames_free() * (PAGE_SIZE / 1024U);
+    info.total_kb = page_frames_total() * (PAGE_SIZE / 1024U);
+    if (!copy_to_user((void *)info_ptr, &info, sizeof(info))) {
+      return GEMOS_ERR_FAULT;
+    }
+  }
+  return result;
 }
 
 static int syscall_open_path(uintptr_t path_ptr) {
@@ -720,7 +823,30 @@ void syscall_interrupt_handler(registers_t *regs) {
     regs->eax = (uint32_t)syscall_package_list(regs->ebx, regs->ecx, regs->edx);
     break;
   case SYS_package_install:
-    regs->eax = (uint32_t)syscall_package_install(regs->ebx);
+    regs->eax = (uint32_t)syscall_package_install(regs->ebx, regs->ecx);
+    break;
+  case SYS_disk_list:
+    regs->eax = (uint32_t)syscall_disk_list(regs->ebx, regs->ecx);
+    break;
+  case SYS_install:
+    regs->eax = (uint32_t)setup_install(regs->ebx);
+    break;
+  case SYS_restart:
+    regs->eax = (uint32_t)setup_restart();
+    break;
+  case SYS_memory:
+    regs->eax = (uint32_t)syscall_memory(regs->ebx, (uintptr_t)regs->ecx);
+    break;
+  case SYS_file_read_at:
+    regs->eax = syscall_file_read_at((uintptr_t)regs->ebx, regs->ecx,
+                                     (uintptr_t)regs->edx, regs->esi);
+    break;
+  case SYS_file_write_at:
+    regs->eax = syscall_file_write_at((uintptr_t)regs->ebx, regs->ecx,
+                                      (uintptr_t)regs->edx, regs->esi);
+    break;
+  case SYS_file_info:
+    regs->eax = syscall_file_info((uintptr_t)regs->ebx, (uintptr_t)regs->ecx);
     break;
   default:
     regs->eax = (uint32_t)GEMOS_ERR_NOSYS;

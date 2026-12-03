@@ -1,10 +1,14 @@
 #![no_std]
 
+extern crate alloc;
+
 use core::ffi::{CStr, c_char};
 use core::panic::PanicInfo;
 
 pub mod fs;
+pub mod memory;
 pub mod package;
+pub mod setup;
 pub mod window;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -57,8 +57,20 @@ uint16_t vbe_get_height(void);
 uint8_t vbe_get_bpp(void);
 uint16_t vbe_get_pitch(void);
 
+/* A rectangle of a 32-bit picture (0x00RRGGBB, src_pitch bytes per row,
+ * the same size as the screen) to the same place on a page of the screen,
+ * in the screen's own format: 32, 24 (r8g8b8) or 16 bits (r5g6b5), the
+ * layouts stage 2 accepts. */
+void vbe_put_rect(void *page, const uint32_t *src, uint32_t src_pitch, int x,
+                  int y, int w, int h);
+/* The whole picture */
+void vbe_put_screen(void *page, const uint32_t *src, uint32_t src_pitch);
+
 /* Direct framebuffer access */
 uint32_t *vbe_get_framebuffer(void);
+/* Where the framebuffer is mapped once paging is on (paging_init); before
+ * that its physical address from the mode info. */
+void vbe_set_framebuffer(void *virtual_address);
 
 /* BGA Page Flipping */
 uint32_t *vbe_get_back_page(void);  /* Get render target (invisible page) */

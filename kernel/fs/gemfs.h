@@ -24,7 +24,10 @@
 #define GEMFS_BLOCK_SIZE 4096U
 #define GEMFS_NAME_MAX 55U
 #define GEMFS_PATH_MAX 128U
-#define GEMFS_MAX_FILE_SIZE (1036U * GEMFS_BLOCK_SIZE) /* 12 direct + 1024 */
+/* 2 GB less a block: sizes and counts fit an int. v3 disks hold files of
+ * up to 1036 blocks (12 direct + 1024 indirect), v4 the rest through the
+ * double-indirect block. */
+#define GEMFS_MAX_FILE_SIZE 0x7FFFF000U
 
 #define GEMFS_TYPE_FILE 1U
 #define GEMFS_TYPE_DIR 2U
@@ -89,6 +92,12 @@ int gemfs_available(void);
 /* The ATA device GemFS is mounted on, -1 for none. */
 int gemfs_device(void);
 
+/* A fresh GemFS on sectors base.. of an ATA disk (the installer; the
+ * caller allows writes to it). GEMFS_ERR_EXIST while a file system is
+ * mounted, GEMFS_ERR_NOSPC when it is too small. */
+int gemfs_format(int device, uint32_t base, uint32_t sectors,
+                 const char *label);
+
 /* Before power off: waits until a call in progress has finished, and no
  * call after it touches the disk (it waits forever). */
 void gemfs_shutdown(void);
@@ -110,6 +119,21 @@ int gemfs_read(uint32_t inode, uint32_t offset, void *buf, uint32_t len);
  * change half way, unlike with gemfs_stat() and then gemfs_read(). */
 int gemfs_read_file(const char *path, uint32_t limit, gemfs_sink_t sink,
                     void *ctx);
+
+/* len bytes of a file from offset (fewer at its end), block by block into
+ * sink; returns the number read, 0 at or past the end. */
+int gemfs_read_part(const char *path, uint32_t offset, uint32_t len,
+                    gemfs_sink_t sink, void *ctx);
+
+/* len bytes at offset of an existing file, which grows if they go past
+ * its end; offset may not be past the end (GEMFS_ERR_TOOBIG). Only the
+ * blocks the range touches are written anew, and the old ones stay until
+ * the new ones are on the disk. Returns len. The _user variant refuses
+ * programs and system files like gemfs_write_user. */
+int gemfs_write_part(const char *path, uint32_t offset, uint32_t len,
+                     gemfs_source_t source, void *ctx);
+int gemfs_write_part_user(const char *path, uint32_t offset, uint32_t len,
+                          gemfs_source_t source, void *ctx);
 
 /* Create or replace a file. The old contents stay until the new ones are
  * on the disk. Returns the size written. */

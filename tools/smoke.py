@@ -47,12 +47,23 @@ data|boot compares the SHA-256 of the disk image ("data") or of its boot
 area in front of the partition ("boot") before and after the test: the
 kernel must not have written a single byte there.
 
---packages tests Version Manager (docs/PACKAGES.md): a FAT12 floppy with a
-system package (this kernel with another version in its header), an app
-and a damaged package. Version Manager lists them, installs the first two
-with Enter and refuses the third; the app starts from the Apps menu, an
-empty drive is reported, and after a restart the new kernel runs and the
-app is still in the menu.
+--install boots --image as the install floppy (make all: build/install.img)
+next to an empty 64 MB disk: GemOS runs in setup mode, GemOS Setup
+installs it on the disk (Enter, Enter), restarts, and the next start comes
+from the disk, with GemFS in its partition. With --boot cdrom --image is
+the install CD (build/gemos.iso) in the CD drive of the secondary channel:
+the BIOS starts its floppy image, Setup reads the boot area from the CD
+and opens the drive after the install, and on the next start (the CD back
+in) Version Manager reads GEMOS.GPK from it.
+
+--packages tests Version Manager (docs/PACKAGES.md): a USB stick on an
+OHCI controller (tools/mkstick: FAT32 in an MBR partition, with the "._"
+files a Mac leaves) with a system package (this kernel with another
+version in its header), a CD (tools/mkiso) with an app, and a FAT12 floppy
+with a damaged package. Version Manager lists them, installs the first two
+with Enter and refuses the third; the app starts from the Apps menu, empty
+drives are reported, and after a restart the new kernel runs and the app
+is still in the menu.
 
 With --matrix it runs the smoke test once per machine variant (32/64/256 MB
 of RAM, no GemFS partition, 4 MB of VRAM, a partition without GemFS or with a damaged superblock, a second boot, a slow
@@ -139,14 +150,25 @@ MATRIX = [
     ("disk-128M", ["--expect-unchanged", "boot"],
      [r"\[GFX\] BGA page flipping enabled",
       r"\[BOOT\] Boot drive 0x00000080",
-      r"\[GemFS\] Mounted GemFS v3 on [^\n]*\(partition from sector 8192\)",
+      r"\[GemFS\] Mounted GemFS v4 on [^\n]*\(partition from sector 8192\)",
       r"\[PROC\] Programs on GemFS: 4 seeded, 0 up to date"]),
     ("32M", ["--memory", "32"], [r"\[MEM\] Heap 0x"]),
+    # the CPU class of the Toshiba GemOS is meant for: no CMOV, no FXSR
+    ("pentium", ["--cpu", "pentium"],
+     [r"\[FPU\] Per-task state with FNSAVE"]),
     ("64M", ["--memory", "64"], [r"\[MEM\] Heap 0x"]),
-    ("256M", ["--memory", "256"], [r"not used above 32 MB"]),
+    # the kernel maps all the RAM and programs get it: no "not used above"
+    ("256M", ["--memory", "256"],
+     [r"\[PAGING\] Kernel map of RAM: 0-0x10000000"]),
     ("no-data-disk", ["--no-data-disk", "--expect-unchanged", "data"],
      [r"\[GemFS\] [^\n]*: no GemFS partition, not mounted",
       r"\[GemFS\] No GemFS disk", r"No file system: programs run"]),
+    # 2 MB of VRAM, as on the Toshiba: 800x600 in 32 bits
+    ("vga-2M", ["--vga-mem", "2", "--resolution", "800x600"],
+     [r"Resolution: 800x600x32"]),
+    # 1 MB: 800x600 only fits in 16 bits (r5g6b5), converted on the way out
+    ("vga-1M", ["--vga-mem", "1", "--resolution", "800x600", "--bpp", "16"],
+     [r"Resolution: 800x600x16"]),
     ("vga-4M", ["--vga-mem", "4", "--resolution", "1280x800"],
      [r"Resolution: 1280x800x32", r"page flip unavailable, using memcpy"]),
     ("unsigned-disk", ["--data-disk", "unsigned", "--expect-unchanged", "data"],
@@ -157,19 +179,28 @@ MATRIX = [
      [r"\[GemFS\] [^\n]*: superblock checksum mismatch, not mounted",
       r"\[GemFS\] No GemFS disk"]),
     ("second-boot", ["--preboot", "--expect-unchanged", "data"],
-     [r"\[GemFS\] Mounted GemFS v3",
+     [r"\[GemFS\] Mounted GemFS v4",
       r"\[PROC\] Programs on GemFS: 0 seeded, 4 up to date"]),
     # every write takes about 80 ms, as on a busy host (CI once took longer
     # than the old ATA timeout to flush a new disk image)
     ("slow-disk", ["--slow-writes", "12"],
-     [r"\[GemFS\] Mounted GemFS v3",
+     [r"\[GemFS\] Mounted GemFS v4",
       r"\[PROC\] Programs on GemFS: 4 seeded, 0 up to date"]),
     # Shutdown cannot turn the machine off: the kernel halts instead
-    ("no-acpi", ["--no-acpi"], [r"\[GemFS\] Mounted GemFS v3"]),
+    ("no-acpi", ["--no-acpi"], [r"\[GemFS\] Mounted GemFS v4"]),
     # a crash left blocks and inodes that nothing uses: a boot that cannot
     # read the whole tree leaves them, the next one frees them
     ("after-crash", ["--preboot", "--leftovers"],
      [r"\[PROC\] Programs on GemFS: 0 seeded, 4 up to date"]),
+    # a disk with room after GemFS (installed by an older GemOS, or moved
+    # to a bigger disk): the file system grows into it at mount, past what
+    # its first bitmap covers (128 MB), then again past 4 GB (more than
+    # GemFS v3 could be), with its extra bitmap moved to the new room
+    ("grow", ["--disk-size", "300"],
+     [r"\[GemFS\] Grew from 12 MB to 296 MB"]),
+    ("grow-twice", ["--preboot", "--disk-size", "300,6000"],
+     [r"\[GemFS\] Mounted GemFS v4 [^\n]*: 303104 KB",
+      r"\[GemFS\] Grew from 296 MB to 5996 MB"]),
 ]
 
 # Topbar menus (kernel/gui/topbar/topbar.c): "GemOS" at x 10..80, "Apps" at
@@ -267,8 +298,7 @@ class Window:
         """The columns of a console row whose cell differs from the background."""
         def inked(col):
             area = image.logical_area(self.console_cell(row, col))
-            return any(area[i:i + 3] != bytes(DESKTOP_RGB)
-                       for i in range(0, len(area), 3))
+            return not all_color(area, DESKTOP_RGB)
         return [col for col in cols if inked(col)]
 
     def console_rows(self, first, last):
@@ -321,12 +351,22 @@ LOG_VIEWER_MENU = (MENU_APPS, menu_item(130, 2))  # Apps -> Log Viewer
 
 EXPLORER_ROW_HEIGHT = 24
 
+# kernel/ui/textcon.c: the background of the panic screen
+PANIC_RGB = (0x8B, 0x2E, 0x1F)
+
+# --install: the empty disk GemOS Setup installs to
+INSTALL_DISK_SIZE = 64 * 1024 * 1024
+
 # --packages: Version Manager and the apps the packages put in the menu
 VERSIONS_MENU = (MENU_APPS, menu_item(130, 4))    # Apps -> Version Manager
 HELLO_MENU = (MENU_APPS, menu_item(130, 5))       # Apps -> Hello (installed)
 TEST_SYSTEM_VERSION = "9.9.9-smoke"
 MKGPK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mkgpk")
 MKFLOPPY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mkfloppy")
+MKISO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mkiso")
+MKSTICK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mkstick")
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CD_DRIVE = "file=%s,if=ide,index=2,media=cdrom,format=raw"  # secondary master
 
 
 def explorer_list_y(window):
@@ -447,11 +487,13 @@ FILETEST_TABLE = bytes((((i >> 8) ^ (i * 13 + 5)) & 0xFF)
                        for i in range(81920))
 
 # --leftovers: files that must come out of the test as they went in, the
-# second one with an indirect block (15 blocks of 4 KB), and what a crash
-# left besides them (see add_leftovers).
+# second one with an indirect block (15 blocks of 4 KB), the third with the
+# double-indirect block (1100 blocks), and what a crash left besides them
+# (see add_leftovers).
 KEPT_SMALL = "/kept/small.txt"
 KEPT_BIG = "/kept/big.bin"
-LEFTOVERS_RECLAIMED = ("[GemFS] Reclaimed 21 blocks and 4 inodes that no "
+KEPT_HUGE = "/kept/huge.bin"
+LEFTOVERS_RECLAIMED = ("[GemFS] Reclaimed 1064 blocks and 5 inodes that no "
                        "file or directory used")
 
 
@@ -465,9 +507,18 @@ def random_bytes(size, seed):
     return random.Random(seed).randbytes(size)
 
 
+# --upgrade-from: files on the old system's disk that the update must
+# keep, all of a size a GemFS v3 disk holds (the photo: 768 blocks)
+def upgrade_files():
+    return {"/Home/kept/small.txt": b"Written before the update.\n",
+            "/Home/kept/big.bin": random_bytes(60 * 1024, 0x4B45),
+            "/Home/kept/photo.bin": random_bytes(3 * 1024 * 1024, 0x5048)}
+
+
 def kept_files():
     return {KEPT_SMALL: b"Kept through a crash and the boot after it.\n",
-            KEPT_BIG: random_bytes(60 * 1024, 0x4B45)}
+            KEPT_BIG: random_bytes(60 * 1024, 0x4B45),
+            KEPT_HUGE: random_bytes(1100 * 4096, 0x4855)}
 
 
 def load_mkgemfs():
@@ -486,7 +537,9 @@ def add_leftovers(path):
     blocks and 4 inodes: 3 blocks of a write that never got to its inode,
     and three deletes that stopped once the entry was gone: /lost.txt (2
     blocks), /lostdir with a file in it (2 blocks) and /lostbig.bin (13
-    blocks and its indirect block). Returns the inode of KEPT_BIG."""
+    blocks and its indirect block); and 1043 blocks and an inode more:
+    /losthuge.bin, 1040 blocks with the indirect block, the double-indirect
+    block and one table under it. Returns the inode of KEPT_BIG."""
     gemfs = load_mkgemfs()
     fs = gemfs.GemFS(path, writable=True)
     try:
@@ -500,7 +553,8 @@ def add_leftovers(path):
         fs.mkdir("/lostdir")
         fs.put("/lostdir/inner.txt", b"In a directory nothing leads to.\n")
         fs.put("/lostbig.bin", random_bytes(13 * gemfs.BLOCK, 2))
-        for name in ("/lost.txt", "/lostdir", "/lostbig.bin"):
+        fs.put("/losthuge.bin", random_bytes(1040 * gemfs.BLOCK, 3))
+        for name in ("/lost.txt", "/lostdir", "/lostbig.bin", "/losthuge.bin"):
             fs.remove_entry(gemfs.ROOT, fs.resolve(name))
         return fs.resolve(KEPT_BIG)
     finally:
@@ -658,6 +712,45 @@ def write_png(path, width, height, pixels):
         f.write(chunk(b"IEND", b""))
 
 
+# --bpp 16: the screen keeps 5 bits of red and blue and 6 of green, so
+# colours compare after the same rounding (drivers/vbe.c drops the low bits)
+COLOR_BITS = (8, 8, 8)
+
+
+def rounded(color):
+    return tuple(c >> (8 - bits) for c, bits in zip(color, COLOR_BITS))
+
+
+def all_color(data, color):
+    """Every pixel of raw screendump bytes has this colour (at the depth)."""
+    if COLOR_BITS == (8, 8, 8):
+        return data == bytes(color) * (len(data) // 3)
+    want = rounded(color)
+    return all(rounded(data[i:i + 3]) == want for i in range(0, len(data), 3))
+
+
+def has_color(data, color):
+    """Some pixel of raw screendump bytes has this colour (at the depth)."""
+    if COLOR_BITS == (8, 8, 8):
+        return bytes(color) in data
+    want = rounded(color)
+    return any(rounded(data[i:i + 3]) == want for i in range(0, len(data), 3))
+
+
+class Rgb(tuple):
+    """A pixel colour; == compares at the screen's colour depth."""
+
+    def __eq__(self, other):
+        if isinstance(other, tuple) and len(other) == 3:
+            return rounded(self) == rounded(other)
+        return tuple.__eq__(self, other)
+
+    def __ne__(self, other):
+        return not self.__eq__(other)
+
+    __hash__ = tuple.__hash__
+
+
 class Image:
     def __init__(self, width, height, pixels):
         self.width = width
@@ -666,7 +759,7 @@ class Image:
 
     def rgb(self, x, y):
         i = (y * self.width + x) * 3
-        return tuple(self.pixels[i:i + 3])
+        return Rgb(self.pixels[i:i + 3])
 
     def logical_rgb(self, point):
         return self.rgb(point[0] * UI_SCALE, point[1] * UI_SCALE)
@@ -769,6 +862,11 @@ class Pointer:
 
 class Smoke:
     def __init__(self, args):
+        # tools/test_rust_userland.py and tools/test_qemu_package.py build
+        # their own arguments without the options added since
+        for name in ("upgrade_from", "disk_size"):
+            if not hasattr(args, name):
+                setattr(args, name, None)
         self.args = args
         self.out = os.path.abspath(args.out)
         self.results = []
@@ -799,8 +897,14 @@ class Smoke:
         os.makedirs(self.out)
         self.disks["boot"] = os.path.join(self.out,
                                           os.path.basename(self.args.image))
-        shutil.copyfile(self.args.image, self.disks["boot"])
-        if self.args.boot == "cdrom":
+        shutil.copyfile(self.args.upgrade_from or self.args.image,
+                        self.disks["boot"])
+        if getattr(self.args, "install", False):
+            # the image is the install floppy; the disk starts empty
+            self.disks["data"] = os.path.join(self.out, "target.img")
+            with open(self.disks["data"], "wb") as f:
+                f.truncate(INSTALL_DISK_SIZE)
+        elif self.args.boot == "cdrom":
             # the CD is read only: GemFS lives on a disk of its own
             if not self.args.no_data_disk:
                 self.disks["data"] = os.path.join(self.out, "data.img")
@@ -810,8 +914,11 @@ class Smoke:
             prepare_system_disk(self.disks["boot"], self.args.data_disk,
                                 self.args.no_data_disk)
             self.disks["data"] = self.disks["boot"]
+            self.resize_disk(0)
         if getattr(self.args, "packages", False):
             self.prepare_packages()
+        if self.args.upgrade_from:
+            self.prepare_upgrade()
         if self.args.selftest:
             # a disk without GemFS: the ATA driver must refuse to write it
             self.disks["spare"] = os.path.join(self.out, "spare.img")
@@ -819,10 +926,11 @@ class Smoke:
                 f.write(random_bytes(SPARE_DISK_SIZE, 0x5A5E))
 
     def prepare_packages(self):
-        """The floppy for --packages: GEMOS.GPK (the kernel of this disk
-        with TEST_SYSTEM_VERSION in its header), HELLO.GPK (ABOUT.ELF as
-        the app "hello" 1.0.0) and BROKEN.GPK ("hello" 1.1.0 with one byte
-        of its program changed, so its checksum fails)."""
+        """The USB stick for --packages: GEMOS.GPK (the kernel of this disk
+        with TEST_SYSTEM_VERSION in its header) and the Mac's "._" file
+        next to it; the CD: HELLO.GPK (ABOUT.ELF as the app "hello" 1.0.0);
+        the floppy: BROKEN.GPK ("hello" 1.1.0 with one byte of its program
+        changed, so its checksum fails)."""
         def tool(*args):
             result = subprocess.run([sys.executable] + list(args),
                                     capture_output=True)
@@ -848,14 +956,73 @@ class Smoke:
             byte = f.read(1)
             f.seek(-100, os.SEEK_END)
             f.write(bytes([byte[0] ^ 0xFF]))
+        self.disks["stick"] = os.path.join(self.out, "stick.img")
+        tool(MKSTICK, self.disks["stick"], files["GEMOS.GPK"], "--mac-junk")
+        self.disks["cd"] = os.path.join(self.out, "packages.iso")
+        tool(MKISO, self.disks["cd"], files["HELLO.GPK"], "--label", "PACKAGES")
         self.disks["floppy"] = os.path.join(self.out, "floppy.img")
-        tool(MKFLOPPY, self.disks["floppy"], files["GEMOS.GPK"],
-             files["HELLO.GPK"], files["BROKEN.GPK"], "--label", "PACKAGES")
+        tool(MKFLOPPY, self.disks["floppy"], files["BROKEN.GPK"],
+             "--label", "PACKAGES")
         with open(files["GEMOS.GPK"], "rb") as f:
             package = f.read()
         self.test_kernel = package[128 + 64:]  # one file, right after the table
         with open(program, "rb") as f:
             self.hello_program = f.read()
+
+    def prepare_upgrade(self):
+        """--upgrade-from: the old system's disk gets files of its user, and
+        the USB stick the GEMOS.GPK of this build, as the user copies it
+        from the release."""
+        disk = self.disks["data"]
+        for name, data in upgrade_files().items():
+            host = os.path.join(self.out, os.path.basename(name))
+            with open(host, "wb") as f:
+                f.write(data)
+            if name == "/Home/kept/small.txt":
+                # the old kernel makes /Home at its first mount, if missing
+                mkgemfs("mkdir", disk, "/Home")
+                mkgemfs("mkdir", disk, "/Home/kept")
+            result = mkgemfs("put", disk, host, name)
+            if result.returncode:
+                raise SmokeError(result.stderr.decode(errors="replace").strip())
+        package = os.path.join(os.path.dirname(self.args.image), "GEMOS.GPK")
+        self.disks["stick"] = os.path.join(self.out, "stick.img")
+        result = subprocess.run([sys.executable, MKSTICK, self.disks["stick"],
+                                 package], capture_output=True)
+        if result.returncode:
+            raise SmokeError(result.stderr.decode(errors="replace").strip())
+        with open(os.path.join(ROOT_DIR, "VERSION")) as f:
+            self.new_version = f.read().strip()
+
+    def upgrade(self):
+        """The old system installs this build's GEMOS.GPK from the stick."""
+        line = self.open_versions("old system")
+        text = self.log_text()
+        self.check("[VERSIONS] USB: 1 package(s), 1 to install" in text,
+                   "upgrade: the old Version Manager offers GemOS %s from "
+                   "the USB stick" % self.new_version, line)
+        self.versions_key(
+            "ret", r"\[PKG\] Installed GemOS %s: \d+ bytes of kernel"
+            % re.escape(self.new_version),
+            "upgrade: Enter installs it into the boot area")
+
+    def check_upgraded(self):
+        """The second boot: the new kernel on the old disk."""
+        text = self.log_text()
+        self.check(re.search(r"\[BOOT\] GemOS %s\r?\n"
+                             % re.escape(self.new_version), text),
+                   "upgrade: the next start runs GemOS %s" % self.new_version)
+        self.check("[GemFS] Mounted GemFS v3" in text,
+                   "upgrade: the GemFS v3 disk of the old system mounts as it is")
+        self.check(re.search(r"\[PROC\] Programs on GemFS: 4 seeded", text),
+                   "upgrade: the programs on GemFS are replaced with the new "
+                   "ones (built for the new user space)")
+
+    def check_upgrade_files(self):
+        for path, data in upgrade_files().items():
+            result = mkgemfs("cat", self.disks["data"], path)
+            self.check(result.returncode == 0 and result.stdout == data,
+                       "upgrade: %s is as it was before the update" % path)
 
     def prepare_explorer_directory(self):
         disk = self.disks.get("data")
@@ -893,6 +1060,124 @@ class Smoke:
             with open(source, "wb") as stream:
                 stream.write(data)
             mkgemfs("put", disk, source, EXPLORER_HOME + "/Work/" + name).check_returncode()
+
+    def install(self, boot):
+        """--install: GemOS Setup from the install floppy, then the
+        installed disk on its own."""
+        text = self.log_text()
+        cd = self.args.boot == "cdrom"
+        if boot == 2:
+            self.check(re.search(r"\[BOOT\] Boot drive 0x00000080", text),
+                       "install: the next start comes from the hard disk")
+            self.check(re.search(r"\[GemFS\] Mounted GemFS v4 on [^\n]*\(partition "
+                                 r"from sector 8192\): 61440 KB", text),
+                       "install: GemFS in the partition fills the rest of the "
+                       "disk (60 MB)")
+            self.check(re.search(r"\[PROC\] Programs on GemFS: 4 seeded", text) and
+                       "[SETUP]" not in text,
+                       "install: the installed system seeds its programs, no "
+                       "setup mode")
+            if cd:
+                line = self.open_versions("from the CD")
+                self.check(re.search(r"\[VERSIONS\] CD: 1 package\(s\), 0 to "
+                                     r"install", self.log_text()),
+                           "install: Version Manager reads GEMOS.GPK from the "
+                           "CD: the version that runs", line)
+            return
+        if cd:
+            self.check("[BOOT] Started from a CD (floppy emulation)" in text and
+                       re.search(r"\[ATAPI\] secondary master: [^\n]*, CD drive",
+                                 text),
+                       "install: the BIOS starts the CD as a floppy, the "
+                       "kernel finds the CD drive")
+        self.check("[GemFS] Setup mode: no disk mounted" in text and
+                   re.search(r"\[BOOT\] Boot drive 0x00000000", text),
+                   "install: started from the %s, GemOS mounts no disk"
+                   % ("CD as drive A" if cd else "floppy"))
+        found = self.wait_for(
+            lambda t: re.search(r"\[WINDOW\] Opened PID=\d+ handle=\d+ " +
+                                Window.GEOMETRY, t) and
+            "[INSTALLER] Disks: 1" in t, self.args.app_timeout)
+        if not self.check(bool(found), "install: GemOS Setup opens by itself "
+                          "and finds the disk"):
+            raise SmokeError("GemOS Setup did not open")
+        window = Window.parse(re.search(r"\[WINDOW\] Opened PID=\d+ handle=\d+ " +
+                                        Window.GEOMETRY, self.log_text()))
+        self.check_window_drawn("GemOS Setup", window, "setup-choose")
+
+        def key(name, expect, what, timeout=None):
+            since = len(self.log_text())
+            self.monitor.cmd("sendkey %s" % name)
+            hit = self.wait_for(lambda t: re.search(expect, t[since:]),
+                                timeout or self.args.app_timeout)
+            self.check(bool(hit), what, hit.group(0) if hit else
+                       "no line matching %s" % expect)
+            return hit
+
+        key("ret", r"\[INSTALLER\] Confirm QEMU HARDDISK",
+            "install: Enter on the empty disk asks before erasing it")
+        time.sleep(0.5)  # the line comes before the frame
+        self.screendump("setup-confirm")
+        key("ret", r"\[SETUP\] Installed GemOS [^ ]+ on QEMU HARDDISK: 64 MB, "
+            r"GemFS 60 MB", "install: Enter installs GemOS on the disk", 120)
+        source = "the CD" if cd else "the floppy"
+        self.check(re.search(r"\[SETUP\] Installing GemOS [^ ]+ from %s on"
+                             % source, self.log_text()),
+                   "install: Setup reads the boot area from %s" % source)
+        if cd:
+            ejected = self.wait_for(
+                lambda t: "[SETUP] Ejected the install CD" in t,
+                self.args.app_timeout)
+            block = self.monitor.cmd("info block")
+            if isinstance(block, bytes):
+                block = block.decode(errors="replace")
+            tray = re.search(r"ide1-cd0[^\n]*\n(?:[ \t][^\n]*\n)*", block)
+            self.check(bool(ejected) and tray is not None and
+                       "tray open" in tray.group(0),
+                       "install: the CD drive opens after the install",
+                       tray.group(0).strip() if tray else block.strip())
+        self.wait_for(lambda t: "[INSTALLER] Installed on" in t,
+                      self.args.app_timeout)
+        time.sleep(0.5)
+        self.screendump("setup-done")
+        self.scan_log()
+        since = len(self.log_text())
+        self.monitor.cmd("sendkey ret")
+        limit = time.monotonic() + 30
+        while self.qemu.poll() is None and time.monotonic() < limit:
+            time.sleep(0.2)
+        self.check(self.qemu.poll() is not None and
+                   "[POWER] Restarting" in self.log_text()[since:],
+                   "install: Restart restarts the machine (QEMU -no-reboot "
+                   "exits)")
+
+    def check_install(self):
+        """On the host: the disk is a GemOS system disk."""
+        disk = self.disks["data"]
+        if self.args.boot == "cdrom":
+            floppy = subprocess.run([sys.executable, MKISO, "cat",
+                                     self.disks["boot"], "INSTALL.IMG"],
+                                    capture_output=True, check=True).stdout
+        else:
+            with open(self.disks["boot"], "rb") as f:
+                floppy = f.read()
+        size = struct.unpack_from("<I", floppy, KERNEL_LBA * SECTOR + 8)[0]
+        kernel = floppy[KERNEL_LBA * SECTOR:KERNEL_LBA * SECTOR + size]
+        self.check(disk_kernel(disk) == kernel and
+                   boot_area(disk)[SECTOR:KERNEL_LBA * SECTOR] ==
+                   floppy[SECTOR:KERNEL_LBA * SECTOR] and
+                   boot_area(disk)[:446] == floppy[:446],
+                   "install: the disk starts with the boot loader and the "
+                   "kernel of the install image")
+        with open(disk, "rb") as f:
+            first = f.read(SECTOR)
+        start, count = struct.unpack_from("<II", first, 446 + 8)
+        self.check(first[446 + 4] == 0x7F and start == BOOT_AREA_SECTORS and
+                   count == INSTALL_DISK_SIZE // SECTOR - BOOT_AREA_SECTORS and
+                   first[510:] == b"\x55\xaa",
+                   "install: partition 1 is GemFS from sector 8192 to the end",
+                   "type 0x%02X, %d sectors from %d" % (first[446 + 4], count,
+                                                        start))
 
     def disk_hash(self, name):
         """SHA-256 of a disk image; "boot" on the system disk is only its
@@ -942,6 +1227,16 @@ class Smoke:
                        else "sha256 %s before, %s after"
                        % (self.hashes[name][:16], after[:16]))
 
+    def resize_disk(self, step):
+        """--disk-size: the system disk grows to its step-th size (the
+        first before any boot, the second after --preboot), with zeros: the
+        room GemFS grows into at mount."""
+        sizes = [int(size) for size in self.args.disk_size.split(",")] \
+            if self.args.disk_size else []
+        if step < len(sizes):
+            with open(self.disks["boot"], "r+b") as f:
+                f.truncate(sizes[step] * 1024 * 1024)
+
     def preboot(self):
         """Boot once on the new disks until the kernel has put its programs
         on GemFS, then shut down: the test runs on the second boot."""
@@ -955,6 +1250,7 @@ class Smoke:
         finally:
             self.stop_qemu()
         self.check_gemfs("after the first boot")
+        self.resize_disk(1)
 
     def crash_leftovers(self):
         """Leave on the data disk what a crash can leave, and make the
@@ -994,7 +1290,15 @@ class Smoke:
         sock = os.path.join(self.sockdir, "hmp.sock")
         cmd = [qemu]
         disk = "file=%s,if=ide,index=%d,format=raw"
-        if self.args.boot == "cdrom":
+        if getattr(self.args, "install", False) and self.args.boot == "cdrom":
+            # the BIOS tries the disk first: empty at first, then installed
+            cmd += ["-drive", CD_DRIVE % self.disks["boot"], "-boot", "order=cd"]
+            names = ("data",)
+        elif getattr(self.args, "install", False):
+            cmd += ["-drive", "file=%s,if=floppy,index=0,format=raw"
+                    % self.disks["boot"], "-boot", "order=ca"]
+            names = ("data",)
+        elif self.args.boot == "cdrom":
             cmd += ["-drive", "file=%s,if=ide,index=2,media=cdrom,readonly=on,format=raw"
                     % self.disks["boot"], "-boot", "d"]
             names = ("data", "spare")
@@ -1013,6 +1317,14 @@ class Smoke:
         if "floppy" in self.disks:
             cmd += ["-drive", "file=%s,if=floppy,index=0,format=raw"
                     % self.disks["floppy"]]
+        if "cd" in self.disks:
+            cmd += ["-drive", CD_DRIVE % self.disks["cd"]]
+        if "stick" in self.disks:
+            # the Toshiba's USB controller is an OHCI one too
+            cmd += ["-device", "pci-ohci,id=ohci",
+                    "-drive", "if=none,id=stick,format=raw,file=%s"
+                    % self.disks["stick"],
+                    "-device", "usb-storage,bus=ohci.0,drive=stick,id=stickdev"]
         if self.args.no_acpi:
             # no ACPI power management, so no port turns the machine off
             cmd += ["-machine", "pc,acpi=off"]
@@ -1177,7 +1489,7 @@ class Smoke:
             row = image.pixels[y * stride:(y + 1) * stride]
             if y0 <= y < y1:
                 row = row[:x0 * 3] + row[x1 * 3:]
-            if row != bytes(DESKTOP_RGB) * (len(row) // 3):
+            if not all_color(row, DESKTOP_RGB):
                 bad.append(y // s)
         self.check(not bad, "frames: no trace of the cursor on the wallpaper",
                    "cursor-moved.png, %s" % (
@@ -2374,7 +2686,7 @@ class Smoke:
         issue, _ = self.watch_screen(
             "explorer-last-page",
             lambda image: None if image.logical_rgb((rail + 1, bottom - 12)) == FRAME_RGB
-            and bytes(INK_RGB) in image.logical_area(icon)
+            and has_color(image.logical_area(icon), INK_RGB)
             else "the last page has not appeared",
             self.args.app_timeout,
         )
@@ -2506,7 +2818,7 @@ class Smoke:
         _, y = explorer_entry(window, 1)  # Home initially contained only Work.
         icon = (window.x + 11, y - 8, window.x + 29, y + 8)
         self.explorer_screen("created-row", "the new folder appears without input",
-                             lambda image: bytes(INK_RGB) in image.logical_area(icon))
+                             lambda image: has_color(image.logical_area(icon), INK_RGB))
 
         self.explorer_context_action(explorer_entry(window, 0), 4, 1, "context-folder")
         self.explorer_name_screen(window, "rename-folder", "right-click Rename prefills the folder name",
@@ -2518,7 +2830,7 @@ class Smoke:
         y = explorer_list_y(window)
         first_icon = (window.x + 11, y + 4, window.x + 29, y + 20)
         self.explorer_screen("renamed-row", "the renamed folder appears without input",
-                             lambda image: bytes(INK_RGB) in image.logical_area(first_icon))
+                             lambda image: has_color(image.logical_area(first_icon), INK_RGB))
         self.explorer_enter_work(window)
         self.explorer_context_action(explorer_entry(window, 0), 4, 1, "context-file")
         self.explorer_name_screen(window, "rename-file", "right-click Rename prefills the file name",
@@ -2737,6 +3049,24 @@ class Smoke:
                    "guard page named, registers dumped" if panic else
                    "no double fault panic naming the guard page")
         self.check(self.qemu.poll() is None, "QEMU still running at the end")
+        if panic:
+            # kernel/ui/textcon.c: the panic on a red screen, in the VGA
+            # BIOS font, for a machine without a serial cable
+            shot = "panic" if boot == 1 else "panic-boot2"
+
+            def problem(image):
+                corner = image.rgb(SCREEN_SIZE[0] - 2, SCREEN_SIZE[1] - 2)
+                if corner != PANIC_RGB:
+                    return "corner pixel is #%02x%02x%02x" % corner
+                top = image.logical_area((0, 0, 200, 16))
+                if not has_color(top, (255, 255, 255)):
+                    return "no text in the first line"
+                return None
+
+            issue, _ = self.watch_screen(shot, problem, WINDOW_TIMEOUT)
+            self.check(issue is None, label + ": the panic is on the screen, "
+                       "white on red", "%s.png%s" % (shot, ", " + issue
+                                                    if issue else ""))
 
     def check_between_boots(self):
         """What the first self-test boot left on the GemFS disk, read on the
@@ -2764,7 +3094,8 @@ class Smoke:
         bad = interleaved_lines(text)
         self.check(not bad, "serial log: no interleaved lines",
                    "; ".join(repr(line) for line in bad[:3]))
-        if self.args.data_disk == "gemfs" and not self.args.no_data_disk:
+        if self.args.data_disk == "gemfs" and not self.args.no_data_disk and \
+                "[GemFS] Setup mode" not in text:
             # the kernel walks the tree at mount; only --leftovers left
             # anything for it to free
             line = (LEFTOVERS_RECLAIMED if self.args.leftovers else
@@ -2776,8 +3107,8 @@ class Smoke:
         self.check(self.qemu.poll() is None, "QEMU still running at the end")
 
     def open_versions(self, what):
-        """Open Version Manager from the Apps menu; it reads the floppy at
-        once. Returns its "[VERSIONS] Floppy: ..." line."""
+        """Open Version Manager from the Apps menu; it reads the CD and the
+        floppy at once. Returns its "[VERSIONS] Packages: ..." line."""
         since = len(self.log_text())
         self.pointer.home()
         self.pointer.move_to(VERSIONS_MENU[0])
@@ -2786,12 +3117,12 @@ class Smoke:
         self.pointer.move_to(VERSIONS_MENU[1])
         self.pointer.click()
         line = self.wait_for(
-            lambda t: re.search(r"\[VERSIONS\] Floppy: [^\n]*", t[since:]),
+            lambda t: re.search(r"\[VERSIONS\] Packages: [^\n]*", t[since:]),
             self.args.app_timeout)
         opened = re.search(r"\[WINDOW\] Opened PID=\d+ handle=\d+ " +
                            Window.GEOMETRY, self.log_text()[since:])
         self.check(bool(line) and bool(opened),
-                   "packages: Version Manager opens and reads the floppy (%s)"
+                   "packages: Version Manager opens and reads the drives (%s)"
                    % what, line.group(0) if line else "no [VERSIONS] line")
         if opened:
             self.versions_window = Window.parse(opened)
@@ -2833,9 +3164,16 @@ class Smoke:
         """Version Manager with the floppy of prepare_packages()."""
         if boot == 1:
             line = self.open_versions("first")
-            self.check("3 package(s), 3 to install" in line,
-                       "packages: the floppy has 3 packages to install "
+            text = self.log_text()
+            self.check("Packages: 3, 3 to install" in line and
+                       "[VERSIONS] USB: 1 package(s), 1 to install" in text and
+                       "[VERSIONS] CD: 1 package(s), 1 to install" in text and
+                       "[VERSIONS] Floppy: 1 package(s), 1 to install" in text,
+                       "packages: one package to install on the USB stick (the "
+                       "Mac's ._ file left out), the CD and the floppy each "
                        "(GemOS is newer)", line)
+            self.check(re.search(r"\[USB\] Port 1: [^\n]*, \d+ MB", text),
+                       "packages: the USB stick is found and ready")
             self.versions_key(
                 "ret", r"\[PKG\] Installed GemOS %s: \d+ bytes of kernel"
                 % re.escape(TEST_SYSTEM_VERSION),
@@ -2858,9 +3196,19 @@ class Smoke:
             self.pointer.click()
             time.sleep(0.3)
             self.monitor.cmd("eject -f floppy0")
+            self.monitor.cmd("eject -f ide1-cd0")
+            self.monitor.cmd("device_del stickdev")
+            time.sleep(0.5)
+            since = len(self.log_text())
             self.versions_key(
                 "r", r"\[VERSIONS\] Floppy: No disk in drive A\.",
                 "packages: R with an empty drive says there is no disk")
+            self.check("[VERSIONS] CD: No CD in the drive." in
+                       self.log_text()[since:] and
+                       "[VERSIONS] USB: No USB stick." in
+                       self.log_text()[since:],
+                       "packages: ... and that the CD drive is empty and the "
+                       "USB stick is out")
         else:
             text = self.log_text()
             self.check(re.search(r"\[BOOT\] GemOS %s\r?\n"
@@ -2871,7 +3219,7 @@ class Smoke:
                        "packages: the installed app is found at boot")
             self.start_hello("after the restart")
             line = self.open_versions("second")
-            self.check("3 package(s), 1 to install" in line,
+            self.check("Packages: 3, 1 to install" in line,
                        "packages: after the restart only the damaged one "
                        "is offered", line)
 
@@ -2984,11 +3332,14 @@ class Smoke:
             self.crash_leftovers()
         self.snapshot_disks()
         boots = 2 if self.args.selftest or self.args.explorer or \
-            self.args.packages else 1
+            self.args.packages or self.args.install or \
+            self.args.upgrade_from else 1
         reboot_hash = None
         for boot in range(1, boots + 1):
             if boot == 2:
-                if self.args.packages:
+                if self.args.install:
+                    self.check_gemfs("after installing")
+                elif self.args.packages or self.args.upgrade_from:
                     self.check_gemfs("before restarting")
                 elif self.args.explorer:
                     self.check_gemfs("before restarting")
@@ -3000,6 +3351,10 @@ class Smoke:
         self.check_disks()
         if self.args.packages:
             self.check_packages()
+        if self.args.install:
+            self.check_install()
+        if self.args.upgrade_from:
+            self.check_upgrade_files()
         if self.args.explorer:
             self.check_explorer_names()
             self.check(sha256(self.disks["data"]) == reboot_hash,
@@ -3012,10 +3367,14 @@ class Smoke:
             if not self.boot():
                 self.save_diagnostics()
                 return False
-            self.desktop()
+            if not (self.args.install and boot == 1):
+                self.desktop()  # GemOS Setup covers it at once
+            old_system = self.args.upgrade_from and boot == 1
+            if self.args.upgrade_from and boot == 2:
+                self.check_upgraded()
             if not (self.args.selftest or self.args.stress or
                     self.args.editor or self.args.explorer or
-                    self.args.packages):
+                    self.args.packages or self.args.install or old_system):
                 self.cursor_frames()
                 self.clock()
                 self.menu_hover_frames()
@@ -3034,6 +3393,10 @@ class Smoke:
                     self.explorer_names_reboot()
             elif self.args.packages:
                 self.packages(boot)
+            elif self.args.install:
+                self.install(boot)
+            elif old_system:
+                self.upgrade()
             else:
                 for name, menu, item, updates_itself in APPS:
                     self.run_app(name, menu, item, updates_itself)
@@ -3043,7 +3406,7 @@ class Smoke:
                 self.window_resize()
                 self.console_grid()
                 self.file_explorer()
-            if not self.args.selftest:
+            if not self.args.selftest and not (self.args.install and boot == 1):
                 self.scan_log()
                 self.shutdown()
             if any(not ok for ok, _, _ in self.results):
@@ -3087,11 +3450,22 @@ def main():
                         help="open, edit and save files in UTEXTEDIT.ELF")
     parser.add_argument("--explorer", action="store_true",
                         help="create and rename entries, then reopen after a reboot")
+    parser.add_argument("--install", action="store_true",
+                        help="--image is the install floppy: install GemOS on "
+                        "an empty disk, then start it from there")
     parser.add_argument("--packages", action="store_true",
                         help="install packages from a floppy with Version "
                         "Manager, then restart")
+    parser.add_argument("--upgrade-from", metavar="IMAGE",
+                        help="a system disk of an older GemOS (make all in "
+                        "its checkout): it installs this build's GEMOS.GPK "
+                        "from a USB stick, then the smoke test runs on the "
+                        "updated disk")
     parser.add_argument("--preboot", action="store_true",
                         help="boot once on the new disks before the test")
+    parser.add_argument("--disk-size", metavar="MB[,MB]",
+                        help="the system disk grows to this size before the "
+                        "first boot (and to the second one after --preboot)")
     parser.add_argument("--leftovers", action="store_true",
                         help="after --preboot, leave on the data disk what "
                         "a crash can leave; the kernel must free it")
@@ -3106,12 +3480,16 @@ def main():
     parser.add_argument("--cpu", help="QEMU CPU model and feature flags")
     parser.add_argument("--resolution", default="1920x1080",
                         help="screen size the kernel should pick")
+    parser.add_argument("--bpp", type=int, choices=(16, 24, 32), default=32,
+                        help="colour depth the kernel should pick: colours "
+                        "compare at that depth")
     parser.add_argument("--expect-log", action="append", default=[],
                         metavar="REGEX", help="must match the serial log")
     args = parser.parse_args()
     if args.matrix:
         return run_matrix(args)
     set_resolution(*(int(v) for v in args.resolution.split("x")))
+    globals()["COLOR_BITS"] = (5, 6, 5) if args.bpp == 16 else (8, 8, 8)
 
     def on_signal(signum, _frame):
         raise SmokeError("interrupted by signal %d" % signum)

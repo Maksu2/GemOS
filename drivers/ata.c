@@ -1,5 +1,6 @@
 #include "ata.h"
 #include "../include/io.h"
+#include "ata_bus.h"
 #include "pit.h"
 #include "serial.h"
 
@@ -44,19 +45,18 @@
 static ata_device_t ata_devices[ATA_MAX_DEVICES];
 static uint8_t ata_writable[ATA_MAX_DEVICES]; /* set by ata_allow_writes */
 
-static uint8_t ata_alt_status(const ata_device_t *dev) {
+uint8_t ata_alt_status(const ata_device_t *dev) {
   /* the alternate status register does not acknowledge an interrupt */
   return inb(dev->ctrl_base);
 }
 
-/* 400 ns for the drive to put its status on the bus after a select */
-static void ata_delay_400ns(const ata_device_t *dev) {
+void ata_delay_400ns(const ata_device_t *dev) {
   for (int i = 0; i < 4; ++i) {
     (void)ata_alt_status(dev);
   }
 }
 
-static int ata_wait_not_busy(const ata_device_t *dev, uint32_t timeout_ms) {
+int ata_wait_not_busy(const ata_device_t *dev, uint32_t timeout_ms) {
   pit_stopwatch_t watch;
 
   pit_stopwatch_start(&watch);
@@ -102,7 +102,7 @@ static void ata_select(const ata_device_t *dev, uint8_t lba_bits) {
   ata_delay_400ns(dev);
 }
 
-static void ata_copy_model(ata_device_t *dev, const uint16_t *identify) {
+void ata_copy_model(ata_device_t *dev, const uint16_t *identify) {
   int end = 40;
 
   /* words 27-46, two characters per word, high byte first */
@@ -116,9 +116,17 @@ static void ata_copy_model(ata_device_t *dev, const uint16_t *identify) {
   dev->model[end] = '\0';
 }
 
-static int ata_identify(ata_device_t *dev) {
+/* The signature an ATAPI device (a CD drive) leaves in LBA_MID/LBA_HI
+ * when it aborts IDENTIFY: 0x14/0xEB, or 0x69/0x96 behind a SATA bridge. */
+static int ata_atapi_signature(uint8_t mid, uint8_t hi) {
+  return (mid == 0x14 && hi == 0xEB) || (mid == 0x69 && hi == 0x96);
+}
+
+static int ata_identify(ata_device_t *dev, const char *name) {
   uint16_t identify[256];
   uint8_t status;
+  uint8_t mid;
+  uint8_t hi;
 
   if (inb(dev->io_base + ATA_REG_STATUS) == 0xFF) {
     return 0; /* nothing on this channel */
@@ -130,21 +138,30 @@ static int ata_identify(ata_device_t *dev) {
   outb(dev->io_base + ATA_REG_LBA_MID, 0);
   outb(dev->io_base + ATA_REG_LBA_HI, 0);
   outb(dev->io_base + ATA_REG_COMMAND, ATA_CMD_IDENTIFY);
+  ata_delay_400ns(dev); /* a real drive may take that long to show BSY */
 
   status = inb(dev->io_base + ATA_REG_STATUS);
-  if (status == 0 || status == 0xFF) {
+  if (status == 0xFF) {
     return 0; /* no drive at this position */
   }
-  switch (ata_wait_not_busy(dev, ATA_PROBE_TIMEOUT_MS)) {
-  case ATA_ERR_NO_DEVICE:
-  case ATA_ERR_TIMEOUT:
-    return 0;
-  default:
-    break; /* ERR here may be an ATAPI device aborting IDENTIFY */
+  if (status != 0) {
+    switch (ata_wait_not_busy(dev, ATA_PROBE_TIMEOUT_MS)) {
+    case ATA_ERR_NO_DEVICE:
+    case ATA_ERR_TIMEOUT:
+      return 0;
+    default:
+      break; /* ERR here may be an ATAPI device aborting IDENTIFY */
+    }
   }
-  /* ATAPI and SATA devices put a signature here and abort IDENTIFY */
-  if (inb(dev->io_base + ATA_REG_LBA_MID) != 0 ||
-      inb(dev->io_base + ATA_REG_LBA_HI) != 0) {
+  /* ATAPI and SATA devices put a signature here and abort IDENTIFY; an
+   * ATAPI drive may also leave the status at 0 */
+  mid = inb(dev->io_base + ATA_REG_LBA_MID);
+  hi = inb(dev->io_base + ATA_REG_LBA_HI);
+  if (ata_atapi_signature(mid, hi)) {
+    atapi_probe(dev, name);
+    return 0;
+  }
+  if (status == 0 || mid != 0 || hi != 0) {
     return 0;
   }
   if (ata_wait_data(dev, ATA_PROBE_TIMEOUT_MS) != ATA_OK) {
@@ -183,7 +200,7 @@ void ata_init(void) {
     dev->sectors = 0;
     dev->model[0] = '\0';
 
-    if (ata_identify(dev)) {
+    if (ata_identify(dev, names[i])) {
       dev->present = 1;
       found++;
       serial_print("[ATA] ");
@@ -242,7 +259,7 @@ static int ata_check(int index, uint32_t lba, uint32_t count,
 /* After a command that timed out the drive may still expect or hold data,
  * and the next command would move the wrong bytes. A software reset of the
  * channel ends whatever it was doing. */
-static void ata_reset_channel(const ata_device_t *dev) {
+void ata_reset_channel(const ata_device_t *dev) {
   outb(dev->ctrl_base, ATA_CTRL_SRST);
   for (int i = 0; i < 50; ++i) {
     (void)ata_alt_status(dev); /* SRST must stay set for at least 5 us */

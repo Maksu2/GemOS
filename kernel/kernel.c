@@ -1,4 +1,5 @@
 #include "../drivers/keyboard.h"
+#include "../drivers/usb.h"
 #include "../drivers/mouse.h"
 #include "../drivers/pic.h"
 #include "../drivers/pit.h"
@@ -8,6 +9,9 @@
 #include "../apps/explorer/explorer.h"
 #include "../apps/versions/versions.h"
 #include "pkg/package.h"
+#include "setup/setup.h"
+#include "ui/textcon.h"
+#include "../drivers/ata.h"
 #include "console.h"
 #include "fpu.h"
 #include "gdt.h"
@@ -164,12 +168,13 @@ void kernel_request_shutdown(void) { shutdown_requested = true; }
 /* The finished frame from the backbuffer to the screen */
 static void present_frame(void *backbuffer, void *vbe_buffer,
                           uint32_t buffer_size, int use_page_flip) {
+  (void)buffer_size;
   if (use_page_flip) {
     /* BGA: copy to the invisible back page, then flip atomically */
-    memcpy(vbe_get_back_page(), backbuffer, buffer_size);
+    vbe_put_screen(vbe_get_back_page(), backbuffer, screen_ctx.pitch);
     vbe_flip();
   } else {
-    memcpy(vbe_buffer, backbuffer, buffer_size);
+    vbe_put_screen(vbe_buffer, backbuffer, screen_ctx.pitch);
   }
 }
 
@@ -219,6 +224,9 @@ static void boot_info_log(void) {
   serial_print(" bytes, VBE mode 0x");
   serial_print_hex(boot_info.vbe_mode);
   serial_print("\n");
+  if (boot_info.boot_cd) {
+    serial_print("[BOOT] Started from a CD (floppy emulation)\n");
+  }
 
   for (uint32_t i = 0; i < boot_info.e820_count; ++i) {
     const e820_entry_t *entry = &boot_info.e820[i];
@@ -261,6 +269,7 @@ void kernel_main(const boot_info_t *loader_info) {
       __asm__ volatile("cli; hlt");
   }
   memcpy(&boot_info, loader_info, sizeof(boot_info));
+  textcon_init(); /* the log on the screen too, until the desktop */
   boot_info_log();
 
   gdt_init();
@@ -295,8 +304,14 @@ void kernel_main(const boot_info_t *loader_info) {
   /* Initialize Event System */
   event_init();
 
-  /* Initialize File System */
-  gemfs_init();
+  /* File system. Started from the install floppy (setup mode), GemOS
+   * mounts no disk: GemOS Setup may then erase any of them. */
+  if (setup_mode()) {
+    ata_init();
+    serial_print("[GemFS] Setup mode: no disk mounted\n");
+  } else {
+    gemfs_init();
+  }
 
   /* Initialize Keyboard */
   init_keyboard();
@@ -339,13 +354,18 @@ void kernel_main(const boot_info_t *loader_info) {
                         (uint32_t)kstack_double_fault_top(),
                         isr_double_fault_task);
   idt_set_gate(8, 0, GDT_DOUBLE_FAULT_TSS_SEL, 0x85); /* task gate */
+  /* USB: its controller's registers go into the kernel's page tables
+   * before process_init, which copies them into every process */
+  usb_init();
   process_init();
 
   /* Initialize Graphics Context */
   /* DOUBLE BUFFERING SETUP */
   uint32_t screen_width = vbe_get_width();
   uint32_t screen_height = vbe_get_height();
-  uint32_t screen_pitch = vbe_get_pitch();
+  /* The backbuffer is always 32 bits a pixel; drivers/vbe.c converts it
+   * for a 24- or 16-bit screen on the way out. */
+  uint32_t screen_pitch = screen_width * 4U;
   uint32_t buffer_size = screen_height * screen_pitch;
 
   /* Allocate Backbuffer (needed for rendering even with page flip) */
@@ -375,7 +395,7 @@ void kernel_main(const boot_info_t *loader_info) {
 
   /* Initialize Context with BACKBUFFER */
   gfx_init_context(&screen_ctx, (uint32_t *)backbuffer, screen_width,
-                   screen_height, screen_pitch, vbe_get_bpp());
+                   screen_height, screen_pitch, 32);
 
   /* Clear screen to Desktop Color immediately */
   desktop_draw(&screen_ctx);
@@ -441,10 +461,15 @@ void kernel_main(const boot_info_t *loader_info) {
   process_seed_userland();
 #endif
   package_init(); /* installed apps into the Apps menu */
+  setup_init();   /* setup mode: GemOS Setup opens */
 
 #ifdef GEMOS_SELFTEST
   selftest_start();
 #endif
+
+  /* The desktop's first frame replaces the boot log on the screen; only a
+   * panic brings it back */
+  textcon_stop();
 
   /* Main kernel loop */
   event_t ev;
@@ -587,8 +612,8 @@ void kernel_main(const boot_info_t *loader_info) {
         }
         gfx_set_bound(&screen_ctx, NULL);
         for (int i = 0; i < count; ++i) {
-          gfx_copy_rect(&screen_ctx, screen, (const uint32_t *)backbuffer,
-                        parts[i]);
+          vbe_put_rect(screen, (const uint32_t *)backbuffer, screen_ctx.pitch,
+                       parts[i].x, parts[i].y, parts[i].w, parts[i].h);
         }
         cursor_move_on(screen);
         frames_partial++;

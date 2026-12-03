@@ -8,7 +8,9 @@
 ;   - INT 13h extensions (LBA, AH=42h) when the BIOS offers them for the
 ;     drive (hard disks),
 ;   - otherwise CHS reads (AH=02h) one sector at a time, with the geometry
-;     taken from INT 13h AH=08h (floppies; SeaBIOS has no LBA for them).
+;     taken from INT 13h AH=08h (floppies; SeaBIOS has no LBA for them), or
+;     18 sectors and 2 heads for a floppy drive that does not answer it
+;     (a CD started as a floppy, on some BIOSes).
 ; Every read is retried three times after a disk reset.
 ;
 ; Memory (real mode):
@@ -71,14 +73,23 @@ start:
     int 0x13
     mov ax, 0
     mov es, ax
-    jc disk_error
+    jc .floppy_geometry
     and cx, 0x3F
-    jz disk_error
+    jz .floppy_geometry
     mov [sectors_per_track], cx
     mov dl, dh
     xor dh, dh
     inc dx
     mov [head_count], dx
+    jmp .geometry_ok
+.floppy_geometry:
+    ; some BIOSes do not answer AH=08h for a floppy emulated from a CD:
+    ; a floppy drive without an answer is a 1.44 MB one
+    cmp byte [boot_drive], 0x80
+    jae disk_error
+    mov word [sectors_per_track], 18
+    mov word [head_count], 2
+.geometry_ok:
 
     mov ax, STAGE2_LBA
     mov bx, STAGE2_LOAD_ADDR

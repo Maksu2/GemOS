@@ -38,6 +38,16 @@ enum {
   /* Packages for Version Manager: include/gemos/package_abi.h */
   SYS_package_list = 24,
   SYS_package_install = 25,
+  /* The installer, in setup mode: include/gemos/setup_abi.h */
+  SYS_disk_list = 26,
+  SYS_install = 27,
+  SYS_restart = 28,
+  /* The program's heap: include/gemos/memory_abi.h */
+  SYS_memory = 29,
+  /* Parts of files and their size: include/gemos/fs_abi.h */
+  SYS_file_read_at = 30,
+  SYS_file_write_at = 31,
+  SYS_file_info = 32,
 };
 
 /* timeout_ms for SYS_console_wait_event: no timeout */
@@ -60,6 +70,8 @@ enum {
   GEMOS_ERR_IO = -11,
   /* not FAT12, or a damaged package */
   GEMOS_ERR_FORMAT = -12,
+  /* not enough RAM */
+  GEMOS_ERR_NOMEM = -13,
 };
 
 #endif /* GEMOS_SYSCALL_ABI_H */

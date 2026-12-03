@@ -15,7 +15,7 @@ jobs:
   build-and-smoke:
     name: make all + QEMU smoke test
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
 
@@ -35,6 +35,10 @@ jobs:
           make info
           make -j"$(nproc)" all 2>&1 | tee build/ci/build.log
 
+      # K6-2 and Pentium MMX: no CMOV, FCMOV, FCOMI or long NOPs
+      - name: Pentium-class code
+        run: make check-cpu
+
       - name: Smoke test
         shell: bash
         run: tools/smoke.sh --no-build 2>&1 | tee build/ci/smoke.log
@@ -46,12 +50,45 @@ jobs:
         shell: bash
         run: tools/smoke.sh --no-build --editor 2>&1 | tee build/ci/editor.log
 
-      # Version Manager: a new kernel and an app from a FAT12 floppy, a
-      # damaged package refused, then a restart into the new kernel
+      # Version Manager: a new kernel from a USB stick (OHCI, FAT32), an
+      # app from a CD, a damaged package on a FAT12 floppy refused, then a
+      # restart into the new kernel
       - name: Package test
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: bash
         run: tools/smoke.sh --no-build --packages 2>&1 | tee build/ci/packages.log
+
+      # GemOS Setup: start from the install floppy, install on an empty
+      # disk, restart, start from the disk
+      - name: Install test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        run: tools/smoke.sh --no-build --install 2>&1 | tee build/ci/install.log
+
+      # The same from the install CD on a PC like the Toshiba Satellite
+      # 2060CDS (Pentium-class CPU, 160 MB, 2 MB VRAM): the CD drive opens
+      # after the install, Version Manager reads the CD at the next start
+      - name: Install from CD test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        run: tools/smoke.sh --no-build --install-cd 2>&1 | tee build/ci/install-cd.log
+
+      # GemOS 0.3.0, built from its commit, installs this build's
+      # GEMOS.GPK from a USB stick, as a real machine updates; then the
+      # smoke test runs on the updated disk and the user's files are
+      # checked
+      - name: Update from GemOS 0.3.0 test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        run: |
+          git fetch --no-tags --depth 1 origin cbf343d02173e32827db440e6e5d4c47302143a7
+          git worktree add build/ci/base FETCH_HEAD
+          # only the system disk: 0.3.0's make all also builds its CD,
+          # which needs Python 3.13 (tools/mkiso's arguments)
+          make -C build/ci/base -j"$(nproc)" build/gemos.img > build/ci/base-build.log 2>&1
+          python3 tools/smoke.py --image build/gemos.img \
+            --upgrade-from build/ci/base/build/gemos.img --out build/upgrade \
+            2>&1 | tee build/ci/upgrade.log
 
       - name: Preserve the tested boot image
         uses: actions/upload-artifact@v4
@@ -60,6 +97,9 @@ jobs:
           path: |
             build/gemos.img
             build/update.img
+            build/install.img
+            build/gemos.iso
+            build/GEMOS.GPK
           if-no-files-found: error
           retention-days: 1
 
@@ -79,6 +119,15 @@ jobs:
             build/packages/*.png
             build/packages/*.log
             build/packages/*.txt
+            build/install/*.png
+            build/install/*.log
+            build/install/*.txt
+            build/install-cd/*.png
+            build/install-cd/*.log
+            build/install-cd/*.txt
+            build/upgrade/*.png
+            build/upgrade/*.log
+            build/upgrade/*.txt
           if-no-files-found: ignore
 
   qemu-packages:
@@ -93,11 +142,6 @@ jobs:
           name: tested-qemu-image
           path: build/release-input
 
-      - name: Install ISO builder
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends genisoimage
-
       - name: Package the tested image
         shell: bash
         run: |
@@ -106,7 +150,10 @@ jobs:
             version="$GITHUB_REF_NAME"
           fi
           python3 tools/package_qemu.py --image build/release-input/gemos.img \
-            --floppy build/release-input/update.img --version "$version"
+            --floppy build/release-input/update.img \
+            --install build/release-input/install.img \
+            --cd build/release-input/gemos.iso --gpk build/release-input/GEMOS.GPK \
+            --version "$version"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -164,13 +211,13 @@ jobs:
       - name: Start the packaged launcher and check its saved data
         run: python tools/test_qemu_package.py
 
-      - name: Boot the packaged ISO and test Explorer
+      - name: Install GemOS from the packaged CD
         if: runner.os == 'Linux'
         shell: bash
         run: |
           iso=(build/release/*.iso)
-          python tools/smoke.py --boot cdrom --image "${iso[0]}" --out build/iso-smoke \
-            --explorer --expect-unchanged boot
+          python tools/smoke.py --install --boot cdrom --image "${iso[0]}" \
+            --out build/iso-smoke
 
       - name: Upload package test logs
         if: always()
@@ -287,7 +334,7 @@ jobs:
   matrix:
     name: make all + QEMU boot matrix
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
 
@@ -417,7 +464,7 @@ jobs:
               'Explorer (both modes)' "$EXPLORER_RESULT" \
               'Boot matrix' "$MATRIX_RESULT" \
               'Kernel self-test' "$SELFTEST_RESULT" \
-              'Launchers and bootable ISO' "$PACKAGE_RESULT" \
+              'Launchers and install CD' "$PACKAGE_RESULT" \
               'Rust userland on x86 CPUs' "$RUST_RESULT"
           } >> "$GITHUB_STEP_SUMMARY"
           test "$SMOKE_EDITOR_RESULT" = success &&
@@ -464,7 +511,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           (cd build/release && sha256sum -c SHA256SUMS.txt)
-          assets=(build/release/*.zip build/release/*.iso build/release/*-update.img
+          assets=(build/release/*.zip build/release/*.iso build/release/*.img
+                  build/release/*.gpk
                   build/release/SHA256SUMS.txt)
           state=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null) || state=
           case "$state" in

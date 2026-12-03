@@ -3,7 +3,7 @@
 #
 # Usage:  tools/smoke.sh [--no-build]
 #                        [--stress [CYCLES] | --matrix | --selftest | --editor |
-#                         --explorer | --packages]
+#                         --explorer | --packages | --install | --install-cd]
 #
 #   --stress   load test instead of the smoke test: CYCLES (default 25)
 #              rounds of opening, typing into and closing all programs
@@ -16,15 +16,23 @@
 #              (Shutdown halts instead of turning it off), and a disk
 #              after a crash (blocks and inodes that nothing uses: the
 #              kernel frees them at mount, unless it cannot read the
-#              whole tree)
+#              whole tree), and disks with room after GemFS (it grows
+#              into it at mount, and again on a disk made bigger still)
 #   --editor   the text editor with files: type, Esc and the close button
 #              ask about unsaved text, save as, reopen from the File
 #              Explorer, save again, discard, and a refused save over a
 #              program; the saved file is checked on the host
 #   --explorer start in Home, create and rename entries with the context
 #              menu, then reboot and double-click the renamed document
-#   --packages Version Manager with a FAT12 floppy: install a new kernel
-#              and an app, refuse a damaged package, start the app from
+#   --install  start from the install floppy, install GemOS on an empty
+#              disk with GemOS Setup, restart and start from the disk
+#   --install-cd the same from the install CD (build/gemos.iso) on a PC
+#              like the Toshiba Satellite 2060CDS: a Pentium-class CPU,
+#              160 MB, 2 MB of VRAM (800x600); the CD drive opens after the
+#              install, and Version Manager reads the CD on the next start
+#   --packages Version Manager with a USB stick, a CD and a FAT12 floppy:
+#              install a new kernel from the stick and an app from the CD,
+#              refuse a damaged package on the floppy, start the app from
 #              the Apps menu, then restart into the new kernel
 #   --selftest build and boot the self-test image (make selftest):
 #              heap, pool, ELF loader, GemFS and the file syscalls, FPU
@@ -35,10 +43,10 @@
 # Environment:
 #   QEMU           emulator binary (default: qemu-system-i386)
 #   SMOKE_TIMEOUT  hard limit for the QEMU part in seconds
-#                  (default: 600, with --stress or --matrix 1800)
+#                  (default: 600, with --stress 1800, with --matrix 3600)
 #   SMOKE_OUT      artifacts directory (default: build/smoke, build/stress,
 #                  build/matrix, build/selftest-run, build/editor, build/explorer,
-#                  build/packages)
+#                  build/packages, build/install, build/install-cd)
 #
 # The QEMU part lives in tools/smoke.py (Python 3, standard library only).
 # Prints one PASS/FAIL line per check and ends with "SMOKE: PASS" or
@@ -53,6 +61,8 @@ selftest=0
 editor=0
 explorer=0
 packages=0
+install=0
+install_cd=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -66,6 +76,8 @@ while [ $# -gt 0 ]; do
     --editor) editor=1 ;;
     --explorer) explorer=1 ;;
     --packages) packages=1 ;;
+    --install) install=1 ;;
+    --install-cd) install_cd=1 ;;
     -h|--help) awk 'NR == 1 { next } /^#/ { print; next } { exit }' "$0"
                exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
@@ -82,13 +94,21 @@ if [ "$selftest" -eq 1 ]; then
   target=selftest
 elif [ "$matrix" -eq 1 ]; then
   out="${SMOKE_OUT:-$root/build/matrix}"
-  limit="${SMOKE_TIMEOUT:-1800}"
+  limit="${SMOKE_TIMEOUT:-3600}"
 elif [ "$editor" -eq 1 ]; then
   out="${SMOKE_OUT:-$root/build/editor}"
   limit="${SMOKE_TIMEOUT:-600}"
 elif [ "$explorer" -eq 1 ]; then
   out="${SMOKE_OUT:-$root/build/explorer}"
   limit="${SMOKE_TIMEOUT:-600}"
+elif [ "$install_cd" -eq 1 ]; then
+  out="${SMOKE_OUT:-$root/build/install-cd}"
+  limit="${SMOKE_TIMEOUT:-600}"
+  image="$root/build/gemos.iso"
+elif [ "$install" -eq 1 ]; then
+  out="${SMOKE_OUT:-$root/build/install}"
+  limit="${SMOKE_TIMEOUT:-600}"
+  image="$root/build/install.img"
 elif [ "$packages" -eq 1 ]; then
   out="${SMOKE_OUT:-$root/build/packages}"
   limit="${SMOKE_TIMEOUT:-600}"
@@ -127,6 +147,14 @@ if [ "$explorer" -eq 1 ]; then
 fi
 if [ "$packages" -eq 1 ]; then
   cmd+=(--packages)
+fi
+if [ "$install" -eq 1 ]; then
+  cmd+=(--install)
+fi
+if [ "$install_cd" -eq 1 ]; then
+  # the Toshiba Satellite 2060CDS: K6-2 (no CMOV, no FXSR), 2 MB of VRAM
+  cmd+=(--install --boot cdrom --cpu pentium --memory 160 --vga-mem 2
+        --resolution 800x600)
 fi
 status=0
 if command -v timeout >/dev/null 2>&1; then

@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""Check that GemOS binaries run on Pentium-class CPUs (i586).
+
+  check-i586 ELF [ELF...]
+
+The Toshiba Satellite 2060CDS GemOS is meant for has an AMD K6-2, which,
+like the Pentium and the Pentium MMX, lacks what the Pentium Pro (i686)
+added: CMOV, FCMOV, FCOMI and the long NOPs (0F 1F). The first one
+executed ends in an invalid opcode. The Makefile builds with -march=i586
+and Rust targets i586; this disassembles the code sections with objdump
+and fails on any of those instructions, so a flag that goes missing is
+noticed before a real machine is. Standard library and objdump only.
+"""
+
+import re
+import subprocess
+import sys
+
+I686 = re.compile(r"\t(cmov[a-z]+|fcmov[a-z]+|fcomip?|fucomip?|nop[lw]|"
+                  r"sysenter|sysexit)\b")
+
+
+def main():
+    if len(sys.argv) < 2:
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    failed = 0
+    for path in sys.argv[1:]:
+        result = subprocess.run(["objdump", "-d", path], capture_output=True,
+                                text=True)
+        if result.returncode:
+            print("check-i586: %s: %s" % (path, result.stderr.strip()),
+                  file=sys.stderr)
+            return 2
+        hits = [line.strip() for line in result.stdout.splitlines()
+                if I686.search(line)]
+        if hits:
+            failed += 1
+            print("%s: %d i686-only instructions, e.g.:" % (path, len(hits)))
+            for line in hits[:5]:
+                print("    " + line)
+    if failed:
+        print("check-i586: %d of %d files need a Pentium Pro or newer"
+              % (failed, len(sys.argv) - 1))
+        return 1
+    print("check-i586: %d files run on a Pentium-class CPU"
+          % (len(sys.argv) - 1))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

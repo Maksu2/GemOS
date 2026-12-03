@@ -6,7 +6,8 @@
 
 /*
  * Packages (kernel/pkg/gpk.h, docs/PACKAGES.md): what is installed, what
- * is on the floppy in drive A, and installing from there. Every call
+ * is on a USB stick, a CD or the floppy in drive A, and installing from
+ * there. Every call
  * returns GEMOS_OK / a count or a GEMOS_ERR_* code (syscall_abi.h).
  *
  * Installed apps live in /Apps/<name>/: their files and PACKAGE.INF, the
@@ -19,7 +20,9 @@ void package_init(void);
 
 /* Called from process context (syscalls), may take a while. */
 int package_list_installed(gemos_package_info_t *out, uint32_t max);
-int package_list_floppy(gemos_package_info_t *out, uint32_t max);
-int package_install(const char *file);
+/* source: GEMOS_PACKAGE_FLOPPY, _CD or _USB */
+int package_list_medium(uint32_t source, gemos_package_info_t *out,
+                        uint32_t max);
+int package_install(uint32_t source, const char *file);
 
 #endif

@@ -37,6 +37,10 @@ enum {
   GEMOS_ICON_FLOPPY = 6,
   GEMOS_ICON_SYSTEM = 7,   /* the GemOS gem */
   GEMOS_ICON_VERSIONS = 8, /* Version Manager: a parcel and an arrow up */
+  GEMOS_ICON_SETUP = 9,    /* GemOS Setup: an arrow down into a disk */
+  GEMOS_ICON_DISK = 10,    /* a hard disk */
+  GEMOS_ICON_CD = 11,      /* a CD */
+  GEMOS_ICON_USB = 12,     /* a USB stick */
 };
 
 typedef struct {

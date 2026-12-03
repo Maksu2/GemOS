@@ -27,6 +27,18 @@ static inline uint16_t inw(uint16_t port) {
   return value;
 }
 
+/* Write 32-bit value to I/O port */
+static inline void outl(uint16_t port, uint32_t value) {
+  __asm__ volatile("outl %0, %1" : : "a"(value), "Nd"(port));
+}
+
+/* Read 32-bit value from I/O port */
+static inline uint32_t inl(uint16_t port) {
+  uint32_t value;
+  __asm__ volatile("inl %1, %0" : "=a"(value) : "Nd"(port));
+  return value;
+}
+
 /* Wait for I/O operation to complete */
 static inline void io_wait(void) {
   /* Write to unused port 0x80 */
