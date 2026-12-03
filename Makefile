@@ -136,7 +136,7 @@ KERNEL_C_SOURCES := kernel/kernel.c kernel/console.c kernel/gdt.c kernel/idt.c \
                     apps/textedit/utextedit_launcher.c \
                     apps/explorer/explorer.c apps/versions/versions.c apps/paint/paint.c \
                     kernel/fs/gemfs.c kernel/fs/crc32.c kernel/fs/fat12.c \
-                    kernel/fs/iso9660.c kernel/fs/fat.c \
+                    kernel/fs/iso9660.c kernel/fs/fat.c kernel/fs/usb_files.c \
                     kernel/pkg/package.c kernel/setup/setup.c \
                     kernel/font/aa.c kernel/font/truetype.c kernel/font/scanline.c \
                     kernel/font/font_cache.c kernel/font/font_mem.c

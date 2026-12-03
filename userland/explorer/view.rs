@@ -27,6 +27,7 @@ pub(super) struct Layout {
     pub rows: u32,
     pub last_top: u32,
     pub up: Rect,
+    pub medium: Rect,
     pub list: Rect,
     pub track: Rect,
     pub content: Rect,
@@ -49,6 +50,7 @@ impl Layout {
         Self {
             width, rows, last_top,
             up: Rect::new(8, 4, 38, 24),
+            medium: Rect::new(width - 75, 4, 67, 24),
             list: Rect::new(0, list_y, list_width, list_height),
             track: Rect::new(list_width, list_y, SCROLLBAR, list_height),
             content: Rect::new(0, list_y, if last_top > 0 { list_width } else { width }, available),
@@ -165,7 +167,7 @@ fn count_text(mut total: u32, out: &mut [u8; 20]) -> &[u8] {
 pub(super) fn render(explorer: &mut Explorer, window: &Window) -> Result<()> {
     let layout = explorer.layout();
     let total = explorer.total();
-    let Explorer { frame, path, prompt, confirm, loaded, page, base, first, selected, status,
+    let Explorer { frame, path, usb, prompt, confirm, loaded, page, base, first, selected, status,
                    status_len, error, .. } = explorer;
     frame.clear();
     frame.fill(Rect::new(0, TOOLBAR - 1, layout.width, 1), RULE);
@@ -175,11 +177,21 @@ pub(super) fn render(explorer: &mut Explorer, window: &Window) -> Result<()> {
     } else if let Some(prompt) = prompt {
         name_toolbar(frame, &layout, prompt);
     } else {
-        button(frame, layout.up, b"Up", if path.len > 1 { INK } else { MUTED });
+        button(frame, layout.up, b"Up", if path.len > 1 || usb.is_some() { INK } else { MUTED });
+        button(frame, layout.medium, if usb.is_some() { b"GemFS" } else { b"USB" }, INK);
         let bytes = &path.bytes[..path.len];
         let home = gemos::fs::home().to_bytes();
         let mut alias = [0; PATH_BYTES];
-        let shown = if bytes.starts_with(home) &&
+        let shown = if let Some(usb) = usb {
+            if usb.depth == 0 {
+                &b"USB /"[..]
+            } else {
+                let label = usb.levels[usb.depth].label();
+                alias[..6].copy_from_slice(b"USB / ");
+                alias[6..6 + label.len()].copy_from_slice(label);
+                &alias[..6 + label.len()]
+            }
+        } else if bytes.starts_with(home) &&
             (bytes.len() == home.len() || bytes.get(home.len()) == Some(&b'/'))
         {
             alias[0] = b'~';
@@ -189,7 +201,7 @@ pub(super) fn render(explorer: &mut Explorer, window: &Window) -> Result<()> {
         } else {
             bytes
         };
-        frame.text(58, 7, layout.width - 66, 14, INK, shown);
+        frame.text(58, 7, layout.medium.x - 66, 14, INK, shown);
     }
 
     let type_x = layout.list.w - TYPE_WIDTH;

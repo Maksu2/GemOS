@@ -93,3 +93,27 @@ pub fn open(path: &CStr) -> Result<()> {
 pub fn generation() -> u32 {
     unsafe { gemos_rust_fs_generation() }
 }
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct UsbRef {
+    pub media: u32,
+    pub directory: u32,
+    pub entry: u32,
+}
+
+unsafe extern "C" {
+    fn gemos_rust_usb_directory(reference: &UsbRef, first: u32, page: &mut DirectoryPage,
+                                directory: &mut u32) -> i32;
+    fn gemos_rust_usb_copy(reference: &UsbRef, target: *const c_char) -> i32;
+}
+
+pub fn usb_directory(reference: UsbRef, first: u32, page: &mut DirectoryPage) -> Result<u32> {
+    let mut directory = 0;
+    syscall_result(unsafe { gemos_rust_usb_directory(&reference, first, page, &mut directory) })?;
+    Ok(directory)
+}
+
+pub fn usb_copy(reference: UsbRef, target: &CStr) -> Result<()> {
+    syscall_result(unsafe { gemos_rust_usb_copy(&reference, target.as_ptr()) }).map(|_| ())
+}

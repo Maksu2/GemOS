@@ -51,6 +51,8 @@ enum {
   SYS_canvas_open = 33,
   SYS_canvas_present = 34,
   SYS_canvas_text = 35,
+  SYS_usb_directory = 36,
+  SYS_usb_copy = 37,
 };
 
 /* timeout_ms for SYS_console_wait_event: no timeout */

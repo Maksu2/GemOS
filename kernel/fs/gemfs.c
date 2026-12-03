@@ -2919,6 +2919,67 @@ int gemfs_copy_user(const char *src, const char *dst) {
   return result;
 }
 
+static int import_tree_locked(const char *path, gemfs_import_next_t next,
+                              gemfs_source_t source, void *ctx) {
+  uint32_t existing;
+  int result = path_walk(path, 0, &existing, NULL);
+  if (result != GEMFS_ERR_NOENT)
+    return result == GEMFS_OK ? GEMFS_ERR_EXIST : result;
+
+  char full[GEMFS_PATH_MAX];
+  size_t length = strlen(path);
+  strcpy(full, path);
+  int wrote_root = 0;
+  for (;;) {
+    gemfs_import_entry_t item;
+    result = next(ctx, &item);
+    if (result == 1) return wrote_root ? GEMFS_OK : GEMFS_ERR_SOURCE;
+    if (result != GEMFS_OK) break;
+    if (scheduler_kill_pending()) { result = GEMFS_ERR_STOPPED; break; }
+
+    size_t tail = strlen(item.relative);
+    if ((!wrote_root && tail) || (wrote_root && !tail) ||
+        (tail && length + 1U + tail >= sizeof(full))) {
+      result = GEMFS_ERR_NAME;
+      break;
+    }
+    if (tail) {
+      full[length] = '/';
+      memcpy(full + length + 1, item.relative, tail + 1U);
+    }
+    const char *leaf = strrchr(full, '/');
+    if (name_is_program(leaf ? leaf + 1 : full)) {
+      result = GEMFS_ERR_DENIED;
+      break;
+    }
+
+    result = path_walk(full, 0, &existing, NULL);
+    if (result != GEMFS_ERR_NOENT) {
+      if (result == GEMFS_OK) result = GEMFS_ERR_NAME;
+      break;
+    }
+    result = item.directory ? mkdir_path(full) :
+                              gemfs_write_file(full, item.size, source, ctx, 0, 0, 1);
+    if (result < 0) {
+      if (!wrote_root && path_walk(path, 0, &existing, NULL) == GEMFS_OK)
+        wrote_root = 1;
+      break;
+    }
+    wrote_root = 1;
+  }
+  if (wrote_root) (void)delete_path(path);
+  return result;
+}
+
+int gemfs_import_tree(const char *path, gemfs_import_next_t next,
+                      gemfs_source_t source, void *ctx) {
+  int result = fs_lock();
+  if (result != GEMFS_OK) return result;
+  result = fs_device < 0 ? GEMFS_ERR_NOFS : import_tree_locked(path, next, source, ctx);
+  fs_unlock();
+  return result;
+}
+
 static int list_path(const char *path, gemfs_list_fn_t fn, void *ctx) {
   gemfs_inode_t dir;
   uint32_t number;

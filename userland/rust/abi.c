@@ -5,6 +5,7 @@
 #include <gemos/setup_abi.h>
 #include <gemos/paths.h>
 #include <gemos/window_abi.h>
+#include <gemos/usb_files_abi.h>
 #include <string.h>
 
 /* The Rust event shape is used as the destination of a kernel copy. */
@@ -209,4 +210,14 @@ const char *gemos_rust_home(void) {
 /* LLVM can lower byte-slice equality to bcmp on the freestanding target. */
 int bcmp(const void *left, const void *right, size_t length) {
   return memcmp(left, right, length);
+}
+
+int32_t gemos_rust_usb_directory(const gemos_usb_ref_t *ref, uint32_t first,
+                                 gemos_directory_page_t *page, uint32_t *directory) {
+  return gemos_syscall4(SYS_usb_directory, (uintptr_t)ref, first, (uintptr_t)page,
+                        (uintptr_t)directory);
+}
+
+int32_t gemos_rust_usb_copy(const gemos_usb_ref_t *ref, const char *target) {
+  return gemos_syscall2(SYS_usb_copy, (uintptr_t)ref, (uintptr_t)target);
 }

@@ -14,6 +14,7 @@
 #include "../drivers/pit.h"
 #include "../drivers/serial.h"
 #include "fs/gemfs.h"
+#include "fs/usb_files.h"
 #include "include/heap.h"
 #include "pkg/package.h"
 #include "setup/setup.h"
@@ -622,6 +623,26 @@ static int syscall_directory_read(uintptr_t path_ptr, uint32_t first, void *out)
   return copy_to_user(out, &page, sizeof(page)) ? GEMOS_OK : GEMOS_ERR_FAULT;
 }
 
+static int syscall_usb_directory(const void *request, uint32_t first,
+                                 void *out, uint32_t *dir_out) {
+  gemos_usb_ref_t ref;
+  if (!copy_from_user(&ref, request, sizeof(ref))) return GEMOS_ERR_FAULT;
+  gemos_directory_page_t page = {0};
+  uint32_t directory;
+  int result = usb_files_directory(&ref, first, &page, &directory);
+  if (result != GEMOS_OK) return result;
+  return copy_to_user(out, &page, sizeof(page)) &&
+         copy_to_user(dir_out, &directory, sizeof(directory)) ? GEMOS_OK : GEMOS_ERR_FAULT;
+}
+
+static int syscall_usb_copy(const void *request, uintptr_t path_ptr) {
+  gemos_usb_ref_t ref;
+  char path[GEMFS_PATH_MAX];
+  if (!copy_from_user(&ref, request, sizeof(ref))) return GEMOS_ERR_FAULT;
+  int result = (int)copy_user_path(path, path_ptr);
+  return result == GEMOS_OK ? usb_files_copy(&ref, path) : result;
+}
+
 static int syscall_directory_create(uintptr_t path_ptr) {
   char path[GEMFS_PATH_MAX];
   int result = (int)copy_user_path(path, path_ptr);
@@ -891,6 +912,13 @@ void syscall_interrupt_handler(registers_t *regs) {
   case SYS_file_write_at:
     regs->eax = syscall_file_write_at((uintptr_t)regs->ebx, regs->ecx,
                                       (uintptr_t)regs->edx, regs->esi);
+    break;
+  case SYS_usb_directory:
+    regs->eax = (uint32_t)syscall_usb_directory((const void *)regs->ebx, regs->ecx,
+                                                (void *)regs->edx, (void *)regs->esi);
+    break;
+  case SYS_usb_copy:
+    regs->eax = (uint32_t)syscall_usb_copy((const void *)regs->ebx, regs->ecx);
     break;
   case SYS_canvas_open:
     regs->eax = (uint32_t)syscall_canvas_open((const char *)regs->ebx, regs->ecx,

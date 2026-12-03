@@ -167,6 +167,18 @@ int gemfs_delete_user(const char *path);
  * dst; GEMFS_ERR_NAME for a directory into itself. */
 int gemfs_copy_user(const char *src, const char *dst);
 
+/* An external tree is supplied in preorder. Its first item has an empty
+ * relative path. next returns 1 at end, 0 for an entry, or a GemFS error.
+ * The destination must be absent. An interrupted import rolls back its tree. */
+typedef struct {
+  char relative[GEMFS_PATH_MAX];
+  uint32_t size;
+  int directory;
+} gemfs_import_entry_t;
+typedef int (*gemfs_import_next_t)(void *ctx, gemfs_import_entry_t *entry);
+int gemfs_import_tree(const char *path, gemfs_import_next_t next,
+                      gemfs_source_t source, void *ctx);
+
 /* Call fn for every entry of a directory; returns the number of entries.
  * If requested, capture the generation while still holding the lock. */
 int gemfs_list(const char *path, gemfs_list_fn_t fn, void *ctx,
