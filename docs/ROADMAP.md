@@ -161,7 +161,7 @@ Fonty leżą jako pliki na GemFS, a nie w jądrze, więc dawny limit dyskietki g
 
 ### 1.0 — stabilizacja i wydanie
 
-- **Znane problemy z [AGENTS.md](../AGENTS.md):** GUI nie może stać, gdy GemFS czyta albo zapisuje coś długo (przy zdjęciach to zaboli), a długi render ma dać się przerwać.
+- **Kandydat 1.0.0-rc1:** operacje GemFS w tle, anulowanie kopiowania i podział renderowania na pasy. [Konfiguracje, aktualizacja, kopia i checklisty](STABILITY-RC.md).
 - **Wydajność na K6-2.**
 - **Porządek w dokumentacji.**
 - **Pierwsze wydanie bez dopisku „test”.**

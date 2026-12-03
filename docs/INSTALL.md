@@ -69,14 +69,13 @@ make run-setup   # the same from the install floppy
 
 The BIOS tries the disk first (`-boot order=cd` / `order=ca`): while it is
 empty, GemOS starts from the CD or floppy; after the install, the same
-command starts GemOS from the disk. Delete `build/setup-disk.img` to start
-over. With a release:
+command starts GemOS from the disk. Use a fresh empty image for each installation test. With a release:
 
 ```bash
 qemu-img create -f raw disk.img 64M
 qemu-system-i386 -m 128M -boot order=cd \
   -drive file=disk.img,if=ide,index=0,format=raw \
-  -drive file=GemOS-0.3.0.iso,if=ide,index=2,media=cdrom,format=raw
+  -drive file=GemOS-1.0.0-rc1.iso,if=ide,index=2,media=cdrom,format=raw
 ```
 
 `tools/smoke.sh --install-cd` does this headless on a PC like the Toshiba
@@ -97,7 +96,7 @@ S3 ViRGE/MX with 2 MB, 800x600, a CD-ROM drive):
   image, not as a file. On Linux:
 
   ```bash
-  wodim -v dev=/dev/sr0 speed=8 -dao GemOS-0.3.0.iso   # or cdrskin, same options
+  wodim -v dev=/dev/sr0 speed=8 -dao GemOS-1.0.0-rc1.iso   # or cdrskin, same options
   ```
 
   (Brasero or K3b: "Burn image".) Use a CD-R: drives from the late 1990s
@@ -131,9 +130,9 @@ What to expect: while GemOS starts, its log runs on the screen in the VGA
 BIOS font, and the desktop replaces it. If the kernel stops, the screen
 turns red with the reason and the registers (`kernel/ui/textcon.c`); a
 photo of it is enough to find the cause. A serial cable on COM1 (115200
-baud, 8N1) gives the whole log. Shutdown halts with "It is now safe to turn
-off the computer" where there is no ACPI to turn the machine off (GemOS
-does not read the ACPI tables of a real machine yet).
+baud, 8N1) gives the whole log. If firmware shutdown is unavailable, GemOS halts and shows "It is now safe to turn off the computer."
+
+See the [candidate checklist](STABILITY-RC.md#próba-na-toshibie) for the Stage 2 issue and the comparison to run on the laptop.
 
 ## Not yet
 

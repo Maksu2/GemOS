@@ -1,5 +1,6 @@
 #include <gemos/utf8.h>
 #include "usb_files.h"
+#include "copy_job.h"
 #include "fat.h"
 #include "gemfs.h"
 #include "../../drivers/usb.h"
@@ -183,7 +184,7 @@ static int import_next(void *context, gemfs_import_entry_t *out) {
 
 static int import_bytes(void *context, uint32_t offset, void *dst, uint32_t length) {
   import_t *copy = context;
-  if (scheduler_kill_pending() || offset != copy->stream.pos) return -1;
+  if (scheduler_kill_pending() || copy_job_cancelled() || offset != copy->stream.pos) return -1;
   int read = fat_stream_read(&copy->stream, dst, length);
   if (read < 0) copy->medium_status = read;
   return read == (int)length ? 0 : -1;

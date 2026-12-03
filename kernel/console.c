@@ -365,6 +365,10 @@ static void console_render_legacy(window_t *win, const console_session_t *sessio
   y = win->client_rect.y + CONSOLE_PADDING;
   for (uint32_t i = 0; i < visible_lines && first_logical + i < session->line_count;
        ++i) {
+    if (!font_line_visible(&win->ctx, y, CONSOLE_FONT_SIZE)) {
+      y += CONSOLE_LINE_HEIGHT;
+      continue;
+    }
     uint16_t slot = console_line_slot(session, (uint16_t)(first_logical + i));
     const uint16_t *line = session->lines[slot];
 
@@ -405,7 +409,15 @@ static void console_render_surface(window_t *win,
   x = win->client_rect.x + CONSOLE_PADDING;
   y = win->client_rect.y + CONSOLE_PADDING;
 
+  rect_t clip = win->ctx.clip_rect;
   for (uint32_t row = 0; row < visible_rows; ++row) {
+    bool text_visible = font_line_visible(&win->ctx, y, CONSOLE_FONT_SIZE);
+    bool row_visible = y * ui_scale < clip.y + clip.h &&
+                       (y + CONSOLE_LINE_HEIGHT) * ui_scale > clip.y;
+    if (!text_visible && !row_visible) {
+      y += CONSOLE_LINE_HEIGHT;
+      continue;
+    }
     for (uint32_t col = 0; col < visible_cols; ++col) {
       const gemos_console_cell_t *cell =
           &session->surface_cells[console_surface_slot(session, row, col)];
@@ -417,8 +429,9 @@ static void console_render_surface(window_t *win,
       }
       uint32_t cp = (session->flags & GEMOS_CONSOLE_FLAG_UNICODE) && cell->flags
                     ? cell->flags : (uint8_t)cell->ch;
-      console_draw_cell(win, x, y, col, cp,
-                        console_style_color(cell->style));
+      if (text_visible) {
+        console_draw_cell(win, x, y, col, cp, console_style_color(cell->style));
+      }
     }
 
     if (session->surface_cursor_visible &&

@@ -131,14 +131,32 @@ static glyph_cache_entry_t *font_glyph(uint32_t cp, int size_phys,
   return font_cache_get(gid, (uint16_t)size_phys);
 }
 
+/* Test against the font-wide ink bounds, conservatively rounded out.
+ * Skip off-band glyph lookup and rasterization for clipped text. */
+static bool font_visible_y(const gfx_context_t *ctx, float baseline, float scale) {
+  const rect_t *clip = &ctx->clip_rect;
+  return clip->h > 0 &&
+         baseline - g_font.y_max * scale - 2.0f < clip->y + clip->h &&
+         baseline - g_font.y_min * scale + 2.0f >= clip->y;
+}
+
+bool font_line_visible(const gfx_context_t *ctx, int y, int size_px) {
+  if (!g_font_loaded) return false;
+  float scale = (float)(size_px * ui_scale) / g_font.units_per_em;
+  return font_visible_y(ctx, (float)(y * ui_scale) + g_font.ascender * scale, scale);
+}
+
 /* The glyph's bitmap with its top left corner at physical (x, y) */
 static void font_blit(gfx_context_t *ctx, const glyph_cache_entry_t *entry,
                       int x, int y, uint32_t color) {
   if (!entry->bitmap) {
     return;
   }
-  for (int r = 0; r < entry->height; r++) {
-    for (int c = 0; c < entry->width; c++) {
+  rect_t ink = {x, y, entry->width, entry->height};
+  rect_t clipped;
+  if (!rect_intersect(&ink, &ctx->clip_rect, &clipped)) return;
+  for (int r = clipped.y - y; r < clipped.y - y + clipped.h; r++) {
+    for (int c = clipped.x - x; c < clipped.x - x + clipped.w; c++) {
       uint8_t a = entry->bitmap[r * entry->width + c];
       if (a > 0) {
         aa_blend_pixel(ctx, x + c, y + r, color, a);
@@ -179,6 +197,7 @@ static void font_draw_scaled(gfx_context_t *ctx, int x, int y, const char *text,
       continue;
     }
 
+    if (!font_visible_y(ctx, baseline_y, combined_scale)) continue;
     glyph_cache_entry_t *entry =
         font_glyph(c, size_phys, combined_scale);
     if (entry) {
@@ -220,8 +239,11 @@ int font_text_width(const char *text, int size_px) {
 
 void font_draw_text_fit(gfx_context_t *ctx, int x, int y, const char *text,
                         int size_px, uint32_t color, int width) {
-  if (!text || width <= 0) {
-    return;
+  if (!text || width <= 0) return;
+  if (!font_line_visible(ctx, y, size_px)) {
+    const char *line_end = text;
+    while (*line_end && *line_end != '\n') ++line_end;
+    if (!*line_end) return;
   }
   rect_t area = {x * ui_scale, ctx->clip_rect.y, width * ui_scale,
                  ctx->clip_rect.h};

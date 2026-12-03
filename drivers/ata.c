@@ -1,6 +1,7 @@
 #include "ata.h"
 #include "../include/io.h"
 #include "ata_bus.h"
+#include "../kernel/scheduler.h"
 #include "pit.h"
 #include "serial.h"
 
@@ -46,6 +47,39 @@ static ata_device_t ata_devices[ATA_MAX_DEVICES];
 static uint8_t ata_writable[ATA_MAX_DEVICES]; /* set by ata_allow_writes */
 static ata_io_stats_t ata_stats[ATA_MAX_DEVICES];
 
+typedef struct {
+  uint32_t waiters;
+  int held;
+} ata_channel_t;
+
+_Static_assert(MAX_TASKS <= 32, "one bit per ATA waiter");
+static ata_channel_t ata_channels[2];
+
+static ata_channel_t *channel_for(const ata_device_t *dev) {
+  return &ata_channels[dev->io_base == 0x170];
+}
+
+void ata_bus_lock(const ata_device_t *dev) {
+  ata_channel_t *channel = channel_for(dev);
+  uint32_t me = scheduler_current_task();
+  while (channel->held) {
+    channel->waiters |= 1U << me;
+    scheduler_block_current(0);
+    scheduler_yield();
+  }
+  channel->held = 1;
+}
+
+void ata_bus_unlock(const ata_device_t *dev) {
+  ata_channel_t *channel = channel_for(dev);
+  uint32_t waiters = channel->waiters;
+  channel->held = 0;
+  channel->waiters = 0;
+  for (uint32_t task = 0; waiters; ++task, waiters >>= 1) {
+    if (waiters & 1U) scheduler_wake(task);
+  }
+}
+
 ata_io_stats_t ata_io_stats(int index) {
   return (index >= 0 && index < ATA_MAX_DEVICES)
              ? ata_stats[index] : (ata_io_stats_t){0};
@@ -75,6 +109,7 @@ int ata_wait_not_busy(const ata_device_t *dev, uint32_t timeout_ms) {
     if ((status & ATA_SR_BSY) == 0) {
       return (status & (ATA_SR_ERR | ATA_SR_DF)) ? ATA_ERR_DEVICE : ATA_OK;
     }
+    scheduler_preempt_point();
   } while (pit_stopwatch_ms(&watch) < timeout_ms);
   return ATA_ERR_TIMEOUT;
 }
@@ -98,6 +133,7 @@ static int ata_wait_data(const ata_device_t *dev, uint32_t timeout_ms) {
         return ATA_OK;
       }
     }
+    scheduler_preempt_point();
   } while (pit_stopwatch_ms(&watch) < timeout_ms);
   return ATA_ERR_TIMEOUT;
 }
@@ -291,15 +327,9 @@ static int ata_fail(const ata_device_t *dev, const char *what, uint32_t lba,
   return result;
 }
 
-int ata_read(int index, uint32_t lba, uint32_t count, void *buf) {
-  const ata_device_t *dev;
-  uint16_t *words = (uint16_t *)buf;
-  int result = ata_check(index, lba, count, &dev);
-
-  if (result != ATA_OK) {
-    return result;
-  }
-  result = ata_start(dev, lba, count, ATA_CMD_READ_PIO);
+static int ata_read_locked(const ata_device_t *dev, uint32_t lba,
+                           uint32_t count, uint16_t *words) {
+  int result = ata_start(dev, lba, count, ATA_CMD_READ_PIO);
   if (result != ATA_OK) {
     return ata_fail(dev, "read", lba, result);
   }
@@ -312,8 +342,18 @@ int ata_read(int index, uint32_t lba, uint32_t count, void *buf) {
       *words++ = inw(dev->io_base + ATA_REG_DATA);
     }
   }
-  ata_stats[index].read_sectors += count;
   return ATA_OK;
+}
+
+int ata_read(int index, uint32_t lba, uint32_t count, void *buf) {
+  const ata_device_t *dev;
+  int result = ata_check(index, lba, count, &dev);
+  if (result != ATA_OK) return result;
+  ata_bus_lock(dev);
+  result = ata_read_locked(dev, lba, count, buf);
+  if (result == ATA_OK) ata_stats[index].read_sectors += count;
+  ata_bus_unlock(dev);
+  return result;
 }
 
 void ata_allow_writes(int index) {
@@ -334,27 +374,14 @@ static void ata_selftest_delay(uint32_t sectors) {
 
   pit_stopwatch_start(&watch);
   while (pit_stopwatch_ms(&watch) < sectors * selftest_delay_ms) {
+    scheduler_preempt_point();
   }
 }
 #endif
 
-int ata_write(int index, uint32_t lba, uint32_t count, const void *buf) {
-  const ata_device_t *dev;
-  const uint16_t *words = (const uint16_t *)buf;
-  int result = ata_check(index, lba, count, &dev);
-
-  if (result != ATA_OK) {
-    return result;
-  }
-  if (!ata_writable[index]) {
-    serial_print("[ATA] Refused a write to read-only disk ");
-    serial_print(dev->model);
-    serial_print(" at LBA ");
-    serial_print_dec(lba);
-    serial_print("\n");
-    return ATA_ERR_READ_ONLY;
-  }
-  result = ata_start(dev, lba, count, ATA_CMD_WRITE_PIO);
+static int ata_write_locked(const ata_device_t *dev, uint32_t lba,
+                            uint32_t count, const uint16_t *words) {
+  int result = ata_start(dev, lba, count, ATA_CMD_WRITE_PIO);
   if (result != ATA_OK) {
     return ata_fail(dev, "write", lba, result);
   }
@@ -382,6 +409,27 @@ int ata_write(int index, uint32_t lba, uint32_t count, const void *buf) {
 #ifdef GEMOS_SELFTEST
   ata_selftest_delay(count);
 #endif
-  ata_stats[index].written_sectors += count;
   return ATA_OK;
+}
+
+int ata_write(int index, uint32_t lba, uint32_t count, const void *buf) {
+  const ata_device_t *dev;
+  int result = ata_check(index, lba, count, &dev);
+
+  if (result != ATA_OK) {
+    return result;
+  }
+  if (!ata_writable[index]) {
+    serial_print("[ATA] Refused a write to read-only disk ");
+    serial_print(dev->model);
+    serial_print(" at LBA ");
+    serial_print_dec(lba);
+    serial_print("\n");
+    return ATA_ERR_READ_ONLY;
+  }
+  ata_bus_lock(dev);
+  result = ata_write_locked(dev, lba, count, buf);
+  if (result == ATA_OK) ata_stats[index].written_sectors += count;
+  ata_bus_unlock(dev);
+  return result;
 }

@@ -187,6 +187,11 @@ void cursor_frame_end(void) {
   }
 }
 
+bool cursor_overlaps(rect_t *physical) {
+  rect_t intersection;
+  return rect_intersect(&shown, physical, &intersection);
+}
+
 void cursor_move_on(uint32_t *screen) {
   if (!cursor_ctx)
     return;

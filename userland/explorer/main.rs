@@ -120,6 +120,12 @@ struct Clipboard {
     usb: Option<fs::UsbRef>,
 }
 
+struct CopyProgress {
+    clip: Clipboard,
+    target: Path,
+    attempt: u32,
+}
+
 const USB_DEPTH: usize = 32;
 
 #[derive(Clone, Copy)]
@@ -295,6 +301,7 @@ struct Explorer {
     prompt: Option<NamePrompt>,
     confirm: Option<Confirm>,
     clipboard: Option<Clipboard>,
+    copying: Option<CopyProgress>,
     status: [u8; 96],
     status_len: usize,
     error: bool,
@@ -320,6 +327,7 @@ impl Explorer {
             prompt: None,
             confirm: None,
             clipboard: None,
+            copying: None,
             status: [0; 96],
             status_len: 0,
             error: false,
@@ -637,7 +645,7 @@ impl Explorer {
         len
     }
 
-    fn paste(&mut self, window: &Window) {
+    fn paste(&mut self) {
         if self.usb.is_some() {
             self.set_status(b"", b"USB is read-only. Switch to GemFS to paste", true);
             return;
@@ -653,41 +661,76 @@ impl Explorer {
             self.set_status(b"", b"A folder cannot go into itself", true);
             return;
         }
+        self.start_copy(clip, 0);
+    }
+
+    fn start_copy(&mut self, clip: Clipboard, attempt: u32) {
+        if attempt == COPY_TRIES {
+            self.set_status(b"", b"Too many copies with that name", true);
+            return;
+        }
         let mut name = [0u8; NAME_BYTES];
-        for n in 0..COPY_TRIES {
-            let len = Self::copy_name(clip.path.name(), clip.directory, n, &mut name);
-            let Some(target) = self.path.child(&name[..len]) else {
-                self.set_status(b"", b"Path too long", true);
-                return;
-            };
-            let result = if let Some(reference) = clip.usb {
-                self.set_status(b"Copying from USB: ", &name[..len], false);
-                let _ = view::render(self, window);
-                fs::usb_copy(reference, target.cstr())
-            } else {
-                fs::copy(clip.path.cstr(), target.cstr())
-            };
-            match result {
-                Ok(()) => {
-                    target.log(b"[EXPLORER] Pasted ");
-                    self.set_status(b"Pasted ", &name[..len], false);
-                    self.refresh(window);
-                    return;
-                }
-                Err(err) if err.0 == fs::NAME_IN_USE => continue,
-                Err(err) => {
-                    let message = if clip.usb.is_some() {
-                        debug_write("[EXPLORER] USB copy failed\n");
-                        usb_error(err)
-                    } else {
-                        error_text(err)
-                    };
-                    self.set_status(b"", message, true);
-                    return;
+        let len = Self::copy_name(clip.path.name(), clip.directory, attempt, &mut name);
+        let Some(target) = self.path.child(&name[..len]) else {
+            self.set_status(b"", b"Path too long", true);
+            return;
+        };
+        if fs::copy_start(clip.path.cstr(), clip.usb, target.cstr()).is_err() {
+            self.set_status(b"", b"Copy queue is busy. Try again.", true);
+            return;
+        }
+        self.copying = Some(CopyProgress { clip, target, attempt });
+        let detail: &[u8] = if clip.usb.is_some() { b"Copying from USB. Esc cancels." }
+                            else { b"Copying. Esc cancels." };
+        self.set_status(b"", detail, false);
+        debug_write("[EXPLORER] Copy started\n");
+    }
+
+    fn finish_copy(&mut self, window: &Window) {
+        let result = fs::copy_pending();
+        if matches!(result, Ok(true)) {
+            return;
+        }
+        let Some(copy) = self.copying.take() else { return };
+        match result {
+            Ok(false) => {
+                copy.target.log(b"[EXPLORER] Pasted ");
+                self.set_status(b"Pasted ", copy.target.name(), false);
+                self.refresh(window);
+            }
+            Err(err) if err.0 == fs::NAME_IN_USE => self.start_copy(copy.clip, copy.attempt + 1),
+            Err(err) if err.0 == fs::COPY_CANCELLED => {
+                debug_write("[EXPLORER] Copy cancelled\n");
+                self.set_status(b"", b"Copy cancelled", false);
+                self.refresh(window);
+            }
+            Err(err) => {
+                let message = if copy.clip.usb.is_some() {
+                    debug_write("[EXPLORER] USB copy failed\n");
+                    usb_error(err)
+                } else {
+                    error_text(err)
+                };
+                self.set_status(b"", message, true);
+            }
+            Ok(true) => {}
+        }
+    }
+
+    fn copying_event(&mut self, event: Event) {
+        match event {
+            Event::Key { key: Key::Escape, .. } => {
+                if fs::copy_cancel().is_ok() {
+                    self.set_status(b"", b"Cancelling copy...", false);
                 }
             }
+            Event::Resize { width, height } => {
+                self.width = width;
+                self.height = height;
+                self.dirty = true;
+            }
+            _ => {}
         }
-        self.set_status(b"", b"Too many copies with that name", true);
     }
 
     fn begin_rename(&mut self) {
@@ -992,7 +1035,7 @@ impl Explorer {
             Key::F2 => self.begin_rename(),
             Key::Delete => self.begin_delete(),
             Key::Byte(b'c' | b'C') if control => self.copy_selected(),
-            Key::Byte(b'v' | b'V') if control => self.paste(window),
+            Key::Byte(b'v' | b'V') if control => self.paste(),
             Key::Backspace => self.go_up(window),
             Key::Byte(b'u' | b'U') if control => self.switch_medium(window),
             Key::Byte(b'r' | b'R') if self.usb.is_some() && !control && !alt => {
@@ -1023,7 +1066,7 @@ impl Explorer {
             Event::Menu(NEW_FOLDER) => self.begin_new(NameAction::Create),
             Event::Menu(NEW_TEXT) => self.begin_new(NameAction::CreateText),
             Event::Menu(COPY) => self.copy_selected(),
-            Event::Menu(PASTE) => self.paste(window),
+            Event::Menu(PASTE) => self.paste(),
             Event::Menu(DELETE) => self.begin_delete(),
             #[cfg(gemos_selftest)]
             Event::Menu(u32::MAX) => panic!("Explorer self-test panic"),
@@ -1070,17 +1113,25 @@ fn run() -> Result<()> {
             }
             explorer.dirty = false;
         }
-        // The kernel sends FsChanged after any change to GemFS, so the
-        // Explorer sleeps until something happens.
-        let event = window.wait_event(gemos::WAIT_FOREVER)?;
+        // During a copy don't issue synchronous directory calls. Input
+        // and resize events still arrive, and Esc can request a rollback.
+        let copying = explorer.copying.is_some();
+        let event = window.wait_event(if copying { 100 } else { gemos::WAIT_FOREVER })?;
         if matches!(event, Some(Event::CloseRequested)) {
             return Ok(());
         }
-        if explorer.usb.is_none() && explorer.generation != fs::generation() {
-            explorer.refresh(&window);
-        }
-        if let Some(event) = event {
-            explorer.event(event, &window);
+        if copying {
+            if let Some(event) = event {
+                explorer.copying_event(event);
+            }
+            explorer.finish_copy(&window);
+        } else {
+            if explorer.usb.is_none() && explorer.generation != fs::generation() {
+                explorer.refresh(&window);
+            }
+            if let Some(event) = event {
+                explorer.event(event, &window);
+            }
         }
     }
 }

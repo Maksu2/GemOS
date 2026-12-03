@@ -75,6 +75,7 @@ static rect_t dock_item(int x, rect_t bar, int limit, const window_t *win) {
 
 void dock_render(gfx_context_t *ctx) {
   rect_t bar = dock_area();
+  if (ctx->clip_rect.y + ctx->clip_rect.h <= bar.y * ui_scale) return;
   gfx_fill_rect(ctx, bar.x, bar.y, bar.w, bar.h, UI_BAR);
   gfx_fill_rect(ctx, bar.x, bar.y, bar.w, 1, UI_BAR_BORDER);
   if (dock_item_count == 0) {

@@ -34,6 +34,7 @@
 #include "../apps/paint/paint.h"
 #include "../apps/photos/photos.h"
 #include "../kernel/fs/gemfs.h"
+#include "fs/disk_work.h"
 #include "../kernel/include/boot_layout.h"
 #include "../kernel/font/font_mem.h"
 #include "../kernel/gfx/context.h"
@@ -84,6 +85,7 @@ static int damage_count;
 /* Frames drawn so far, logged at most every 2 s while there are new ones;
  * tools/smoke.py reads the line */
 static uint32_t frames_full;
+static uint32_t bands_cancelled, band_max_ms;
 static uint32_t frames_partial;
 static uint32_t frames_cursor;
 static uint32_t full_ms_total;
@@ -112,7 +114,13 @@ static void frame_stats_log(uint64_t now) {
   serial_print_dec(full_ms_max);
   serial_print(" ms at most; a partial one ");
   serial_print_dec(frames_partial != 0 ? partial_ms_total / frames_partial : 0);
-  serial_print(" ms on average\n");
+  serial_print(" ms on average");
+  serial_print(", longest band=");
+  serial_print_dec(band_max_ms);
+  serial_print(" ms, cancelled frames=");
+  serial_print_dec(bands_cancelled);
+  serial_print("\n");
+  band_max_ms = 0;
 }
 
 void kernel_request_redraw(void) {
@@ -184,6 +192,107 @@ static void present_frame(void *backbuffer, void *vbe_buffer,
   }
 }
 
+/* Draw and copy small horizontal bands. At each boundary the GUI can
+ * service input and give other tasks CPU with all scene state consistent.
+ * Front-page bands become visible immediately; a full BGA frame can
+ * instead complete on its hidden page. No second RAM buffer is needed. */
+#define FRAME_BAND_ROWS 32
+#define FRAME_WORK_MS 4U
+
+typedef struct {
+  rect_t parts[DAMAGE_MAX];
+  int count, part, row;
+  uint32_t work_ms;
+  bool full, hidden;
+} frame_work_t;
+
+static void frame_begin(frame_work_t *frame, bool flip) {
+  frame->part = 0;
+  frame->row = 0;
+  frame->work_ms = 0;
+  frame->full = pending_redraw;
+  frame->hidden = frame->full && flip;
+  if (frame->full) {
+    frame->parts[0] = (rect_t){0, 0, (int)screen_ctx.width, (int)screen_ctx.height};
+    frame->count = 1;
+  } else {
+    frame->count = damage_count;
+    for (int i = 0; i < frame->count; ++i) {
+      frame->parts[i] = (rect_t){damage[i].x * ui_scale, damage[i].y * ui_scale,
+                                damage[i].w * ui_scale, damage[i].h * ui_scale};
+    }
+  }
+  pending_redraw = false;
+  damage_count = 0;
+}
+
+static bool frame_active(const frame_work_t *frame) { return frame->part < frame->count; }
+
+#ifdef GEMOS_SELFTEST
+static enum { PROBE_IDLE, PROBE_ARMED, PROBE_DRAWING, PROBE_CANCEL, PROBE_DONE } frame_probe;
+
+void kernel_selftest_arm_render(void) {
+  frame_probe = PROBE_ARMED;
+  scheduler_wake(TASK_GUI);
+}
+
+bool kernel_selftest_render_cancelled(void) { return frame_probe == PROBE_DONE; }
+#endif
+
+static void frame_step(frame_work_t *frame, uint32_t *front) {
+  uint64_t start = timer_get_ticks();
+  uint32_t elapsed;
+  do {
+    rect_t band = frame->parts[frame->part];
+    band.y += frame->row;
+    band.h -= frame->row;
+    if (band.h > FRAME_BAND_ROWS) band.h = FRAME_BAND_ROWS;
+    uint64_t band_start = timer_get_ticks();
+    uint32_t *target = frame->hidden ? vbe_get_back_page() : front;
+
+    gfx_set_bound(&screen_ctx, &band);
+    render_scene();
+    gfx_set_bound(&screen_ctx, NULL);
+    vbe_put_rect(target, screen_ctx.framebuffer, screen_ctx.pitch,
+                 band.x, band.y, band.w, band.h);
+    if (!frame->full && (cursor_moved || cursor_overlaps(&band))) {
+      cursor_move_on(front);
+      cursor_moved = false;
+    }
+
+    uint32_t band_ms = (uint32_t)(timer_get_ticks() - band_start);
+    if (band_ms > band_max_ms) band_max_ms = band_ms;
+    frame->row += band.h;
+    if (frame->row == frame->parts[frame->part].h) {
+      frame->row = 0;
+      ++frame->part;
+    }
+    elapsed = (uint32_t)(timer_get_ticks() - start);
+#ifdef GEMOS_SELFTEST
+    if (frame_probe == PROBE_DRAWING && frame_active(frame)) {
+      frame_probe = PROBE_CANCEL;
+      kernel_request_redraw();
+      break;
+    }
+#endif
+  } while (frame_active(frame) && elapsed < FRAME_WORK_MS && !event_pending());
+  frame->work_ms += elapsed;
+
+  if (frame_active(frame)) return;
+  if (frame->full) {
+    cursor_move_on(frame->hidden ? vbe_get_back_page() : front);
+    cursor_moved = false;
+    if (frame->hidden) vbe_flip();
+    ++frames_full;
+    if (frames_full == 1) boot_log_finish();
+    full_ms_total += frame->work_ms;
+    if (frame->work_ms > full_ms_max) full_ms_max = frame->work_ms;
+  } else {
+    ++frames_partial;
+    partial_ms_total += frame->work_ms;
+  }
+}
+
 /* Shutdown, from the GUI loop. A file system call in progress finishes and
  * no other starts, the screen says it is safe to turn the computer off,
  * and the machine turns off where it can (drivers/power.c). No process
@@ -212,10 +321,10 @@ static void kernel_shutdown(void *backbuffer, void *vbe_buffer,
  * a redraw request or a process exit wakes it (hlt only runs in the idle
  * task). The check and the block happen with interrupts off so that an
  * event pushed in between is not missed. */
-static void gui_wait(void) {
+static void gui_wait(bool render_pending) {
   uint32_t flags = irq_save();
 
-  if (!event_pending()) {
+  if (!render_pending && !event_pending()) {
     scheduler_block_current(0);
   }
   scheduler_yield();
@@ -407,13 +516,12 @@ void kernel_main(const boot_info_t *loader_info) {
                    screen_height, screen_pitch, 32);
 
   desktop_prepare(screen_width, screen_height);
-  desktop_draw(&screen_ctx);
-  serial_print("[BOOT] Desktop drawn\n");
 
   /* Initialize Scheduler (overrides IDT gate 32 with scheduler_irq0_stub).
    * Must be called before STI (so the new IRQ0 handler is in place when
    * interrupts fire). */
   scheduler_init();
+  disk_work_init();
   syscall_init();
 
   /* Enable Interrupts */
@@ -491,6 +599,7 @@ void kernel_main(const boot_info_t *loader_info) {
   event_t ev;
   uint64_t last_render_tick = 0;
   uint64_t clock_checked_at = 0;
+  frame_work_t frame = {0};
 
   /* Target FPS: 60 -> ~16.6ms per frame */
   /* PIT is 1000Hz, so 16 ticks */
@@ -582,76 +691,43 @@ void kernel_main(const boot_info_t *loader_info) {
       app_manager_damage_changed();
     }
 
-    /* At most one frame per TICKS_PER_FRAME ticks. The request is cleared
-     * before drawing, so a redraw requested while this frame is drawn gets
-     * the next frame instead of being lost. */
-    if ((pending_redraw || damage_count > 0 || cursor_moved) &&
-        now - last_render_tick >= TICKS_PER_FRAME) {
+    uint32_t *front = use_page_flip ? vbe_get_front_page() : vbe_buffer;
+#ifdef GEMOS_SELFTEST
+    if (frame_probe == PROBE_ARMED && !frame_active(&frame) && !pending_redraw) {
+      frame_probe = PROBE_DRAWING;
+      kernel_damage(0, 0, (int)(screen_width / ui_scale), (int)(screen_height / ui_scale));
+    }
+#endif
+    if (frame_active(&frame) && ((!frame.full && pending_redraw) ||
+                                (frame.hidden && (pending_redraw || damage_count)))) {
+      /* A new full draw supersedes old bands. Invalidate a hidden frame
+       * when its snapshot changed, then repaint the live page so ongoing
+       * input cannot continuously restart the hidden frame. */
+      if (frame.hidden) pending_redraw = true;
+      frame_begin(&frame, false);
+      ++bands_cancelled;
+#ifdef GEMOS_SELFTEST
+      if (frame_probe == PROBE_CANCEL) frame_probe = PROBE_DONE;
+#endif
+    } else if (!frame_active(&frame) &&
+               now - last_render_tick >= TICKS_PER_FRAME) {
       last_render_tick = now;
-      cursor_moved = false;
-      if (pending_redraw) {
-        uint32_t ms;
-
-        pending_redraw = false;
-        damage_count = 0;
-
-        /* Render to the heap backbuffer, then copy the finished frame to
-         * VRAM in one burst: direct VRAM rendering is slow because MMIO
-         * writes go through QEMU's hypervisor per pixel. */
-        screen_ctx.framebuffer = (uint32_t *)backbuffer;
-        render_scene();
-
-        cursor_frame_begin();
-        present_frame(backbuffer, vbe_buffer, buffer_size, use_page_flip);
-        cursor_frame_end();
-
-        ms = (uint32_t)(timer_get_ticks() - now);
-        frames_full++;
-        if (frames_full == 1) {
-          boot_log_finish();
-        }
-        full_ms_total += ms;
-        full_ms_max = ms > full_ms_max ? ms : full_ms_max;
-      } else if (damage_count > 0) {
-        /* Only the rectangles reported change: drawn into the backbuffer
-         * and copied to the visible page, then the cursor on top. The
-         * backbuffer still holds the whole frame on the screen. */
-        uint32_t *screen = use_page_flip ? vbe_get_front_page()
-                                         : (uint32_t *)vbe_buffer;
-        rect_t parts[DAMAGE_MAX];
-        int count = damage_count;
-
-        for (int i = 0; i < count; ++i) {
-          parts[i] = (rect_t){damage[i].x * ui_scale, damage[i].y * ui_scale,
-                              damage[i].w * ui_scale, damage[i].h * ui_scale};
-        }
-        damage_count = 0;
-        screen_ctx.framebuffer = (uint32_t *)backbuffer;
-        for (int i = 0; i < count; ++i) {
-          gfx_set_bound(&screen_ctx, &parts[i]);
-          render_scene();
-        }
-        gfx_set_bound(&screen_ctx, NULL);
-        for (int i = 0; i < count; ++i) {
-          vbe_put_rect(screen, (const uint32_t *)backbuffer, screen_ctx.pitch,
-                       parts[i].x, parts[i].y, parts[i].w, parts[i].h);
-        }
-        cursor_move_on(screen);
-        frames_partial++;
-        partial_ms_total += (uint32_t)(timer_get_ticks() - now);
-      } else {
-        /* The backbuffer holds the frame on the screen: only the cursor
-         * changes, on the visible page */
-        cursor_move_on(use_page_flip ? vbe_get_front_page()
-                                     : (uint32_t *)vbe_buffer);
-        frames_cursor++;
+      if (pending_redraw || damage_count) {
+        frame_begin(&frame, use_page_flip);
+      } else if (cursor_moved) {
+        cursor_move_on(front);
+        cursor_moved = false;
+        ++frames_cursor;
       }
+    }
+    if (frame_active(&frame)) {
+      frame_step(&frame, front);
     }
     frame_stats_log(now);
 
 #ifdef GEMOS_SELFTEST
     selftest_gui_iteration();
 #endif
-    gui_wait();
+    gui_wait(frame_active(&frame));
   }
 }

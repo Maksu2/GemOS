@@ -25,9 +25,8 @@
  *     clock, other tasks and the GUI loop go on during one, three
  *     processes use two files at once without seeing half of a write, a
  *     process killed half way through a write ends at the next block and
- *     leaves the file as it was, and the GUI task that needs GemFS then
- *     waits with only the holder running; the Explorer reads its folder
- *     in a different task, so the GUI loop keeps running while it waits;
+ *     leaves the file as it was; the GUI keeps running while a request
+ *     it submitted and the Explorer's folder read wait for GemFS;
  *   - every exception a Ring 3 program can raise ends only that program
  *     (FAULTS.ELF), while two FPUCHECK.ELF copies and this task keep their
  *     own FPU state;
@@ -43,6 +42,7 @@
 #include "app/app_manager.h"
 #include "console.h"
 #include "fs/gemfs.h"
+#include "fs/disk_work.h"
 #include <gemos/paths.h>
 #include "gfx/context.h"
 #include "gfx/font/font.h"
@@ -1208,12 +1208,22 @@ static void selftest_fs_fallback(void) {
 #define EXPLORER_PROBE_FILE "Explorer selftest.txt"
 
 static volatile uint32_t gui_iterations;
-/* A GemFS call the GUI task makes when asked (selftest_gui_iteration) */
-static volatile int gui_probe;  /* 1: asked, 2: done */
-static int gui_probe_holder;    /* the task that should hold GemFS then */
+/* Ask the GUI to queue a disk operation during a long write. */
+static volatile int gui_probe;  /* 1: asked, 2: queued, 3: done */
 static int gui_probe_result;
-static int gui_probe_waited;    /* the holder finished its write meanwhile */
-static uint32_t gui_probe_others; /* tasks other than the holder that ran */
+static int gui_probe_waited;
+static uint32_t gui_probe_iterations;
+static uint32_t gui_probe_before;
+
+static void selftest_gui_disk_read(const void *unused) {
+  (void)unused;
+  gemfs_stat_t stat;
+  uint32_t generation = gemfs_generation();
+  gui_probe_result = gemfs_stat(GEMOS_LONGIO_FILE_A, &stat);
+  gui_probe_waited = gemfs_generation() != generation;
+  gui_probe_iterations = gui_iterations - gui_probe_before;
+  gui_probe = 3;
+}
 
 /* The window is opened and closed on the GUI task, the same way as a
  * user opening Explorer from the Apps menu. */
@@ -1252,28 +1262,18 @@ static void selftest_explorer_iteration(void) {
 }
 
 void selftest_gui_iteration(void) {
-  uint32_t runs[MAX_TASKS];
-  uint32_t generation;
-  gemfs_stat_t stat;
-
   gui_iterations++;
   selftest_explorer_iteration();
-  if (gui_probe != 1) {
-    return;
-  }
-  for (uint32_t i = 0; i < MAX_TASKS; ++i) {
-    runs[i] = scheduler_task_runs(i);
-  }
-  generation = gemfs_generation();
-  gui_probe_result = gemfs_stat(GEMOS_LONGIO_FILE_A, &stat);
-  gui_probe_waited = gemfs_generation() != generation;
-  gui_probe_others = 0;
-  for (uint32_t i = 1; i < MAX_TASKS; ++i) {
-    if ((int)i != gui_probe_holder && scheduler_task_runs(i) != runs[i]) {
-      gui_probe_others++;
+  if (gui_probe == 1) {
+    gui_probe_before = gui_iterations;
+    gui_probe_waited = 0;
+    gui_probe_iterations = 0;
+    gui_probe = 2;
+    if (!disk_work_submit(selftest_gui_disk_read, NULL, 0)) {
+      gui_probe_result = GEMFS_ERR_IO;
+      gui_probe = 3;
     }
   }
-  gui_probe = 2;
 }
 
 static int selftest_spawn_longio(uint32_t test_number, int *task) {
@@ -1473,7 +1473,7 @@ static void selftest_longio_kill(void) {
                  "inode is lost");
 }
 
-/* The GUI task needs GemFS while a process is in the middle of a write */
+/* A request from the GUI waits for GemFS without blocking its loop. */
 static void selftest_longio_gui(void) {
   int busy = selftest_spawn("FPUCHECK.ELF", _binary_fpucheck_elf_start,
                             _binary_fpucheck_elf_end, 1);
@@ -1487,10 +1487,9 @@ static void selftest_longio_gui(void) {
     int pid = selftest_spawn_longio(GEMOS_LONGIO_TIMED, &task);
 
     if (pid >= 0 && selftest_wait_in_kernel(pid, task)) {
-      gui_probe_holder = task;
       gui_probe = 1;
       deadline = timer_get_ticks() + SELFTEST_WAIT_MS;
-      while (gui_probe != 2 && timer_get_ticks() < deadline) {
+      while (gui_probe != 3 && timer_get_ticks() < deadline) {
         selftest_sleep(2);
       }
     }
@@ -1498,23 +1497,21 @@ static void selftest_longio_gui(void) {
       process_kill_pid((uint32_t)pid, -1);
     }
     /* the write can end before the GUI task gets to it: try again */
-    if (gui_probe != 2 || gui_probe_waited) {
+    if (gui_probe != 3 || gui_probe_waited) {
       break;
     }
     gui_probe = 0;
   }
 
-  selftest_begin(gui_probe == 2 && gui_probe_result == GEMFS_OK &&
+  selftest_begin(gui_probe == 3 && gui_probe_result == GEMFS_OK &&
                      gui_probe_waited,
-                 "longio: the GUI task waits for a long write in progress "
-                 "before it uses GemFS (attempt ");
+                 "longio: background request from GUI waits for a long write (attempt ");
   serial_print_dec((uint32_t)(attempt > 3 ? 3 : attempt));
   serial_print(")\n");
-  selftest_begin(gui_probe == 2 && gui_probe_others == 0,
-                 "longio: meanwhile only the task holding GemFS runs, not "
-                 "this one or a busy process (");
-  serial_print_dec(gui_probe_others);
-  serial_print(" others ran)\n");
+  selftest_begin(gui_probe == 3 && gui_probe_iterations > 2,
+                 "longio: GUI loop stays responsive while its request waits (");
+  serial_print_dec(gui_probe_iterations);
+  serial_print(" iterations)\n");
   gui_probe = 0;
   if (busy >= 0) {
     (void)selftest_wait_exit(busy, &exit);
@@ -1606,6 +1603,14 @@ static void selftest_longio(void) {
   selftest_longio_gui();
   selftest_longio_explorer();
   ata_set_selftest_delay(0);
+
+  kernel_selftest_arm_render();
+  uint64_t deadline = timer_get_ticks() + SELFTEST_WAIT_MS;
+  while (!kernel_selftest_render_cancelled() && timer_get_ticks() < deadline) {
+    selftest_sleep(2);
+  }
+  selftest_check(kernel_selftest_render_cancelled(),
+                 "render: full invalidation discards the remaining bands of a partial frame");
   (void)gemfs_delete(GEMOS_LONGIO_DIR);
 }
 

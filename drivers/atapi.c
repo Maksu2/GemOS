@@ -99,6 +99,7 @@ static int wait_idle(const drive_t *d, uint32_t timeout_ms) {
     if ((status & (SR_BSY | SR_DRQ)) == 0) {
       return ATAPI_OK;
     }
+    scheduler_preempt_point();
   } while (pit_stopwatch_ms(&watch) < timeout_ms);
   return ATAPI_ERR_TIMEOUT;
 }
@@ -116,6 +117,7 @@ static int wait_ready(const drive_t *d, uint32_t timeout_ms, uint8_t *status) {
     if ((*status & SR_BSY) == 0) {
       return ATAPI_OK;
     }
+    scheduler_preempt_point();
   } while (pit_stopwatch_ms(&watch) < timeout_ms);
   return ATAPI_ERR_TIMEOUT;
 }
@@ -224,12 +226,14 @@ static int request_sense(const drive_t *d, sense_t *sense) {
  * *sense filled in (key 0xFF when even REQUEST SENSE failed). */
 static int run(const drive_t *d, const uint8_t *command, void *buf,
                uint32_t length, uint32_t *moved, sense_t *sense) {
+  ata_bus_lock(&d->dev);
   int result = packet(d, command, (uint8_t *)buf, length, moved);
 
   if (result == CHECK_CONDITION && request_sense(d, sense) != ATAPI_OK) {
     sense->key = 0xFF;
     sense->asc = 0;
   }
+  ata_bus_unlock(&d->dev);
   return result;
 }
 

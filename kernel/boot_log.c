@@ -1,6 +1,7 @@
 #include "boot_log.h"
 #include "../drivers/serial.h"
 #include "fs/gemfs.h"
+#include "fs/disk_work.h"
 #include <stdbool.h>
 #include <string.h>
 
@@ -24,15 +25,8 @@ void boot_log_putc(char c) {
   bytes[length++] = c;
 }
 
-void boot_log_finish(void) {
-  if (!capturing) {
-    return;
-  }
-  capturing = false;
-  if (overflow) {
-    memcpy(bytes + length, truncated, sizeof(truncated) - 1);
-    length += sizeof(truncated) - 1;
-  }
+static void save_log(const void *unused) {
+  (void)unused;
   uint32_t total, free;
   if (!gemfs_space(&total, &free)) {
     serial_print("[BOOTLOG] No mounted GemFS; skipped\n");
@@ -53,5 +47,17 @@ void boot_log_finish(void) {
     serial_print("[BOOTLOG] Save skipped: ");
     serial_print(gemfs_error(result));
     serial_print("\n");
+  }
+}
+
+void boot_log_finish(void) {
+  if (!capturing) return;
+  capturing = false;
+  if (overflow) {
+    memcpy(bytes + length, truncated, sizeof(truncated) - 1);
+    length += sizeof(truncated) - 1;
+  }
+  if (!disk_work_submit(save_log, NULL, 0)) {
+    serial_print("[BOOTLOG] Background queue unavailable; skipped\n");
   }
 }

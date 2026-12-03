@@ -139,6 +139,7 @@ static void topbar_draw_menu(gfx_context_t *ctx, int x, const char *label,
 }
 
 void topbar_render(gfx_context_t *ctx) {
+  if (ctx->clip_rect.y >= TOPBAR_HEIGHT * ui_scale) return;
   int logical_width = (int)(ctx->width / ui_scale);
 
   gfx_fill_rect(ctx, 0, 0, logical_width, TOPBAR_HEIGHT, UI_BAR);

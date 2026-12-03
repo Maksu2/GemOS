@@ -8,6 +8,7 @@
 #include "../drivers/serial.h"
 #include "fs/crc32.h"
 #include "fs/gemfs.h"
+#include "fs/copy_job.h"
 #include "include/heap.h"
 #include "include/irq.h"
 #include "memory/kstack.h"
@@ -537,6 +538,7 @@ void process_reap_zombies(void) {
       continue;
     }
 
+    copy_job_abandon(process->pid);
     console_destroy_for_pid(process->pid);
     if (process->state == PROC_ZOMBIE) {
       serial_print("[PROC] Reaped PID=");

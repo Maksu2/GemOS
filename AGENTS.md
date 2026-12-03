@@ -111,10 +111,10 @@ Opis stanu na podstawie kodu (listopad 2026). Audyt z września 2026 opisuje wcz
 
 ## Znane problemy
 
-Nie obchodzić ich po cichu; ich naprawa to etap 1.0 w [docs/ROADMAP.md](docs/ROADMAP.md).
+Opis kandydata i checklistę sprzętu zawiera [docs/STABILITY-RC.md](docs/STABILITY-RC.md).
 
-- **Zadanie GUI czeka na koniec operacji GemFS, w której trakcie potrzebuje dysku** (np. start programu w trakcie długiego zapisu). GUI stoi wtedy do jej końca.
-- **Render klatki w task 0 nie jest przerywany:** procesy czekają na koniec iteracji. Pełna klatka (1080p, pod TCG 50–130 ms) zdarza się już rzadko (start, menu z klawiatury), ale częściowa z dużym oknem też trwa pod TCG kilkadziesiąt ms.
+- **Stage 2 na fizycznej Toshibie może się zatrzymać, gdy USB jest wpięte przy starcie.** Podłącz pendrive dopiero na pulpicie. Do ustalenia przyczyny potrzebna jest ostatnia widoczna linia.
+- GemFS wykonuje operacje po kolei. Files może czekać na dane folderu. Pulpit zleca operacje dyskowe ograniczonej kolejce. Podczas kopiowania Files może przyjąć Escape i odrysować okno.
 - **RAM powyżej 2 GB nie jest używany** (mapa 1:1 RAM-u kończy się tam, gdzie zaczyna się przestrzeń programów; maszyny z lat 1995–2002 tyle nie miały).
 
 ## Mapa repo
@@ -165,7 +165,7 @@ docs/       strona GitHub Pages, audyt kodu, GEMFS.md (format GemFS), PACKAGES.m
     - w trakcie zapisu zegar idzie dalej, a inne zadania i pętla GUI dostają CPU,
     - trzy procesy na dwóch plikach naraz nie widzą połowy zapisu,
     - proces zabity w środku zapisu kończy się na następnym bloku, a plik zostaje taki jak był,
-    - zadanie GUI, które bezpośrednio potrzebuje GemFS w trakcie zapisu, czeka do jego końca, a działa wtedy tylko właściciel blokady,
+    - operacja zlecona przez GUI czeka na blokadę GemFS, a pętla GUI w tym czasie pracuje,
     - pętla GUI działa, gdy proces Explorera czeka przy odczycie katalogu na blokadę GemFS. Explorer po zapisie pokazuje aktualny katalog,
     - panika Rust kończy proces Explorera z kodem 101. Pulpit może potem otworzyć i zamknąć świeżą instancję.
 
@@ -194,7 +194,7 @@ docs/       strona GitHub Pages, audyt kodu, GEMFS.md (format GemFS), PACKAGES.m
   - **Kiedy następuje przełączenie zadania:**
     - IRQ0 przerwał Ring 3 (koniec kwantu albo obudzone inne zadanie),
     - zadanie samo oddaje CPU: syscall kończy się `exit`/`yield`/blokadą, fault zabija proces, kod jądra woła `scheduler_yield()` albo `scheduler_yield_to()`,
-    - długa praca w jądrze woła `scheduler_preempt_point()` tam, gdzie nic nie jest w połowie zmiany (GemFS między blokami), a kwant się skończył albo obudzono inne zadanie. Zadanie GUI oddaje CPU tylko między iteracjami pętli (i właścicielowi blokady GemFS).
+    - długa praca w jądrze woła `scheduler_preempt_point()` tam, gdzie nic nie jest w połowie zmiany (GemFS między blokami), a kwant się skończył albo obudzono inne zadanie. Pętla GUI oddaje CPU między iteracjami, w tym pomiędzy porcjami renderowania.
   - **IRQ, które przerwało kod jądra, zawsze do niego wraca** (`isr_handler`, `scheduler_tick`).
   - **Kod jądra wykonuje się po kolei.** Task 0 i syscalle biegną jeden po drugim między punktami oddania CPU i nie potrzebują blokad względem innych zadań. Nie wolno oddawać CPU w środku operacji na współdzielonym stanie. Wyjątkiem jest GemFS: jego długie operacje oddają CPU, więc ma blokadę.
   - **Zabicie procesu, który oddał CPU w jądrze, czeka na koniec syscalla.** Proces może wtedy trzymać GemFS albo być w połowie zmiany: `scheduler_kill_task()` tylko go oznacza i budzi, syscall kończy się najszybciej, jak może, a wyjście z niego robi z procesu zombie.

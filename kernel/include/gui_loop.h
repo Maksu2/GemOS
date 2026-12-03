@@ -16,4 +16,10 @@ void kernel_damage(int x, int y, int w, int h);
 /* The GemOS menu's Shutdown */
 void kernel_request_shutdown(void);
 
+#ifdef GEMOS_SELFTEST
+#include <stdbool.h>
+void kernel_selftest_arm_render(void);
+bool kernel_selftest_render_cancelled(void);
+#endif
+
 #endif /* GUI_LOOP_H */

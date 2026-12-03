@@ -21,6 +21,7 @@
 #include "../fs/fat12.h"
 #include "../fs/iso9660.h"
 #include "../fs/gemfs.h"
+#include "../fs/disk_work.h"
 #include "../gui/topbar/topbar.h"
 #include "../include/boot_layout.h"
 #include "../include/heap.h"
@@ -200,16 +201,19 @@ typedef struct {
 static menu_app_t menu_apps[MAX_MENU_APPS];
 static int menu_app_count;
 
-static void open_menu_app(int slot) {
-  int pid;
-
-  if (slot >= menu_app_count) {
-    return;
-  }
-  pid = process_spawn_user_from_file(menu_apps[slot].path);
+static void start_menu_app(const void *data) {
+  const char *path = data;
+  int pid = process_spawn_user_from_file(path);
   serial_print(pid >= 0 ? "[PKG] Started " : "[PKG] Could not start ");
-  serial_print(menu_apps[slot].path);
+  serial_print(path);
   serial_print("\n");
+}
+
+static void open_menu_app(int slot) {
+  if (slot < menu_app_count) {
+    const char *path = menu_apps[slot].path;
+    (void)disk_work_submit(start_menu_app, path, strlen(path) + 1U);
+  }
 }
 
 /* menu items take a function without arguments: one per slot */

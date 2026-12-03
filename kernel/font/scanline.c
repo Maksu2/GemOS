@@ -190,15 +190,28 @@ void rasterizer_draw_glyph(rasterizer_t *r, tt_glyph_t *glyph, float scale_x,
                        offset_y);
   }
 
-  /* 2. Scanline Sweep */
+  /* Scan only rows that can cross an edge. Use the flattened outline
+   * itself for the bounds, keeping the original subpixel sample positions. */
+  if (!r->edge_count) return;
+  float top = r->edges[0].y0, bottom = top;
+  for (int i = 0; i < r->edge_count; ++i) {
+    const edge_t *edge = &r->edges[i];
+    float low = edge->y0 < edge->y1 ? edge->y0 : edge->y1;
+    float high = edge->y0 > edge->y1 ? edge->y0 : edge->y1;
+    if (low < top) top = low;
+    if (high > bottom) bottom = high;
+  }
+  if (bottom <= 0.0f || top >= (float)r->height) return;
+  int first = top > 0.0f ? (int)(top * V_OVERSAMPLE) : 0;
+  int end = r->height * V_OVERSAMPLE;
+  if (bottom < (float)r->height) {
+    int last = (int)(bottom * V_OVERSAMPLE) + 1;
+    if (last < end) end = last;
+  }
 
   float *intersections = (float *)font_alloc(sizeof(float) * MAX_EDGES);
-  if (!intersections)
-    return;
-
-  int sub_height = r->height * V_OVERSAMPLE;
-
-  for (int sy = 0; sy < sub_height; sy++) {
+  if (!intersections) return;
+  for (int sy = first; sy < end; sy++) {
     float y_scan = (float)sy / V_OVERSAMPLE + (0.5f / V_OVERSAMPLE);
     int int_count = 0;
 

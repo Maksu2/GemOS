@@ -81,6 +81,8 @@ bool tt_load(tt_font_t *font, uint8_t *data, size_t size) {
 
   /* Parse HEAD */
   font->units_per_em = read_u16(font, font->head_offset + 18);
+  font->y_min = read_i16(font, font->head_offset + 38);
+  font->y_max = read_i16(font, font->head_offset + 42);
   font->index_to_loc_format = read_i16(font, font->head_offset + 50);
 
   /* Parse MAXP */

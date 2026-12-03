@@ -11,10 +11,8 @@
  *
  * Commands are SCSI packets: TEST UNIT READY and REQUEST SENSE to wait
  * for a disc, READ CAPACITY, READ(10) in 2048-byte sectors, START STOP
- * UNIT to eject. Every wait polls the drive with a time limit; between
- * commands the CPU goes to other tasks (scheduler_preempt_point), never in
- * the middle of one, so a hard disk on the same channel is never sent a
- * command while the CD drive is busy.
+ * UNIT to eject. Every wait is bounded. A shared per-channel lock keeps
+ * ATA commands off the bus while this driver waits for an ATAPI packet.
  *
  * Only process context (a syscall) may use it, one caller at a time:
  *

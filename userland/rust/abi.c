@@ -218,6 +218,14 @@ int32_t gemos_rust_usb_directory(const gemos_usb_ref_t *ref, uint32_t first,
                         (uintptr_t)directory);
 }
 
+int32_t gemos_rust_copy_start(const void *source, const char *target, uint32_t usb) {
+  return gemos_syscall3(SYS_copy_start, (uintptr_t)source, (uintptr_t)target, usb);
+}
+
+int32_t gemos_rust_copy_poll(void) { return gemos_syscall0(SYS_copy_poll); }
+
+int32_t gemos_rust_copy_cancel(void) { return gemos_syscall0(SYS_copy_cancel); }
+
 int32_t gemos_rust_usb_copy(const gemos_usb_ref_t *ref, const char *target) {
   return gemos_syscall2(SYS_usb_copy, (uintptr_t)ref, (uintptr_t)target);
 }

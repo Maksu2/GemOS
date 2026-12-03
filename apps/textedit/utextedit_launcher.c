@@ -4,6 +4,8 @@
 #include "../../kernel/app/app_manager.h"
 #include "../../kernel/gfx/icons.h"
 #include "../../kernel/process.h"
+#include "../../kernel/fs/disk_work.h"
+#include <string.h>
 
 static app_t utextedit_launcher_app;
 
@@ -26,11 +28,16 @@ int utextedit_launcher_spawn(const char *path) {
   return pid;
 }
 
-static void utextedit_launcher_open(void) { utextedit_launcher_spawn(NULL); }
+static void launch(const void *data) {
+  const char *path = data;
+  utextedit_launcher_spawn(path[0] ? path : NULL);
+}
 
 static void utextedit_launcher_open_file(const char *path) {
-  utextedit_launcher_spawn(path);
+  (void)disk_work_submit(launch, path, strlen(path) + 1U);
 }
+
+static void utextedit_launcher_open(void) { utextedit_launcher_open_file(""); }
 
 static void utextedit_launcher_init(void) {
   utextedit_launcher_app.name = "Text Editor";

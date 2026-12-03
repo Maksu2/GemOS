@@ -13,6 +13,7 @@
  * the lock keeps other tasks out while a call is not done.
  */
 #include "gemfs.h"
+#include "copy_job.h"
 
 #include "../../drivers/ata.h"
 #include "../../drivers/serial.h"
@@ -152,7 +153,7 @@ static int fs_lock(void) {
   uint32_t me = scheduler_current_task();
 
   while (lock_owner >= 0) {
-    if (scheduler_kill_pending()) {
+    if (scheduler_kill_pending() || copy_job_cancelled()) {
       lock_waiters &= ~(1U << me);
       return GEMFS_ERR_STOPPED;
     }
@@ -2774,7 +2775,7 @@ static int copy_source(void *ctx, uint32_t offset, void *dst, uint32_t len) {
   uint32_t block;
 
   (void)ctx;
-  if (scheduler_kill_pending() ||
+  if (scheduler_kill_pending() || copy_job_cancelled() ||
       inode_map_with(&copy_map, &copy_inode, offset / GEMFS_BLOCK_SIZE,
                      &block) != GEMFS_OK ||
       block_read(block, dst) != GEMFS_OK) {
@@ -2824,6 +2825,7 @@ static int copy_tree(uint32_t number, const char *dst) {
     uint32_t length = stack[level].length;
     size_t name_length;
 
+    if (copy_job_cancelled()) return GEMFS_ERR_STOPPED;
     result = dir_entry_at(stack[level].inode, stack[level].next++, &entry);
     if (result == 1) {
       depth--;
@@ -2916,8 +2918,10 @@ static int copy_user_path(const char *src, const char *dst) {
   if (result != GEMFS_OK) {
     return result;
   }
+  if (copy_job_cancelled()) return GEMFS_ERR_STOPPED;
   result = inode.type == GEMFS_TYPE_DIR ? copy_tree(number, dst)
                                         : copy_file(number, dst);
+  if (result == GEMFS_OK && copy_job_cancelled()) result = GEMFS_ERR_STOPPED;
   if (result != GEMFS_OK) {
     /* a copy is all or nothing: what was made goes */
     map_forget(&map);
@@ -2951,7 +2955,9 @@ static int import_tree_locked(const char *path, gemfs_import_next_t next,
   int wrote_root = 0;
   for (;;) {
     gemfs_import_entry_t item;
+    if (copy_job_cancelled()) { result = GEMFS_ERR_STOPPED; break; }
     result = next(ctx, &item);
+    if (copy_job_cancelled()) { result = GEMFS_ERR_STOPPED; break; }
     if (result == 1) return wrote_root ? GEMFS_OK : GEMFS_ERR_SOURCE;
     if (result != GEMFS_OK) break;
     if (scheduler_kill_pending()) { result = GEMFS_ERR_STOPPED; break; }

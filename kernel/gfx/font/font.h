@@ -11,6 +11,8 @@
 
 void font_load_ttf(uint8_t *data, size_t size);
 
+bool font_line_visible(const gfx_context_t *ctx, int y, int size_px);
+
 void font_draw_text(gfx_context_t *ctx, int x, int y, const char *text,
                     int size_px, uint32_t color);
 

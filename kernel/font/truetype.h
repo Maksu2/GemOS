@@ -130,6 +130,7 @@ typedef struct {
   /* Cached Head values */
   uint16_t units_per_em;
   int16_t index_to_loc_format;
+  int16_t y_min, y_max;
 
   /* Cached Hhea values */
   int16_t ascender;

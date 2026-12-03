@@ -16,6 +16,7 @@
 #include "../drivers/pit.h"
 #include "../drivers/serial.h"
 #include "fs/gemfs.h"
+#include "fs/copy_job.h"
 #include "fs/usb_files.h"
 #include "include/heap.h"
 #include "pkg/package.h"
@@ -692,6 +693,28 @@ static int syscall_entry_copy(uintptr_t source_ptr, uintptr_t target_ptr) {
   return result == GEMFS_OK ? GEMOS_OK : directory_error(result);
 }
 
+static int syscall_copy_start(uintptr_t source_ptr, uintptr_t target_ptr, uint32_t usb) {
+  char source[GEMFS_PATH_MAX];
+  char target[GEMFS_PATH_MAX];
+  gemos_usb_ref_t ref;
+  if (usb > 1) return GEMOS_ERR_INVAL;
+  int result = (int)copy_user_path(target, target_ptr);
+  if (result != GEMOS_OK) return result;
+  if (usb) {
+    if (!copy_from_user(&ref, (const void *)source_ptr, sizeof(ref))) return GEMOS_ERR_FAULT;
+    return copy_job_start(NULL, &ref, target);
+  }
+  result = (int)copy_user_path(source, source_ptr);
+  return result == GEMOS_OK ? copy_job_start(source, NULL, target) : result;
+}
+
+static int syscall_copy_poll(void) {
+  int result, gemfs_status;
+  int progress = copy_job_poll(&result, &gemfs_status);
+  if (progress != GEMOS_OK) return progress;
+  return result != GEMOS_OK && gemfs_status ? directory_error(result) : result;
+}
+
 static int syscall_entry_rename(uintptr_t path_ptr, uintptr_t name_ptr) {
   char path[GEMFS_PATH_MAX];
   char name[GEMFS_PATH_MAX];
@@ -941,6 +964,15 @@ void syscall_interrupt_handler(registers_t *regs) {
     break;
   case SYS_usb_copy:
     regs->eax = (uint32_t)syscall_usb_copy((const void *)regs->ebx, regs->ecx);
+    break;
+  case SYS_copy_start:
+    regs->eax = syscall_copy_start(regs->ebx, regs->ecx, regs->edx);
+    break;
+  case SYS_copy_poll:
+    regs->eax = syscall_copy_poll();
+    break;
+  case SYS_copy_cancel:
+    regs->eax = copy_job_cancel();
     break;
   case SYS_wallpaper:
     regs->eax = (uint32_t)syscall_wallpaper((const void *)regs->ebx);
