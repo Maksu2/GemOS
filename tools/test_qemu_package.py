@@ -9,6 +9,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import traceback
 import zipfile
@@ -42,9 +43,7 @@ def monitor_wrapper(directory):
         wrapper = directory / "qemu-monitor.cmd"
         wrapper.write_bytes(
             b'@echo off\r\n'
-            b'start "" /b /wait "%GEMOS_TEST_QEMU%" %* -display none '
-            b'-monitor "tcp:127.0.0.1:%GEMOS_TEST_PORT%,server=off" '
-            b'-serial "file:%GEMOS_TEST_SERIAL%"\r\n'
+            b'"%GEMOS_TEST_PYTHON%" "%GEMOS_TEST_SCRIPT%" --stdio-bridge %*\r\n'
             b'exit /b %ERRORLEVEL%\r\n')
     else:
         wrapper = directory / "qemu-monitor.sh"
@@ -55,6 +54,60 @@ def monitor_wrapper(directory):
             '-serial "file:$GEMOS_TEST_SERIAL"\n', encoding="ascii")
         wrapper.chmod(0o755)
     return wrapper
+
+
+def stdio_bridge(qemu_args):
+    """Relay the Windows QEMU monitor over pipes owned by the test."""
+    qemu = os.environ["GEMOS_TEST_QEMU"]
+    address = ("127.0.0.1", int(os.environ["GEMOS_TEST_PORT"]))
+    command = [qemu, *qemu_args, "-display", "none", "-monitor", "stdio",
+               "-serial", f"file:{os.environ['GEMOS_TEST_SERIAL']}"]
+    print(f"Starting QEMU monitor over stdio: {subprocess.list2cmdline(command)}",
+          file=sys.stderr, flush=True)
+    # Leave QEMU stderr on the launcher log. Only HMP data travels on stdout.
+    with socket.create_connection(address, timeout=10) as peer, subprocess.Popen(
+        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+    ) as process:
+        peer.settimeout(None)
+        monitor_closed = threading.Event()
+
+        def forward_replies():
+            try:
+                while reply := process.stdout.read1(4096):
+                    peer.sendall(reply)
+            except OSError:
+                pass  # The parent already closed its end of the monitor.
+            finally:
+                monitor_closed.set()
+                try:
+                    peer.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+        replies = threading.Thread(target=forward_replies)
+        replies.start()
+        try:
+            while request := peer.recv(4096):
+                process.stdin.write(request)
+                process.stdin.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # The monitor can close during a guest shutdown.
+        except OSError:
+            if not monitor_closed.is_set():
+                raise
+        finally:
+            try:
+                process.stdin.close()
+            except BrokenPipeError:
+                pass
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+            replies.join(timeout=5)
+    return process.returncode
 
 
 class PackageMonitor(smoke.Monitor):
@@ -127,6 +180,8 @@ def boot_package(launcher, environment, output, disk, create_folder):
             run.pointer = smoke.Pointer(run.monitor)
             if not run.boot() or "[GemFS] Mounted GemFS" not in run.log_text():
                 raise smoke.SmokeError("GemOS did not reach the desktop with the packaged disk")
+            if not run.desktop():
+                raise smoke.SmokeError("the packaged desktop was not ready for menu input")
             if create_folder:
                 explorer = run.open_explorer()
                 run.explorer_new_folder(explorer)
@@ -167,6 +222,14 @@ def main():
                  if name and (path := shutil.which(name))), None)
     if qemu is None:
         parser.error("install QEMU or set QEMU to the x86 emulator's path")
+    if os.name == "nt":
+        version = subprocess.run([qemu, "--version"], stdin=subprocess.DEVNULL,
+                                 capture_output=True, text=True, timeout=15,
+                                 creationflags=subprocess.CREATE_NO_WINDOW)
+        print(f"Windows QEMU: {qemu}\n{version.stdout.strip()}", flush=True)
+        if version.returncode:
+            raise smoke.SmokeError(f"QEMU --version returned {version.returncode}: "
+                                   f"{version.stderr.strip()}")
 
     with tempfile.TemporaryDirectory(prefix="gemos-package-test-") as temporary:
         directory = Path(temporary)
@@ -174,7 +237,8 @@ def main():
         disk = data_directory / "gemos.img"
         launcher = unpack_launcher(args.packages, directory)
         env = dict(os.environ, QEMU=str(monitor_wrapper(directory)),
-                   GEMOS_TEST_QEMU=qemu, GEMOS_QEMU_DIR=str(data_directory))
+                   GEMOS_TEST_QEMU=qemu, GEMOS_QEMU_DIR=str(data_directory),
+                   GEMOS_TEST_PYTHON=sys.executable, GEMOS_TEST_SCRIPT=str(Path(__file__).resolve()))
         boot_package(launcher, env, args.out / "first", disk, create_folder=True)
         saved = smoke.gemfs_content(disk)
         boot = smoke.boot_area(disk)
@@ -186,6 +250,8 @@ def main():
 
 if __name__ == "__main__":
     try:
+        if sys.argv[1:2] == ["--stdio-bridge"]:
+            sys.exit(stdio_bridge(sys.argv[2:]))
         main()
     except (OSError, smoke.SmokeError) as error:
         traceback.print_exception(error)
