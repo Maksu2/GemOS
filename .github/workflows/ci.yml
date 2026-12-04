@@ -226,7 +226,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          choco install qemu --yes --no-progress
+          # 2026.12.2 hangs on this runner even for qemu-system-i386 --version.
+          # 2026.8.11 completed the same Windows package smoke on this runner.
+          choco install qemu --version=2026.8.11 --yes --no-progress
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           (Join-Path $env:ProgramFiles 'qemu') >> $env:GITHUB_PATH
 
