@@ -1,8 +1,10 @@
 #include "user_draw.h"
+#include "wm/wm.h"
 #include "../gfx/font/font.h"
 #include "../gfx/icons.h"
 #include "../gfx/primitives.h"
 #include "../ui/theme.h"
+#include "../ui/round.h"
 
 const icon_t *user_draw_icon(uint32_t id) {
   switch (id) {
@@ -35,7 +37,11 @@ bool user_draw_valid(const gemos_draw_command_t *commands, uint32_t count) {
     switch (cmd->kind) {
     case GEMOS_DRAW_FILL:
     case GEMOS_DRAW_FRAME:
+    case GEMOS_DRAW_CHROME:
       if (!cmd->w || !cmd->h) return false;
+      break;
+    case GEMOS_DRAW_ROUND:
+      if (!cmd->w || !cmd->h || cmd->value < 1 || cmd->value > 19) return false;
       break;
     case GEMOS_DRAW_TEXT:
       if (!cmd->w || cmd->value < 10 || cmd->value > 24 ||
@@ -66,8 +72,15 @@ void user_draw_render(window_t *win, const gemos_draw_command_t *commands,
     case GEMOS_DRAW_FILL:
       gfx_fill_rect(ctx, x, y, cmd->w, cmd->h, cmd->color);
       break;
+    case GEMOS_DRAW_CHROME:
+      gfx_fill_rect(ctx, x, y, cmd->w, cmd->h,
+                    win == wm_get_focused_window() ? UI_CHROME : UI_CHROME_OFF);
+      break;
     case GEMOS_DRAW_FRAME:
       gfx_draw_rect(ctx, x, y, cmd->w, cmd->h, cmd->color);
+      break;
+    case GEMOS_DRAW_ROUND:
+      ui_round_fill(ctx, (rect_t){x, y, cmd->w, cmd->h}, (int)cmd->value, cmd->color);
       break;
     case GEMOS_DRAW_TEXT:
       font_draw_text_fit(ctx, x, y, cmd->text, (int)cmd->value, cmd->color, cmd->w);

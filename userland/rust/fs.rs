@@ -28,17 +28,44 @@ impl DirectoryEntry {
     }
 }
 
+pub const MEDIA_GEMFS: u32 = 1;
+pub const MEDIA_USB: u32 = 2;
+pub const MEDIA_CD: u32 = 4;
+pub const OPEN_PAINT: u32 = 1;
+pub const OPEN_WALLPAPER: u32 = 2;
+pub const OPEN_VERSIONS: u32 = 3;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DirectoryInfo {
+    pub size: u32,
+    flags: u32,
+}
+
+impl DirectoryInfo {
+    const EMPTY: Self = Self { size: 0, flags: 0 };
+
+    pub fn known(&self) -> bool { self.flags & 0x8000_0000 == 0 }
+    pub fn system(&self) -> bool { self.flags & 1 != 0 }
+}
+
 #[repr(C)]
 pub struct DirectoryPage {
     pub total: u32,
     pub generation: u32,
     count: u32,
     entries: [DirectoryEntry; PAGE_ENTRIES],
+    info: [DirectoryInfo; PAGE_ENTRIES],
 }
 
 impl DirectoryPage {
     pub const fn new() -> Self {
-        Self { total: 0, generation: 0, count: 0, entries: [DirectoryEntry::EMPTY; PAGE_ENTRIES] }
+        Self { total: 0, generation: 0, count: 0, entries: [DirectoryEntry::EMPTY; PAGE_ENTRIES],
+               info: [DirectoryInfo::EMPTY; PAGE_ENTRIES] }
+    }
+
+    pub fn info(&self, index: usize) -> Option<DirectoryInfo> {
+        self.entries().get(index).map(|_| self.info[index])
     }
 
     pub fn entries(&self) -> &[DirectoryEntry] {
@@ -54,6 +81,8 @@ unsafe extern "C" {
     fn gemos_rust_entry_delete(path: *const c_char) -> i32;
     fn gemos_rust_entry_copy(source: *const c_char, target: *const c_char) -> i32;
     fn gemos_rust_fs_generation() -> u32;
+    fn gemos_rust_open_as(path: *const c_char, action: u32) -> i32;
+    fn gemos_rust_files_media() -> u32;
     fn gemos_rust_home() -> *const c_char;
 }
 
@@ -88,6 +117,14 @@ pub fn copy(source: &CStr, target: &CStr) -> Result<()> {
 
 pub fn open(path: &CStr) -> Result<()> {
     syscall_result(unsafe { gemos_rust_open_path(path.as_ptr()) }).map(|_| ())
+}
+
+pub fn open_as(path: &CStr, action: u32) -> Result<()> {
+    syscall_result(unsafe { gemos_rust_open_as(path.as_ptr(), action) }).map(|_| ())
+}
+
+pub fn media() -> u32 {
+    unsafe { gemos_rust_files_media() }
 }
 
 pub fn generation() -> u32 {

@@ -89,7 +89,8 @@ static int find(uint32_t directory, uint32_t key, fat_entry_t *found) {
 }
 
 int usb_files_directory(const gemos_usb_ref_t *ref, uint32_t first,
-                        gemos_directory_page_t *page, uint32_t *directory) {
+                        gemos_directory_page_t *page, uint32_t *directory,
+                        gemos_directory_info_t *details) {
   if (!ref->media && (ref->directory || ref->entry)) return GEMOS_ERR_INVAL;
   int result = open_stick(ref->media);
   if (result != GEMOS_OK) return result;
@@ -108,6 +109,7 @@ int usb_files_directory(const gemos_usb_ref_t *ref, uint32_t first,
     page->generation = fat_identity();
     while ((result = fat_dir_next(&iter, &item)) == FAT_OK) {
       if (page->total++ < first || page->count == GEMOS_DIRECTORY_PAGE) continue;
+      if (details) details[page->count].size = item.directory ? 0 : item.file.size;
       gemos_directory_entry_t *entry = &page->entries[page->count++];
       entry->inode = token(&item);
       entry->type = item.directory ? GEMOS_DIRECTORY : GEMOS_FILE;

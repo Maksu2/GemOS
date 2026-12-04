@@ -178,6 +178,18 @@ impl Frame {
         }
     }
 
+    pub fn round(&mut self, rect: Rect, radius: u32, color: u32) {
+        if rect.w > 0 && rect.h > 0 {
+            self.push(5, rect, color, radius, b"");
+        }
+    }
+
+    pub fn chrome(&mut self, rect: Rect) {
+        if rect.w > 0 && rect.h > 0 {
+            self.push(6, rect, 0, 0, b"");
+        }
+    }
+
     pub fn outline(&mut self, rect: Rect, color: u32) {
         if rect.w > 0 && rect.h > 0 {
             self.push(2, rect, color, 0, b"");

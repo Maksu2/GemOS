@@ -3005,7 +3005,8 @@ int gemfs_import_tree(const char *path, gemfs_import_next_t next,
   return result;
 }
 
-static int list_path(const char *path, gemfs_list_fn_t fn, void *ctx) {
+static int list_path(const char *path, gemfs_list_fn_t fn, void *ctx,
+                     uint32_t first, gemos_directory_info_t *details) {
   gemfs_inode_t dir;
   uint32_t number;
   uint32_t blocks;
@@ -3037,6 +3038,7 @@ static int list_path(const char *path, gemfs_list_fn_t fn, void *ctx) {
     if (result != GEMFS_OK) {
       return result;
     }
+    uint32_t info_lba = UINT32_MAX;
     for (uint32_t slot = 0; slot < ENTRIES_PER_BLOCK; ++slot) {
       const gemfs_dirent_t *entry =
           (const gemfs_dirent_t *)(dir_buf + slot * ENTRY_SIZE);
@@ -3049,9 +3051,25 @@ static int list_path(const char *path, gemfs_list_fn_t fn, void *ctx) {
       info.type = entry->type;
       memcpy(info.name, entry->name, GEMFS_NAME_MAX);
       info.name[GEMFS_NAME_MAX] = '\0';
-      if (fn != NULL) {
-        fn(ctx, &info);
+      if (details && (uint32_t)count >= first &&
+          (uint32_t)count - first < GEMOS_DIRECTORY_PAGE) {
+        gemfs_inode_t child;
+        gemos_directory_info_t *out = &details[(uint32_t)count - first];
+        out->flags = GEMOS_ENTRY_INFO_UNKNOWN;
+        if (inode_ok(entry->inode)) {
+          uint32_t lba = inode_lba(entry->inode);
+          if (info_lba != lba) {
+            info_lba = dev_read(lba, 1, sector_buf) == GEMFS_OK ? lba : UINT32_MAX;
+            fs_pause();
+          }
+          if (info_lba == lba) {
+            memcpy(&child, sector_buf + (entry->inode % INODES_PER_SECTOR) * INODE_SIZE, INODE_SIZE);
+            out->size = child.type == GEMFS_TYPE_FILE ? child.size : 0;
+            out->flags = (child.flags & GEMFS_FLAG_SYSTEM) ? GEMOS_FILE_SYSTEM : 0;
+          }
+        }
       }
+      if (fn != NULL) fn(ctx, &info);
       count++;
     }
     fs_pause();
@@ -3059,18 +3077,24 @@ static int list_path(const char *path, gemfs_list_fn_t fn, void *ctx) {
   return count;
 }
 
-int gemfs_list(const char *path, gemfs_list_fn_t fn, void *ctx,
-               uint32_t *listed_generation) {
+int gemfs_list_sized(const char *path, gemfs_list_fn_t fn, void *ctx,
+                     uint32_t *listed_generation, uint32_t first,
+                     gemos_directory_info_t *details) {
   int result = fs_lock();
 
   if (result == GEMFS_OK) {
-    result = list_path(path, fn, ctx);
+    result = list_path(path, fn, ctx, first, details);
     if (listed_generation != NULL) {
       *listed_generation = generation;
     }
     fs_unlock();
   }
   return result;
+}
+
+int gemfs_list(const char *path, gemfs_list_fn_t fn, void *ctx,
+               uint32_t *listed_generation) {
+  return gemfs_list_sized(path, fn, ctx, listed_generation, 0, NULL);
 }
 
 int gemfs_usage(gemfs_usage_t *usage) {

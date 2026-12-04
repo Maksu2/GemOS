@@ -1,8 +1,11 @@
 #include "syscall.h"
 #include "gui/topbar/topbar.h"
+#include "../drivers/usb.h"
+#include "../drivers/atapi.h"
 #include "gui/wallpaper.h"
 
 #include "console.h"
+#include "app/app_manager.h"
 #include "fpu.h"
 #include "gdt.h"
 #include "idt.h"
@@ -613,29 +616,31 @@ static void directory_entry(void *ctx, const gemfs_entry_t *entry) {
   }
 }
 
-static int syscall_directory_read(uintptr_t path_ptr, uint32_t first, void *out) {
+static int syscall_directory_read(uintptr_t path_ptr, uint32_t first, void *out, bool sized) {
   char path[GEMFS_PATH_MAX];
   int result = (int)copy_user_path(path, path_ptr);
   if (result != GEMOS_OK) return result;
 
   /* Per-call storage: the process may sleep while GemFS is busy. */
-  gemos_directory_page_t page = {0};
-  directory_read_t read = {first, &page};
-  result = gemfs_list(path, directory_entry, &read, &page.generation);
+  gemos_sized_directory_page_t page = {0};
+  directory_read_t read = {first, &page.page};
+  result = gemfs_list_sized(path, directory_entry, &read, &page.page.generation,
+                            first, sized ? page.info : NULL);
   if (result < 0) return directory_error(result);
-  page.total = (uint32_t)result;
-  return copy_to_user(out, &page, sizeof(page)) ? GEMOS_OK : GEMOS_ERR_FAULT;
+  page.page.total = (uint32_t)result;
+  return copy_to_user(out, &page, sized ? sizeof(page) : sizeof(page.page)) ?
+         GEMOS_OK : GEMOS_ERR_FAULT;
 }
 
 static int syscall_usb_directory(const void *request, uint32_t first,
-                                 void *out, uint32_t *dir_out) {
+                                 void *out, uint32_t *dir_out, bool sized) {
   gemos_usb_ref_t ref;
   if (!copy_from_user(&ref, request, sizeof(ref))) return GEMOS_ERR_FAULT;
-  gemos_directory_page_t page = {0};
+  gemos_sized_directory_page_t page = {0};
   uint32_t directory;
-  int result = usb_files_directory(&ref, first, &page, &directory);
+  int result = usb_files_directory(&ref, first, &page.page, &directory, sized ? page.info : NULL);
   if (result != GEMOS_OK) return result;
-  return copy_to_user(out, &page, sizeof(page)) &&
+  return copy_to_user(out, &page, sized ? sizeof(page) : sizeof(page.page)) &&
          copy_to_user(dir_out, &directory, sizeof(directory)) ? GEMOS_OK : GEMOS_ERR_FAULT;
 }
 
@@ -841,6 +846,26 @@ int gui_open_path(const char *path) {
   return GEMOS_OK;
 }
 
+static int syscall_open_path_as(uintptr_t path_ptr, uint32_t action) {
+  if (action == GEMOS_OPEN_CD_VERSIONS) {
+    if (!atapi_drive_count()) return GEMOS_ERR_NOENT;
+    app_open("Version Manager");
+    return GEMOS_OK;
+  }
+  char path[GEMFS_PATH_MAX];
+  int result = (int)copy_user_path(path, path_ptr);
+  if (result != GEMOS_OK) return result;
+  if (!(path_ends_in(path, ".bmp") || path_ends_in(path, ".png") ||
+        path_ends_in(path, ".jpg") || path_ends_in(path, ".jpeg"))) return GEMOS_ERR_INVAL;
+  if (action == GEMOS_OPEN_PAINT) {
+    if (paint_launch(path) < 0) return GEMOS_ERR_BUSY;
+    shell_note_recent(path);
+    return GEMOS_OK;
+  }
+  if (action == GEMOS_OPEN_WALLPAPER) return photos_set_wallpaper(path) >= 0 ? GEMOS_OK : GEMOS_ERR_BUSY;
+  return GEMOS_ERR_INVAL;
+}
+
 static int syscall_open_path(uintptr_t path_ptr) {
   char path[GEMFS_PATH_MAX];
   int result = (int)copy_user_path(path, path_ptr);
@@ -917,7 +942,9 @@ void syscall_interrupt_handler(registers_t *regs) {
     regs->eax = syscall_text_width((const char *)regs->ebx, regs->ecx);
     break;
   case SYS_directory_read:
-    regs->eax = syscall_directory_read(regs->ebx, regs->ecx, (void *)regs->edx);
+  case SYS_directory_read_sized:
+    regs->eax = syscall_directory_read(regs->ebx, regs->ecx, (void *)regs->edx,
+                                      regs->eax == SYS_directory_read_sized);
     break;
   case SYS_directory_create:
     regs->eax = syscall_directory_create(regs->ebx);
@@ -964,8 +991,9 @@ void syscall_interrupt_handler(registers_t *regs) {
                                       (uintptr_t)regs->edx, regs->esi);
     break;
   case SYS_usb_directory:
+  case SYS_usb_directory_sized:
     regs->eax = (uint32_t)syscall_usb_directory((const void *)regs->ebx, regs->ecx,
-                                                (void *)regs->edx, (void *)regs->esi);
+                           (void *)regs->edx, (void *)regs->esi, regs->eax == SYS_usb_directory_sized);
     break;
   case SYS_usb_copy:
     regs->eax = (uint32_t)syscall_usb_copy((const void *)regs->ebx, regs->ecx);
@@ -991,6 +1019,14 @@ void syscall_interrupt_handler(registers_t *regs) {
     break;
   case SYS_canvas_text:
     regs->eax = (uint32_t)syscall_canvas_text((const void *)regs->ebx);
+    break;
+  case SYS_files_media:
+    regs->eax = (gemfs_available() ? GEMOS_MEDIA_GEMFS : 0) |
+                (usb_port_attached() ? GEMOS_MEDIA_USB : 0) |
+                (atapi_drive_count() ? GEMOS_MEDIA_CD : 0);
+    break;
+  case SYS_open_path_as:
+    regs->eax = syscall_open_path_as(regs->ebx, regs->ecx);
     break;
   case SYS_file_info:
     regs->eax = syscall_file_info((uintptr_t)regs->ebx, (uintptr_t)regs->ecx);

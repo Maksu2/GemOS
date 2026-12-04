@@ -16,6 +16,8 @@ int photos_launch(const char *path) { return launch("PHOTOS.ELF", path); }
 
 int photos_restore_wallpaper(const char *path) { return launch(GEMOS_WALLPAPER_WORKER, path); }
 
+int photos_set_wallpaper(const char *path) { return launch(GEMOS_WALLPAPER_SETTER, path); }
+
 static void photos_open(void) { (void)photos_launch(NULL); }
 
 void photos_init(void) {

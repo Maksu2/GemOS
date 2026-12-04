@@ -8,8 +8,8 @@ use gemos::window::{Event, Frame, Icon, Key, MenuItem, Pointer, Window};
 use gemos::{Error, Result, debug_write};
 use view::Layout;
 
-const FIRST_WIDTH: i32 = 518;
-const FIRST_HEIGHT: i32 = 372;
+const FIRST_WIDTH: i32 = 540;
+const FIRST_HEIGHT: i32 = 420;
 const PAGE_STEP: u32 = 16;
 const OPEN: u32 = 1;
 const RENAME: u32 = 2;
@@ -18,6 +18,9 @@ const COPY: u32 = 4;
 const PASTE: u32 = 5;
 const DELETE: u32 = 6;
 const NEW_TEXT: u32 = 7;
+const OPEN_PAINT: u32 = 8;
+const SET_WALLPAPER: u32 = 9;
+const BACK_LIMIT: usize = 12;
 const COPY_TRIES: u32 = 10;
 
 #[derive(Clone, Copy)]
@@ -287,6 +290,9 @@ fn suffix(name: &[u8], extension: &[u8]) -> bool {
 
 struct Explorer {
     path: Path,
+    back: [Path; BACK_LIMIT],
+    back_len: usize,
+    media: u32,
     usb: Option<UsbView>,
     page: DirectoryPage,
     base: u32,
@@ -313,6 +319,9 @@ impl Explorer {
     const fn new() -> Self {
         Self {
             path: Path::ROOT,
+            back: [Path::ROOT; BACK_LIMIT],
+            back_len: 0,
+            media: 0,
             usb: None,
             page: DirectoryPage::new(),
             base: 0,
@@ -407,6 +416,35 @@ impl Explorer {
         Ok(())
     }
 
+    fn visit(&mut self, path: Path, window: &Window) {
+        if self.usb.is_none() && self.path.cstr() != path.cstr() {
+            if self.back_len == BACK_LIMIT {
+                self.back.copy_within(1.., 0);
+                self.back_len -= 1;
+            }
+            self.back[self.back_len] = self.path;
+            self.back_len += 1;
+        }
+        self.navigate(path, window);
+    }
+
+    fn go_back(&mut self, window: &Window) {
+        if self.usb.is_some() {
+            self.go_up(window);
+        } else if self.back_len > 0 {
+            self.back_len -= 1;
+            self.navigate(self.back[self.back_len], window);
+        }
+    }
+
+    fn refresh_media(&mut self) {
+        let media = fs::media();
+        if self.media != media {
+            self.media = media;
+            self.dirty = true;
+        }
+    }
+
     fn navigate(&mut self, path: Path, window: &Window) {
         self.usb = None;
         self.path = path;
@@ -481,7 +519,7 @@ impl Explorer {
                 self.refresh(window);
             }
         } else if self.path.len > 1 {
-            self.navigate(self.path.parent(), window);
+            self.visit(self.path.parent(), window);
         }
     }
 
@@ -846,7 +884,7 @@ impl Explorer {
         };
         self.last_click = None;
         match Kind::of(&entry) {
-            Kind::Directory => self.navigate(path, window),
+            Kind::Directory => self.visit(path, window),
             Kind::RichText => {
                 self.selected = None;
                 match fs::open(path.cstr()) {
@@ -864,6 +902,18 @@ impl Explorer {
             Kind::File => self.set_status(b"No program opens ", entry.name(), true),
         }
         self.dirty = true;
+    }
+
+    fn open_image_as(&mut self, action: u32) {
+        if self.usb.is_some() { return; }
+        let Some((entry, path)) = self.selected_entry() else { return; };
+        if !matches!(Kind::of(&entry), Kind::Bitmap | Kind::Photo) { return; }
+        match fs::open_as(path.cstr(), action) {
+            Ok(()) if action == fs::OPEN_WALLPAPER =>
+                self.set_status(b"Preparing wallpaper: ", entry.name(), false),
+            Ok(()) => {}
+            Err(err) => self.set_status(b"", error_text(err), true),
+        }
     }
 
     fn right_press(&mut self, point: Pointer, window: &Window) {
@@ -893,12 +943,22 @@ impl Explorer {
             } else if self.home_entry(&entry) {
                 let _ = window.menu(point.x, point.y, &[open, copy]);
             } else {
-                match Kind::of(&entry) {
-                    // programs stay as they are (the kernel refuses changes)
-                    Kind::Program => { let _ = window.menu(point.x, point.y, &[open]); }
-                    Kind::File => { let _ = window.menu(point.x, point.y, &[rename, copy, delete]); }
-                    _ => { let _ = window.menu(point.x, point.y, &[open, rename, copy, delete]); }
+                let kind = Kind::of(&entry);
+                let mut items = [open; 6];
+                let mut count = usize::from(!matches!(kind, Kind::File));
+                if matches!(kind, Kind::Bitmap | Kind::Photo) {
+                    items[count] = MenuItem::new(OPEN_PAINT, b"Open with Paint");
+                    items[count + 1] = MenuItem::new(SET_WALLPAPER, b"Set as wallpaper");
+                    count += 2;
                 }
+                let writable = !matches!(kind, Kind::Program) &&
+                    index.checked_sub(self.base).and_then(|i| self.page.info(i as usize))
+                        .is_some_and(|info| info.known() && !info.system());
+                if writable {
+                    items[count..count + 3].copy_from_slice(&[rename, copy, delete]);
+                    count += 3;
+                }
+                let _ = window.menu(point.x, point.y, &items[..count]);
             }
         } else if self.usb.is_none() && (index >= self.total() || row >= layout.rows) {
             self.selected = None;
@@ -947,10 +1007,23 @@ impl Explorer {
         }
         self.status_len = 0;
         self.dirty = true;
-        if layout.up.contains(point.x, point.y) {
+        if layout.back.contains(point.x, point.y) {
+            self.go_back(window);
+        } else if layout.up.contains(point.x, point.y) {
             self.go_up(window);
-        } else if layout.medium.contains(point.x, point.y) {
+        } else if layout.new_folder.contains(point.x, point.y) && self.usb.is_none() {
+            self.begin_new(NameAction::Create);
+        } else if layout.home.contains(point.x, point.y) && self.media & fs::MEDIA_GEMFS != 0 {
+            self.visit(Path::home(), window);
+        } else if layout.system.contains(point.x, point.y) && self.media & fs::MEDIA_GEMFS != 0 {
+            self.visit(Path::ROOT, window);
+        } else if layout.usb.contains(point.x, point.y) &&
+                  self.media & fs::MEDIA_USB != 0 && self.usb.is_none() {
             self.switch_medium(window);
+        } else if layout.cd(self.media).contains(point.x, point.y) && self.media & fs::MEDIA_CD != 0 {
+            if let Err(err) = fs::open_as(c"", fs::OPEN_VERSIONS) {
+                self.set_status(b"", error_text(err), true);
+            }
         } else if layout.last_top > 0 && layout.track.contains(point.x, point.y) {
             let thumb = layout.thumb(self.first, self.total());
             if thumb.contains(point.x, point.y) {
@@ -1037,6 +1110,7 @@ impl Explorer {
             Key::Byte(b'c' | b'C') if control => self.copy_selected(),
             Key::Byte(b'v' | b'V') if control => self.paste(),
             Key::Backspace => self.go_up(window),
+            Key::Left if alt => self.go_back(window),
             Key::Byte(b'u' | b'U') if control => self.switch_medium(window),
             Key::Byte(b'r' | b'R') if self.usb.is_some() && !control && !alt => {
                 self.usb = Some(UsbView::new());
@@ -1062,6 +1136,8 @@ impl Explorer {
                 self.dirty = true;
             }
             Event::Menu(OPEN) => self.open_selected(window),
+            Event::Menu(OPEN_PAINT) => self.open_image_as(fs::OPEN_PAINT),
+            Event::Menu(SET_WALLPAPER) => self.open_image_as(fs::OPEN_WALLPAPER),
             Event::Menu(RENAME) => self.begin_rename(),
             Event::Menu(NEW_FOLDER) => self.begin_new(NameAction::Create),
             Event::Menu(NEW_TEXT) => self.begin_new(NameAction::CreateText),
@@ -1103,6 +1179,7 @@ fn run() -> Result<()> {
     let window = Window::open(c"Files", FIRST_WIDTH as u32, FIRST_HEIGHT as u32, Icon::Folder)?;
     // GemOS starts one thread in the process. Only this event loop uses the state.
     let explorer = unsafe { &mut *(&raw mut EXPLORER) };
+    explorer.refresh_media();
     explorer.navigate(Path::home(), &window);
     loop {
         if explorer.dirty {
@@ -1116,7 +1193,7 @@ fn run() -> Result<()> {
         // During a copy don't issue synchronous directory calls. Input
         // and resize events still arrive, and Esc can request a rollback.
         let copying = explorer.copying.is_some();
-        let event = window.wait_event(if copying { 100 } else { gemos::WAIT_FOREVER })?;
+        let event = window.wait_event(if copying { 100 } else { 750 })?;
         if matches!(event, Some(Event::CloseRequested)) {
             return Ok(());
         }
@@ -1126,6 +1203,7 @@ fn run() -> Result<()> {
             }
             explorer.finish_copy(&window);
         } else {
+            if event.is_none() { explorer.refresh_media(); }
             if explorer.usb.is_none() && explorer.generation != fs::generation() {
                 explorer.refresh(&window);
             }

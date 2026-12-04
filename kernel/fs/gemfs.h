@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <gemos/fs_abi.h>
 
 /*
  * GemFS v3 (docs/GEMFS.md): files and directories on a whole ATA disk.
@@ -187,6 +188,12 @@ int gemfs_import_tree(const char *path, gemfs_import_next_t next,
  * If requested, capture the generation while still holding the lock. */
 int gemfs_list(const char *path, gemfs_list_fn_t fn, void *ctx,
                uint32_t *listed_generation);
+
+/* Read the size and protection bits only for the requested page. The
+ * listing and metadata are collected under the same GemFS lock. */
+int gemfs_list_sized(const char *path, gemfs_list_fn_t fn, void *ctx,
+                     uint32_t *generation, uint32_t first,
+                     gemos_directory_info_t *info);
 
 int gemfs_usage(gemfs_usage_t *usage);
 

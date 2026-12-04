@@ -60,6 +60,10 @@ enum {
   SYS_copy_start = 39,
   SYS_copy_poll = 40,
   SYS_copy_cancel = 41,
+  SYS_directory_read_sized = 42,
+  SYS_usb_directory_sized = 43,
+  SYS_files_media = 44,
+  SYS_open_path_as = 45,
 };
 
 /* timeout_ms for SYS_console_wait_event: no timeout */

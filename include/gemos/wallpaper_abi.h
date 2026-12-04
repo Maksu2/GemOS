@@ -7,6 +7,7 @@
  * keeping a copy. path names the source image on GemFS for the next boot. */
 #define GEMOS_WALLPAPER_MAX_WIDTH 640U
 #define GEMOS_WALLPAPER_MAX_HEIGHT 480U
+#define GEMOS_WALLPAPER_SETTER "SETWALL.ELF"
 #define GEMOS_WALLPAPER_WORKER "WALLPAPER.ELF"
 
 typedef struct {

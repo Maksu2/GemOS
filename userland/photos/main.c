@@ -144,16 +144,14 @@ static void wallpaper_button(void) {
   chrome();
 }
 
-static int restore_wallpaper(const char *path) {
+static int apply_wallpaper(const char *path, bool restore) {
   gemos_surface_t image;
   int result = gemos_image_open(path, GEMOS_CANVAS_MAX_WIDTH, GEMOS_CANVAS_MAX_HEIGHT, &image);
   if (result == GEMOS_OK) {
-    result = set_wallpaper(path, &image, true);
+    result = set_wallpaper(path, &image, restore);
     free(image.pixels);
   }
-  if (result != GEMOS_OK) {
-    report("[WALLPAPER] Saved image unavailable; using current background\n");
-  }
+  if (result != GEMOS_OK) report("[WALLPAPER] Image unavailable; using current background\n");
   return result == GEMOS_OK ? 0 : 1;
 }
 
@@ -307,7 +305,10 @@ static void key(uint32_t key, uint32_t modifiers) {
 
 int main(int argc, char **argv) {
   if (argc > 1 && !strcmp(argv[0], GEMOS_WALLPAPER_WORKER)) {
-    return restore_wallpaper(argv[1]);
+    return apply_wallpaper(argv[1], true);
+  }
+  if (argc > 1 && !strcmp(argv[0], GEMOS_WALLPAPER_SETTER)) {
+    return apply_wallpaper(argv[1], false);
   }
   viewer.screen = (gemos_surface_t){malloc((size_t)WIDTH * HEIGHT * 4), WIDTH, HEIGHT, WIDTH};
   if (!viewer.screen.pixels) return 1;

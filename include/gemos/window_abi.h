@@ -29,6 +29,8 @@ enum {
   GEMOS_DRAW_FRAME = 2,
   GEMOS_DRAW_TEXT = 3,
   GEMOS_DRAW_ICON = 4,
+  GEMOS_DRAW_ROUND = 5,
+  GEMOS_DRAW_CHROME = 6,
 };
 
 enum {

@@ -138,8 +138,8 @@ int32_t gemos_rust_text_width(const char *text, uint32_t size) {
 }
 
 int32_t gemos_rust_directory_read(const char *path, uint32_t first,
-                                  gemos_directory_page_t *page) {
-  return gemos_syscall3(SYS_directory_read, (uintptr_t)path, first, (uintptr_t)page);
+                                  gemos_sized_directory_page_t *page) {
+  return gemos_syscall3(SYS_directory_read_sized, (uintptr_t)path, first, (uintptr_t)page);
 }
 
 int32_t gemos_rust_directory_create(const char *path) {
@@ -213,8 +213,8 @@ int bcmp(const void *left, const void *right, size_t length) {
 }
 
 int32_t gemos_rust_usb_directory(const gemos_usb_ref_t *ref, uint32_t first,
-                                 gemos_directory_page_t *page, uint32_t *directory) {
-  return gemos_syscall4(SYS_usb_directory, (uintptr_t)ref, first, (uintptr_t)page,
+                                 gemos_sized_directory_page_t *page, uint32_t *directory) {
+  return gemos_syscall4(SYS_usb_directory_sized, (uintptr_t)ref, first, (uintptr_t)page,
                         (uintptr_t)directory);
 }
 
@@ -228,4 +228,12 @@ int32_t gemos_rust_copy_cancel(void) { return gemos_syscall0(SYS_copy_cancel); }
 
 int32_t gemos_rust_usb_copy(const gemos_usb_ref_t *ref, const char *target) {
   return gemos_syscall2(SYS_usb_copy, (uintptr_t)ref, (uintptr_t)target);
+}
+
+int32_t gemos_rust_open_as(const char *path, uint32_t action) {
+  return gemos_syscall2(SYS_open_path_as, (uintptr_t)path, action);
+}
+
+uint32_t gemos_rust_files_media(void) {
+  return gemos_syscall0(SYS_files_media);
 }

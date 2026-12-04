@@ -22,6 +22,25 @@ typedef struct {
   gemos_directory_entry_t entries[GEMOS_DIRECTORY_PAGE];
 } gemos_directory_page_t;
 
+/* 1.1 directory entry metadata. The original page prefix remains valid. */
+typedef struct {
+  uint32_t size;
+  uint32_t flags;
+} gemos_directory_info_t;
+
+typedef struct {
+  gemos_directory_page_t page;
+  gemos_directory_info_t info[GEMOS_DIRECTORY_PAGE];
+} gemos_sized_directory_page_t;
+
+#define GEMOS_ENTRY_INFO_UNKNOWN 0x80000000U
+#define GEMOS_MEDIA_GEMFS 1U
+#define GEMOS_MEDIA_USB 2U
+#define GEMOS_MEDIA_CD 4U
+#define GEMOS_OPEN_PAINT 1U
+#define GEMOS_OPEN_WALLPAPER 2U
+#define GEMOS_OPEN_CD_VERSIONS 3U
+
 /*
  * Files of any size (GemFS: up to 2 GB less 4 KB), a part at a time:
  *
