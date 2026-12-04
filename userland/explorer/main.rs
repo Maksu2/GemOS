@@ -160,7 +160,8 @@ impl UsbView {
 
 struct NamePrompt {
     action: NameAction,
-    name: [u8; NAME_BYTES + 1],
+    // Room to show the first character over the filesystem's byte limit.
+    name: [u8; NAME_BYTES + 4],
     len: usize,
     caret: usize,
     selected: bool,
@@ -190,7 +191,7 @@ fn previous_name_byte(bytes: &[u8], end: usize) -> usize {
 
 impl NamePrompt {
     fn new(action: NameAction, initial: &[u8]) -> Self {
-        let mut name = [0; NAME_BYTES + 1];
+        let mut name = [0; NAME_BYTES + 4];
         name[..initial.len()].copy_from_slice(initial);
         Self {
             action, name, len: initial.len(), caret: 0,
@@ -210,7 +211,9 @@ impl NamePrompt {
 
     fn replace(&mut self, start: usize, end: usize, text: &[u8]) {
         let new_len = self.len - (end - start) + text.len();
-        if new_len >= NAME_BYTES { return; }
+        // The field retains a whole overflowing character so submitting it
+        // reports the length error instead of using a different name.
+        if new_len >= self.name.len() { return; }
         self.name.copy_within(end..self.len, start + text.len());
         self.name[start..start + text.len()].copy_from_slice(text);
         self.len = new_len;

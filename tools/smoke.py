@@ -2437,8 +2437,9 @@ class Smoke:
                 self.monitor.cmd("sendkey %s 50" % name)
                 time.sleep(0.13)
             else:
-                self.monitor.cmd("sendkey %s" % name)
-                time.sleep(0.03)
+                # Release the key before sending the next one, including repeats.
+                self.monitor.cmd("sendkey %s 20" % name)
+                time.sleep(0.055)
 
     def start_editor(self, start, what):
         """Start UTEXTEDIT.ELF with start() (a click somewhere); its PID and
@@ -2902,11 +2903,19 @@ class Smoke:
         self.explorer_name_screen(window, "edit-invalid", "editing clears the error")
         self.monitor.cmd("sendkey ret")
         self.explorer_name_screen(window, "invalid-name", "a slash is rejected", error=True)
+        disk = self.disks["data"]
+        before = gemfs_content(disk)
         self.monitor.cmd("sendkey ctrl-a")
         self.type_text("w" * 56)
         self.explorer_name_screen(window, "edit-long", "the long name can be edited")
         self.monitor.cmd("sendkey ret")
         self.explorer_name_screen(window, "long-name", "56 letters are rejected", error=True)
+        self.monitor.cmd("sendkey ctrl-a")
+        self.type_text("w" * 54 + "ą\n")
+        self.explorer_name_screen(window, "long-utf8-name", "56 UTF-8 bytes are rejected",
+                                  error=True)
+        self.check(gemfs_content(disk) == before,
+                   "disk: rejecting oversized folder names leaves all entries untouched")
         self.monitor.cmd("sendkey ctrl-a")
         self.type_text("Work")
         self.explorer_name_screen(window, "edit-taken", "the same field accepts a correction")
@@ -2942,6 +2951,20 @@ class Smoke:
         self.type_text("taken.txt\n")
         self.explorer_name_screen(window, "rename-collision", "a rename cannot replace another file",
                                   error=True)
+        before = gemfs_content(disk)
+        self.monitor.cmd("sendkey ctrl-a")
+        self.type_text("w" * 50 + "ą.txt\n")
+        self.explorer_name_screen(window, "long-rename", "a 56-byte rename is rejected", error=True)
+        self.check(gemfs_content(disk) == before,
+                   "disk: a rejected rename preserves all names and file contents")
+        self.monitor.cmd("sendkey ctrl-a")
+        longest = "w" * 49 + "ą.txt"
+        self.type_text(longest + "\n")
+        self.explorer_name_screen(window, "longest-name", "a 55-byte rename is saved", editing=False)
+        result = mkgemfs("cat", disk, RENAME_DIR + "/" + longest)
+        self.check(result.returncode == 0 and result.stdout == RENAME_FILES["draft.txt"],
+                   "disk: the exact 55-byte name opens the original file")
+        self.explorer_context_action(explorer_entry(window, 0), 4, 1, "context-long-name")
         self.monitor.cmd("sendkey ctrl-a")
         self.type_text("xinal notes.txt")
         self.monitor.cmd("sendkey home")

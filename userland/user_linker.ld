@@ -23,6 +23,12 @@ SECTIONS
     {
         *(.text)
         *(.text.*)
+    } :text
+
+    /* Keep constants in the same load segment, with no instruction flag.
+     * Tools such as check-i586 must disassemble code only. */
+    .rodata :
+    {
         *(.rodata)
         *(.rodata.*)
     } :text
