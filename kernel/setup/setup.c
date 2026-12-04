@@ -67,7 +67,7 @@ void setup_init(void) {
     return;
   }
   app_register(&setup);
-  topbar_add_system_item("Install GemOS", setup_action);
+  shell_add_system_item("Install GemOS", setup_action);
   serial_print(boot_info.boot_cd
                    ? "[SETUP] Started from the install CD: setup mode, no "
                      "disk mounted\n"

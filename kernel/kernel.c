@@ -58,6 +58,7 @@
 #include "../kernel/ui/cursor.h"
 #include "../kernel/ui/dock/dock.h"
 #include "../kernel/ui/menu.h"
+#include "ui/round.h"
 #include "../kernel/ui/ui_scale.h"
 
 extern uintptr_t __kernel_end;
@@ -167,17 +168,18 @@ void kernel_damage(int x, int y, int w, int h) {
 /* The whole scene into screen_ctx (the backbuffer), inside its bound */
 static void render_scene(void) {
   desktop_draw(&screen_ctx);
-  dock_render(&screen_ctx);
   wm_render_all();
-  topbar_render(&screen_ctx);
+  dock_render(&screen_ctx);
+  shell_render(&screen_ctx);
   menu_render(&screen_ctx);
 }
 
 /* Set by the GemOS menu's Shutdown, which runs in the GUI task: the loop
  * acts on it after the events it is handling. */
-static bool shutdown_requested;
+static bool shutdown_requested, restart_requested;
 
 void kernel_request_shutdown(void) { shutdown_requested = true; }
+void kernel_request_restart(void) { restart_requested = shutdown_requested = true; }
 
 /* The finished frame from the backbuffer to the screen */
 static void present_frame(void *backbuffer, void *vbe_buffer,
@@ -304,8 +306,9 @@ static void kernel_shutdown(void *backbuffer, void *vbe_buffer,
   int width = (int)(screen_ctx.width / ui_scale);
   int height = (int)(screen_ctx.height / ui_scale);
 
-  serial_print("[POWER] Shutdown requested\n");
+  serial_print(restart_requested ? "[POWER] Restart requested\n" : "[POWER] Shutdown requested\n");
   gemfs_shutdown();
+  if (restart_requested) power_restart();
 
   screen_ctx.framebuffer = (uint32_t *)backbuffer;
   gfx_reset_clip(&screen_ctx);
@@ -545,7 +548,8 @@ void kernel_main(const boot_info_t *loader_info) {
 
   /* Initialize Subsystems */
   wm_init(&screen_ctx);
-  topbar_init();
+  ui_round_init();
+  shell_init();
   dock_init();
   app_manager_init();
   console_init();
@@ -619,14 +623,13 @@ void kernel_main(const boot_info_t *loader_info) {
 
         if (wm_grabs_pointer()) {
           wm_handle_event(&ev); /* a window dragged or resized, also over the dock */
-        } else if (menu_handle_event(&ev)) {
+        } else if (shell_event(&ev) || menu_handle_event(&ev) || dock_handle_event(&ev)) {
           over_menu = true;
-        } else if (dock_handle_event(&ev)) {
-          pending_redraw = true;
         } else {
           wm_handle_event(&ev);
         }
         /* over a window edge the cursor shows which way it resizes */
+        wm_update_hover(over_menu ? -1 : ev.data.mouse.x, over_menu ? -1 : ev.data.mouse.y);
         cursor_set_shape(over_menu ? CURSOR_ARROW
                                    : wm_pointer_shape(ev.data.mouse.x,
                                                       ev.data.mouse.y));
@@ -638,7 +641,7 @@ void kernel_main(const boot_info_t *loader_info) {
               ev.data.mouse.button == MOUSE_BUTTON_RIGHT &&
               !(ev.data.mouse.buttons & MOUSE_BUTTON_LEFT)) {
             menu_hide();
-            wm_handle_event(&ev);
+            if (!shell_event(&ev)) wm_handle_event(&ev);
           }
           continue;
         }
@@ -655,20 +658,15 @@ void kernel_main(const boot_info_t *loader_info) {
         /* Topbar clicks can switch an open menu in one action. What a
          * click changes reports its own rectangles: the window stack
          * (wm.c), the dock, the topbar, menus and the apps. */
-        if (!topbar_handle_event(&ev) && !menu_handle_event(&ev) &&
+        if (!shell_event(&ev) && !menu_handle_event(&ev) &&
             !dock_handle_event(&ev) && ev.type == EVENT_MOUSE_CLICK) {
           wm_handle_event(&ev);
         }
       } else if (ev.type == EVENT_KEY_PRESS) {
-        /* Menu Key Handling (ESC). Other keys go to the focused window's
-         * app, which reports what it changes itself. */
-        if (menu_handle_event(&ev)) {
-          pending_redraw = true;
-        } else {
+        if (!shell_event(&ev) && !menu_handle_event(&ev) && !dock_handle_event(&ev))
           wm_handle_event(&ev);
-        }
       } else if (ev.type == EVENT_KEY_RELEASE) {
-        wm_handle_event(&ev);
+        if (!shell_event(&ev)) wm_handle_event(&ev);
       } else if (ev.type == EVENT_REDRAW_REQUEST) {
         pending_redraw = true;
       }
@@ -685,9 +683,7 @@ void kernel_main(const boot_info_t *loader_info) {
     uint64_t now = timer_get_ticks();
     if (now - clock_checked_at >= 1000) {
       clock_checked_at = now;
-      if (topbar_clock_changed()) {
-        kernel_damage(0, 0, (int)(screen_width / ui_scale), TOPBAR_HEIGHT);
-      }
+      shell_tick();
       app_manager_damage_changed();
     }
 

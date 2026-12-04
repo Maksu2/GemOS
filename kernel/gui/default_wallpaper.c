@@ -1,48 +1,36 @@
 #include "default_wallpaper.h"
 #include "../../drivers/serial.h"
+#include "../ui/theme.h"
+#include "../ui/dock/dock.h"
+#include "../ui/ui_scale.h"
 
-/* A faceted crystal on a navy sky. Coordinates are relative to the centre
- * of an 800x600 reference screen. A common scale keeps the silhouette
- * intact on widescreen displays. Edge intersections and sky colors are
- * calculated once; drawing a dirty region only fills its horizontal spans. */
+/* Flat facets from the launcher mockup. Cache their spans once per mode. */
 typedef struct { int x, y; } point_t;
 typedef struct { point_t vertices[3]; uint32_t color; } facet_t;
 typedef struct { uint16_t from, to; } span_t;
 
-#define TOP {0, -142}
-#define SHOULDER_L {-99, -46}
-#define SHOULDER_R {99, -46}
-#define CROWN {0, -65}
-#define CENTRE {0, 29}
-#define BASE_L {-76, 79}
-#define BASE_R {76, 79}
-#define BOTTOM {0, 147}
+#define TOP_L {-175, -256}
+#define TOP_R {175, -256}
+#define SHOULDER_L {-275, -144}
+#define SHOULDER_R {275, -144}
+#define INSIDE_L {-113, -144}
+#define INSIDE_R {113, -144}
+#define BOTTOM {0, 194}
 
+/* Coordinates are twice the reference CSS pixels relative to centre. */
 static const facet_t crystal[] = {
-    {{TOP, SHOULDER_L, CROWN}, 0x3a566f},
-    {{TOP, CROWN, SHOULDER_R}, 0x2b4059},
-    {{SHOULDER_L, CROWN, CENTRE}, 0x45647b},
-    {{CROWN, SHOULDER_R, CENTRE}, 0x365068},
-    {{SHOULDER_L, CENTRE, BASE_L}, 0x2d485f},
-    {{CENTRE, SHOULDER_R, BASE_R}, 0x22394f},
-    {{BASE_L, CENTRE, BOTTOM}, 0x314e64},
-    {{CENTRE, BASE_R, BOTTOM}, 0x20364e},
+    {{TOP_L, TOP_R, INSIDE_R}, 0x3B536B},
+    {{TOP_L, INSIDE_R, INSIDE_L}, 0x3B536B},
+    {{SHOULDER_L, TOP_L, INSIDE_L}, 0x32475C},
+    {{TOP_R, SHOULDER_R, INSIDE_R}, 0x2D4055},
+    {{SHOULDER_L, INSIDE_L, BOTTOM}, 0x2B3D51},
+    {{INSIDE_L, INSIDE_R, BOTTOM}, 0x384F67},
+    {{INSIDE_R, SHOULDER_R, BOTTOM}, 0x283A4C},
 };
 
 #define FACETS (sizeof(crystal) / sizeof(crystal[0]))
-static uint32_t sky[DESKTOP_MAX_HEIGHT];
 static span_t spans[DESKTOP_MAX_HEIGHT][FACETS];
 static int crystal_top, crystal_bottom;
-
-static uint32_t blend(uint32_t a, uint32_t b, unsigned n, unsigned d) {
-  uint32_t color = 0;
-  for (unsigned shift = 0; shift < 24; shift += 8) {
-    unsigned x = (a >> shift) & 255U;
-    unsigned y = (b >> shift) & 255U;
-    color |= ((x * (d - n) + y * n) / d) << shift;
-  }
-  return color;
-}
 
 static span_t intersect_triangle(const point_t *v, int line) {
   int x[2], count = 0;
@@ -60,24 +48,26 @@ static span_t intersect_triangle(const point_t *v, int line) {
   if (count != 2) {
     return (span_t){0, 0};
   }
+  if (x[0] < 0) x[0] = 0;
+  if (x[1] < 0) x[1] = 0;
   return x[0] < x[1] ? (span_t){x[0], x[1]} : (span_t){x[1], x[0]};
 }
 
 void default_wallpaper_prepare(unsigned width, unsigned height) {
-  unsigned mid = height / 2;
-  for (unsigned y = 0; y < height; ++y) {
-    sky[y] = y < mid ? blend(0x121b2d, 0x1d2945, y, mid)
-                     : blend(0x1d2945, 0x111a2b, y - mid, height - mid);
-  }
-  int scale = (int)(width < height ? width : height);
-  int cx = (int)width / 2, cy = (int)height * 51 / 100;
-  crystal_top = cy - 142 * scale / 600;
-  crystal_bottom = cy + 147 * scale / 600;
+  int work_height = (int)height - DOCK_HEIGHT * ui_scale;
+  int sx = (int)width * 1024 / 800;
+  int sy = work_height * 1024 / 556;
+  int scale = sx > sy ? sx : sy;
+  int cx = (int)width / 2, cy = work_height / 2;
+  crystal_top = cy - 256 * scale / 2048;
+  crystal_bottom = cy + 194 * scale / 2048;
+  if (crystal_top < 0) crystal_top = 0;
+  if (crystal_bottom > (int)height) crystal_bottom = (int)height;
   for (unsigned i = 0; i < FACETS; ++i) {
     point_t v[3];
     for (unsigned j = 0; j < 3; ++j) {
       point_t ref = crystal[i].vertices[j];
-      v[j] = (point_t){cx + ref.x * scale / 600, cy + ref.y * scale / 600};
+      v[j] = (point_t){cx + ref.x * scale / 2048, cy + ref.y * scale / 2048};
     }
     for (int y = crystal_top; y < crystal_bottom; ++y) {
       spans[y][i] = intersect_triangle(v, y);
@@ -97,7 +87,7 @@ void default_wallpaper_draw(gfx_context_t *ctx) {
   int right = r.x + r.w;
   uint32_t *line = ctx->framebuffer + (unsigned)r.y * (ctx->pitch / 4U);
   for (int y = r.y; y < r.y + r.h; ++y) {
-    fill(line, r.x, right, sky[y]);
+    fill(line, r.x, right, UI_DESKTOP);
     if (y >= crystal_top && y < crystal_bottom) {
       for (unsigned i = 0; i < FACETS; ++i) {
         const span_t span = spans[y][i];

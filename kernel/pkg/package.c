@@ -248,13 +248,13 @@ static void menu_put_app(const gpk_header_t *h) {
       return;
     }
     app = &menu_apps[menu_app_count];
-    app->menu_item = topbar_add_app(h->title, open_app[menu_app_count]);
+    app->menu_item = shell_add_app(h->name, h->title, open_app[menu_app_count]);
     if (app->menu_item < 0) {
       return;
     }
     ++menu_app_count;
   } else {
-    topbar_rename_app(app->menu_item, h->title);
+    shell_rename_app(app->menu_item, h->title);
   }
   copy_field(app->name, sizeof(app->name), h->name);
   strcpy(app->path, APPS_DIR "/");

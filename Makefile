@@ -133,7 +133,7 @@ KERNEL_C_SOURCES := kernel/kernel.c kernel/boot_log.c kernel/console.c kernel/gd
                     kernel/gfx/icons.c \
                     kernel/gfx/font/font.c \
                     kernel/gui/desktop.c kernel/gui/default_wallpaper.c kernel/gui/wallpaper.c kernel/gui/user_draw.c kernel/gui/window/window.c \
-                    kernel/gui/wm/wm.c kernel/gui/topbar/topbar.c \
+                    kernel/gui/wm/wm.c kernel/gui/topbar/topbar.c kernel/ui/round.c \
                     kernel/ui/ui_scale.c kernel/ui/menu.c kernel/ui/dock/dock.c \
                     kernel/ui/cursor.c kernel/ui/focus.c kernel/ui/textcon.c \
                     kernel/app/app_manager.c kernel/fs/disk_work.c kernel/fs/copy_job.c apps/testapp/testapp.c \

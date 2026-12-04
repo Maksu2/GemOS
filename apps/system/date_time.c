@@ -50,7 +50,7 @@ static void save(void) {
     serial_print("[RTC] Rejected invalid date/time\n");
     break;
   }
-  topbar_damage();
+  shell_tick();
 }
 
 static void handle(window_t *w, event_t *event) {

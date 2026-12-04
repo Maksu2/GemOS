@@ -580,6 +580,18 @@ finished:
   return result;
 }
 
+int usb_port_attached(void) {
+  for (unsigned i = 0; i < sizeof(hosts) / sizeof(hosts[0]); ++i) {
+    if (!(present & (1U << i))) continue;
+    const host_t *controller = &hosts[i];
+    int ports = controller->ports();
+    for (int port = 0; port < ports; ++port) {
+      if (controller->connected(port)) return 1;
+    }
+  }
+  return 0;
+}
+
 uint32_t usb_disk_sectors(void) { return ready ? disk_sectors : 0; }
 
 int usb_disk_read(uint32_t lba, uint32_t count, void *buf) {

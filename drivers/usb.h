@@ -51,4 +51,7 @@ int usb_delay(uint32_t ms);
 /* Short English description of a USB_ERR_* code, for logs. */
 const char *usb_error(int error);
 
+/* Root-port connection without enumeration or transfers. */
+int usb_port_attached(void);
+
 #endif

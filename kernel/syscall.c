@@ -1,4 +1,5 @@
 #include "syscall.h"
+#include "gui/topbar/topbar.h"
 #include "gui/wallpaper.h"
 
 #include "console.h"
@@ -816,30 +817,34 @@ static int syscall_memory(uint32_t size, uintptr_t info_ptr) {
   return result;
 }
 
-static int syscall_open_path(uintptr_t path_ptr) {
-  char path[GEMFS_PATH_MAX];
-  int result = (int)copy_user_path(path, path_ptr);
-  if (result != GEMOS_OK) return result;
+int gui_open_path(const char *path) {
+  int pid = -1;
   if (path_ends_in(path, ".txt") || path_ends_in(path, ".gemtext")) {
-    return utextedit_launcher_spawn(path) >= 0 ? GEMOS_OK : GEMOS_ERR_BUSY;
-  }
-  if (path_ends_in(path, ".rtf")) {
+    pid = utextedit_launcher_spawn(path);
+  } else if (path_ends_in(path, ".rtf")) {
     const char *program = "/Apps/rich-text/RICHTEXT.ELF";
     gemfs_stat_t info;
     if (gemfs_stat(program, &info) != GEMFS_OK || info.type != GEMFS_TYPE_FILE)
       return GEMOS_ERR_NOENT;
-    return process_spawn_user_with_arg(program, path) >= 0 ? GEMOS_OK : GEMOS_ERR_BUSY;
-  }
-  if (path_ends_in(path, ".png") || path_ends_in(path, ".jpg") || path_ends_in(path, ".jpeg")) {
-    return photos_launch(path) >= 0 ? GEMOS_OK : GEMOS_ERR_BUSY;
-  }
-  if (path_ends_in(path, ".bmp")) {
-    return paint_launch(path) >= 0 ? GEMOS_OK : GEMOS_ERR_BUSY;
-  }
-  if (path_ends_in(path, ".elf")) {
+    pid = process_spawn_user_with_arg(program, path);
+  } else if (path_ends_in(path, ".png") || path_ends_in(path, ".jpg") || path_ends_in(path, ".jpeg")) {
+    pid = photos_launch(path);
+  } else if (path_ends_in(path, ".bmp")) {
+    pid = paint_launch(path);
+  } else if (path_ends_in(path, ".elf")) {
     return process_spawn_user_from_file(path) >= 0 ? GEMOS_OK : GEMOS_ERR_INVAL;
+  } else {
+    return GEMOS_ERR_INVAL;
   }
-  return GEMOS_ERR_INVAL;
+  if (pid < 0) return GEMOS_ERR_BUSY;
+  shell_note_recent(path);
+  return GEMOS_OK;
+}
+
+static int syscall_open_path(uintptr_t path_ptr) {
+  char path[GEMFS_PATH_MAX];
+  int result = (int)copy_user_path(path, path_ptr);
+  return result == GEMOS_OK ? gui_open_path(path) : result;
 }
 
 /*

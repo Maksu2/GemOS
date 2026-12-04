@@ -10,7 +10,9 @@
 #include "../../ui/theme.h"
 #include "../../ui/ui_scale.h"
 #include "../../include/gui_loop.h"
-#include "../topbar/topbar.h" /* For TOPBAR_HEIGHT */
+#include "../topbar/topbar.h"
+#include "../../ui/round.h"
+#include "../../gfx/icons.h"
 #include <stddef.h>
 
 
@@ -28,6 +30,8 @@ static int wm_drag_offset_y = 0;
 /* The window that got the last button press: its app gets the release
  * too, wherever it happens, so a drag inside the window always ends */
 static window_t *wm_press_window = NULL;
+static window_t *hover_window;
+static int hover_control = -1;
 
 /* Resizing: a press on an edge or corner of the focused, resizable window
  * moves those edges with the pointer until the button is released. */
@@ -67,9 +71,8 @@ static rect_t wm_resize_from;
 #define BORDER_W WINDOW_BORDER_W
 
 /* Title bar controls. Drawing and hit testing share these positions. */
-#define BTN_SIZE 20
-#define BTN_RIGHT_MARGIN 5
-#define BTN_GAP 2
+#define BTN_WIDTH 40
+#define BTN_HEIGHT 32
 
 /* "[WM] <what> x= y= w= h=", read by tools/smoke.py */
 static void wm_log_rect(const char *what, rect_t rect) {
@@ -154,9 +157,8 @@ static void wm_set_focus(window_t *win) {
 
 static rect_t wm_button(const window_t *win, int from_right) {
   return (rect_t){
-      win->x + win->width - BTN_RIGHT_MARGIN - BTN_SIZE -
-          from_right * (BTN_SIZE + BTN_GAP),
-      win->y + BORDER_W + (TITLE_BAR_H - BTN_SIZE) / 2, BTN_SIZE, BTN_SIZE};
+      win->x + win->width - BORDER_W - (from_right + 1) * BTN_WIDTH,
+      win->y + BORDER_W + (TITLE_BAR_H - BTN_HEIGHT) / 2, BTN_WIDTH, BTN_HEIGHT};
 }
 
 /* Helper to unlink a window safely */
@@ -222,8 +224,7 @@ rect_t wm_work_area(void) {
   int width = (int)(vbe_get_width() / ui_scale);
   int height = (int)(vbe_get_height() / ui_scale);
 
-  return (rect_t){0, TOPBAR_HEIGHT, width,
-                  height - TOPBAR_HEIGHT - DOCK_HEIGHT};
+  return (rect_t){0, 0, width, height - DOCK_HEIGHT};
 }
 
 /* Inside the area where the window fits; one larger than the area keeps
@@ -308,6 +309,10 @@ void wm_remove_window(window_t *win) {
   }
 
   if (!(win->flags & WINDOW_FLAG_NO_DOCK)) {
+    if (hover_window == win) {
+      hover_window = NULL;
+      hover_control = -1;
+    }
     dock_unregister_window(win);
   }
 
@@ -339,6 +344,22 @@ void wm_restore_window(window_t *win) {
   wm_damage_frame(win);
   dock_damage();
   wm_focus_window(win);
+}
+
+static void damage_control(const window_t *win, int control) {
+  if (!win || control < 0) return;
+  rect_t r = wm_button(win, control);
+  kernel_damage(r.x, r.y, r.w, r.h);
+}
+
+void wm_minimize_window(window_t *win) {
+  if (!win || !wm_visible(win)) return;
+  serial_print("[WM] Minimize (Hide)\n");
+  wm_damage_frame(win);
+  win->minimized = true;
+  win->visible = false;
+  if (win == focused_window) wm_set_focus(wm_top_visible());
+  else dock_damage();
 }
 
 window_t *wm_get_focused_window(void) { return focused_window; }
@@ -497,46 +518,69 @@ static void wm_resize_to(window_t *win, int mx, int my) {
  * Rendering
  * =========================================================================*/
 
+static int wm_control_count(const window_t *win) {
+  return ((win->flags & WINDOW_FLAG_NO_RESIZE) ? 2 : 3) + (win->app && win->app->menu ? 1 : 0);
+}
+
 static void wm_render_decorations(window_t *win) {
   gfx_context_t *ctx = &win->ctx;
-  uint32_t ink = win->focused ? UI_INK : UI_MUTED;
-  bool resizable = !(win->flags & WINDOW_FLAG_NO_RESIZE);
-  rect_t close = wm_button(win, 0);
-  rect_t leftmost = wm_button(win, resizable ? 2 : 0);
-  int title_x = win->x + 8;
-
-  gfx_set_clip(ctx, win->x, win->y, win->width, win->height);
-  gfx_draw_rect(ctx, win->x, win->y, win->width, win->height, UI_FRAME);
+  uint32_t ink = win->focused ? UI_INK : UI_CHROME_INK_OFF;
+  gfx_draw_rect(ctx, win->x, win->y, win->width, win->height,
+                win->focused ? UI_FRAME : UI_FRAME_OFF);
   gfx_fill_rect(ctx, win->x + BORDER_W, win->y + BORDER_W,
                 win->width - 2 * BORDER_W, TITLE_BAR_H,
-                win->focused ? UI_PAPER : UI_PAPER_SHADED);
-  gfx_fill_rect(ctx, win->x + BORDER_W, win->client_rect.y - 2,
-                win->width - 2 * BORDER_W, 2,
-                win->focused ? UI_ACCENT : UI_RULE);
-  font_draw_text_fit(ctx, title_x, win->y + 5, win->title, 14, ink,
-                     leftmost.x - 4 - title_x);
+                win->focused ? UI_CHROME : UI_CHROME_OFF);
+  const icon_t *icon = win->icon ? win->icon : win->app ? win->app->icon : &icon_missing;
+  icon_draw_outline(ctx, win->x + 12, win->y + 10, icon,
+                    win->focused ? UI_ACCENT : UI_CHROME_INK_OFF);
 
-  int cx = close.x + BTN_SIZE / 2;
-  int cy = close.y + BTN_SIZE / 2;
-  gfx_draw_line(ctx, cx - 4, cy - 4, cx + 4, cy + 4, ink);
-  gfx_draw_line(ctx, cx - 4, cy + 4, cx + 4, cy - 4, ink);
-  if (resizable) {
-    rect_t max = wm_button(win, 1);
-    rect_t min = wm_button(win, 2);
-    gfx_draw_rect(ctx, max.x + 5, max.y + 5, 10, 10, ink);
-    gfx_draw_line(ctx, min.x + 5, cy + 2, min.x + 14, cy + 2, ink);
+  int controls = wm_control_count(win);
+  int title_x = win->x + 36;
+  rect_t leftmost = wm_button(win, controls - 1);
+  font_draw_text_fit(ctx, title_x, win->y + 8, win->title, 14, ink, leftmost.x - 4 - title_x);
+
+  bool resizable = !(win->flags & WINDOW_FLAG_NO_RESIZE);
+  for (int i = 0; i < controls; ++i) {
+    rect_t r = wm_button(win, i);
+    if (hover_window == win && hover_control == i) ui_round_fill(ctx, r, 7, UI_HOVER);
+    int x = r.x + r.w / 2, y = r.y + r.h / 2;
+    if (i == 0) {
+      gfx_draw_line(ctx, x - 4, y - 4, x + 4, y + 4, ink);
+      gfx_draw_line(ctx, x - 4, y + 4, x + 4, y - 4, ink);
+    } else if (i == 1 && resizable) {
+      if (win->maximized) {
+        gfx_draw_line(ctx, x - 2, y - 5, x + 5, y - 5, ink);
+        gfx_draw_line(ctx, x + 5, y - 5, x + 5, y + 2, ink);
+        gfx_draw_rect(ctx, x - 5, y - 2, 8, 8, ink);
+      } else {
+        gfx_draw_rect(ctx, x - 5, y - 5, 11, 11, ink);
+      }
+    } else if (i == (resizable ? 2 : 1)) {
+      gfx_draw_line(ctx, x - 5, y + 1, x + 5, y + 1, ink);
+    } else {
+      for (int dot = -4; dot <= 4; dot += 4) gfx_put_pixel(ctx, x + dot, y, ink);
+    }
   }
 }
 
 static void wm_render_window(window_t *win) {
+  static ui_window_corners_t saved;
+  rect_t frame = win->frame_rect;
+  gfx_context_t *ctx = &win->ctx;
+  gfx_set_clip(ctx, frame.x, frame.y, frame.w, frame.h);
+  if (!win->maximized) ui_window_capture(ctx, frame, &saved);
   wm_render_decorations(win);
-  gfx_set_clip(&win->ctx, win->client_rect.x, win->client_rect.y,
+  gfx_set_clip(ctx, win->client_rect.x, win->client_rect.y,
                win->client_rect.w, win->client_rect.h);
   if (win->app && win->app->render) {
     win->app->render(win);
   } else {
-    gfx_fill_rect(&win->ctx, win->client_rect.x, win->client_rect.y,
+    gfx_fill_rect(ctx, win->client_rect.x, win->client_rect.y,
                   win->client_rect.w, win->client_rect.h, UI_PAPER);
+  }
+  if (!win->maximized) {
+    gfx_set_clip(ctx, frame.x, frame.y, frame.w, frame.h);
+    ui_window_finish(ctx, frame, &saved, win->focused ? UI_FRAME : UI_FRAME_OFF);
   }
 }
 
@@ -597,6 +641,22 @@ static window_t *wm_window_at(int x, int y) {
   return NULL;
 }
 
+void wm_update_hover(int x, int y) {
+  window_t *win = wm_window_at(x, y);
+  int index = -1;
+  if (win) {
+    for (int i = 0; i < wm_control_count(win); ++i) {
+      rect_t r = wm_button(win, i);
+      if (rect_contains(&r, x, y)) { index = i; break; }
+    }
+  }
+  if (win == hover_window && index == hover_control) return;
+  damage_control(hover_window, hover_control);
+  hover_window = win;
+  hover_control = index;
+  damage_control(hover_window, hover_control);
+}
+
 /* A maximized window fills the work area; it cannot be dragged or resized
  * until the button restores its old frame. */
 static void wm_toggle_maximize(window_t *win) {
@@ -643,20 +703,23 @@ static void wm_handle_click(event_t *event) {
     }
     return;
   }
-  if (!(win->flags & WINDOW_FLAG_NO_RESIZE)) {
+  bool resizable = !(win->flags & WINDOW_FLAG_NO_RESIZE);
+  if (resizable) {
     rect_t max = wm_button(win, 1);
-    rect_t min = wm_button(win, 2);
     if (rect_contains(&max, x, y)) {
       wm_toggle_maximize(win);
       return;
     }
-    if (rect_contains(&min, x, y)) {
-      serial_print("[WM] Minimize (Hide)\n");
-      wm_damage_frame(win);
-      dock_damage();
-      win->minimized = true;
-      win->visible = false;
-      wm_set_focus(wm_top_visible());
+  }
+  rect_t min = wm_button(win, resizable ? 2 : 1);
+  if (rect_contains(&min, x, y)) {
+    wm_minimize_window(win);
+    return;
+  }
+  if (win->app && win->app->menu) {
+    rect_t more = wm_button(win, wm_control_count(win) - 1);
+    if (rect_contains(&more, x, y)) {
+      shell_open_window_menu(win->app->menu, more.x, more.y + more.h);
       return;
     }
   }
