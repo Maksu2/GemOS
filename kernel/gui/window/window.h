@@ -14,7 +14,7 @@
 /* Window chrome in logical pixels: a border around the whole window and a
  * title bar below the top border. The client area is what is left. */
 #define WINDOW_BORDER_W 1
-#define WINDOW_TITLE_BAR_H 26
+#define WINDOW_TITLE_BAR_H 34
 
 typedef struct window {
   char title[32];
@@ -44,6 +44,8 @@ typedef struct window {
   struct app *app; // Forward declared implicitly or explicit
   const icon_t *icon; /* Optional override for a hosted window */
   void *user_data;
+  rect_t (*client_hover)(struct window *owner, int x, int y);
+  void (*show_actions)(struct window *owner, int x, int y);
 
   // Graphics Context
   gfx_context_t ctx;

@@ -8,6 +8,7 @@
 #include "../drivers/serial.h"
 #include "fs/crc32.h"
 #include "fs/gemfs.h"
+#include "fs/copy_job.h"
 #include "include/heap.h"
 #include "include/irq.h"
 #include "memory/kstack.h"
@@ -328,6 +329,11 @@ static int process_spawn_loaded(const char *name, const char *arg,
   int task_id;
   uint32_t initial_esp;
 
+  /* A confirmation dialog may outlive the process. Never reuse a PID in
+   * this boot, and keep it representable by the signed spawn return value. */
+  if (next_pid > 0x7fffffffU) {
+    return -1;
+  }
   process = process_allocate();
   if (process == NULL) {
     serial_print("[PROC] No free process slots\n");
@@ -336,6 +342,13 @@ static int process_spawn_loaded(const char *name, const char *arg,
 
   process_reset(process);
   process->pid = next_pid++;
+  const char *slash = strrchr(name, '/');
+  const char *basename = slash ? slash + 1 : name;
+  strncpy(process->name, basename, sizeof(process->name) - 1);
+  /* These launchers own the boot-area writer. An interrupted write could
+   * leave the installation unable to boot. */
+  process->stop_protected = strcmp(basename, "SETUP.ELF") == 0 ||
+                            strcmp(basename, "VERSIONS.ELF") == 0;
   process->state = PROC_LOADING;
   process->task_id = 0;
   process->kernel_stack_slot = -1;
@@ -436,10 +449,15 @@ int process_spawn_user_with_arg(const char *name, const char *arg) {
 
 int process_spawn_user_image(const char *name, const uint8_t *image,
                              size_t size) {
+  return process_spawn_user_image_with_arg(name, image, size, NULL);
+}
+
+int process_spawn_user_image_with_arg(const char *name, const uint8_t *image,
+                                      size_t size, const char *arg) {
   if (name == NULL || image == NULL) {
     return -1;
   }
-  return process_spawn_loaded(name, NULL, image, size,
+  return process_spawn_loaded(name, arg, image, size,
                               PROCESS_IMAGE_SOURCE_EMBEDDED);
 }
 
@@ -474,6 +492,36 @@ int process_kill_pid(uint32_t pid, int32_t exit_code) {
   }
 }
 
+int process_list(process_info_t entries[MAX_PROCESSES], scheduler_cpu_ticks_t *cpu) {
+  int count = 0;
+  uint32_t flags = irq_save();
+  *cpu = scheduler_cpu_ticks();
+  for (int i = 0; i < MAX_PROCESSES; ++i) {
+    const process_t *p = &process_table[i];
+    if (p->state < PROC_READY || p->state > PROC_BLOCKED) {
+      continue;
+    }
+    process_info_t *entry = &entries[count++];
+    entry->pid = p->pid;
+    entry->state = p->state;
+    entry->stop_protected = p->stop_protected;
+    entry->cpu_ticks = scheduler_task_cpu_ticks(p->task_id);
+    entry->user_kib = (p->image_pages + PAGING_USER_STACK_PAGES) * 4U +
+                      p->heap_size / 1024U;
+    memcpy(entry->name, p->name, sizeof(entry->name));
+  }
+  irq_restore(flags);
+  return count;
+}
+
+int process_request_stop(uint32_t pid) {
+  process_t *p = process_find_by_pid(pid);
+  if (!p || p->state < PROC_READY || p->state > PROC_BLOCKED || p->stop_protected) {
+    return 0;
+  }
+  return process_kill_pid(pid, 143);
+}
+
 void process_wake(uint32_t pid) {
   process_t *process = process_find_by_pid(pid);
 
@@ -490,6 +538,7 @@ void process_reap_zombies(void) {
       continue;
     }
 
+    copy_job_abandon(process->pid);
     console_destroy_for_pid(process->pid);
     if (process->state == PROC_ZOMBIE) {
       serial_print("[PROC] Reaped PID=");

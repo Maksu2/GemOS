@@ -23,6 +23,9 @@ typedef enum {
 typedef struct process {
   uint32_t pid;
   uint32_t task_id;
+  uint32_t image_pages;
+  char name[56];
+  int stop_protected;
   process_state_t state;
   address_space_t as;
   uintptr_t entry_eip;
@@ -47,6 +50,17 @@ typedef struct process {
   uint32_t fault_cr2;
 } process_t;
 
+typedef struct {
+  uint32_t pid, user_kib, cpu_ticks;
+  process_state_t state;
+  int stop_protected;
+  char name[56];
+} process_info_t;
+
+/* The GUI snapshots process identities, never task-table positions. */
+int process_list(process_info_t entries[MAX_PROCESSES], scheduler_cpu_ticks_t *cpu);
+int process_request_stop(uint32_t pid);
+
 void process_init(void);
 /* Put the programs of the kernel image on GemFS where they are missing or
  * out of date; 1 if all of them are there afterwards. */
@@ -56,6 +70,8 @@ int process_spawn_user_from_file(const char *name);
  * argv[1]: the file the program should open. NULL for none. */
 int process_spawn_user_with_arg(const char *name, const char *arg);
 /* Start a program from an ELF image in memory. */
+int process_spawn_user_image_with_arg(const char *name, const uint8_t *image,
+                                      size_t size, const char *arg);
 int process_spawn_user_image(const char *name, const uint8_t *image,
                              size_t size);
 #ifdef GEMOS_SELFTEST

@@ -21,6 +21,7 @@ void wm_remove_window(window_t *win);
 /* Focus */
 void wm_focus_window(window_t *win); // Also brings to front
 void wm_restore_window(window_t *win);
+void wm_minimize_window(window_t *win);
 window_t *wm_get_focused_window(void);
 
 /* Rendering */
@@ -35,6 +36,8 @@ void wm_handle_event(event_t *event);
 
 /* The cursor for the pointer at (x, y): a double arrow over an edge or a
  * corner that resizes a window and while one is resized, else the arrow. */
+bool wm_client_hovered(const window_t *win, rect_t area);
+void wm_update_hover(int x, int y);
 cursor_shape_t wm_pointer_shape(int x, int y);
 
 /* A window is dragged by its title bar or resized: the pointer's moves go

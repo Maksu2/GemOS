@@ -1,3 +1,4 @@
+#include <gemos/utf8.h>
 /*
  * GemFS v3, the format is in docs/GEMFS.md.
  *
@@ -12,6 +13,7 @@
  * the lock keeps other tasks out while a call is not done.
  */
 #include "gemfs.h"
+#include "copy_job.h"
 
 #include "../../drivers/ata.h"
 #include "../../drivers/serial.h"
@@ -95,6 +97,7 @@ _Static_assert(sizeof(gemfs_inode_t) == INODE_SIZE, "inode size");
 _Static_assert(sizeof(gemfs_dirent_t) == ENTRY_SIZE, "entry size");
 _Static_assert(SECTOR_SIZE % ENTRY_SIZE == 0, "entries fit within sectors");
 
+static int boot_verified;
 static int fs_device = -1; /* mounted ATA device, -1 = none */
 static uint32_t fs_base;     /* first sector of the file system */
 static uint32_t fs_sectors;  /* sectors from fs_base to the end of it */
@@ -150,7 +153,7 @@ static int fs_lock(void) {
   uint32_t me = scheduler_current_task();
 
   while (lock_owner >= 0) {
-    if (scheduler_kill_pending()) {
+    if (scheduler_kill_pending() || copy_job_cancelled()) {
       lock_waiters &= ~(1U << me);
       return GEMFS_ERR_STOPPED;
     }
@@ -659,6 +662,9 @@ static int dir_add(uint32_t dir_number, const char *name, uint32_t number,
   gemfs_inode_t dir;
   uint32_t blocks;
   uint32_t block = 0;
+  /* Legacy entries may contain arbitrary bytes. Enforce UTF-8 on new names
+   * without preventing access to or renaming of existing entries. */
+  if (!gemos_utf8_valid(name, strlen(name))) return GEMFS_ERR_NAME;
   int result = inode_read(dir_number, &dir);
 
   if (result != GEMFS_OK) {
@@ -1367,7 +1373,8 @@ void gemfs_init(void) {
     serial_print(" KB and ");
     serial_print_dec(free_inodes);
     serial_print(" inodes free\n");
-    if (gemfs_reclaim()) {
+    boot_verified = gemfs_reclaim();
+    if (boot_verified) {
       gemfs_grow(dev);
     }
   }
@@ -1380,6 +1387,17 @@ void gemfs_init(void) {
 int gemfs_available(void) { return fs_device >= 0; }
 
 int gemfs_device(void) { return fs_device; }
+
+int gemfs_boot_verified(void) { return boot_verified; }
+
+int gemfs_space(uint32_t *total_kib, uint32_t *free_kib) {
+  if (fs_device < 0) {
+    return 0;
+  }
+  *total_kib = sb.total_blocks * 4U;
+  *free_kib = free_blocks * 4U;
+  return 1;
+}
 
 /*
  * A fresh GemFS for the installer (kernel/setup/setup.c), the same layout
@@ -2104,6 +2122,7 @@ static int gemfs_write_file(const char *path, uint32_t size,
   if (result != GEMFS_OK) {
     return result;
   }
+  if (existing == 0 && !gemos_utf8_valid(name, strlen(name))) return GEMFS_ERR_NAME;
   if (existing != 0 && type != GEMFS_TYPE_FILE) {
     return GEMFS_ERR_ISDIR;
   }
@@ -2345,6 +2364,7 @@ static int mkdir_path(const char *path) {
   if (existing != 0) {
     return GEMFS_ERR_EXIST;
   }
+  if (!gemos_utf8_valid(name, strlen(name))) return GEMFS_ERR_NAME;
   if (free_inodes == 0) {
     return GEMFS_ERR_NOSPC;
   }
@@ -2459,7 +2479,7 @@ static int rename_path(const char *path, const char *new_name) {
   if (fs_device < 0) {
     return GEMFS_ERR_NOFS;
   }
-  if (!gemfs_name_valid(new_name)) {
+  if (!gemfs_name_valid(new_name) || !gemos_utf8_valid(new_name, strlen(new_name))) {
     return GEMFS_ERR_NAME;
   }
   map_forget(&map);
@@ -2755,7 +2775,7 @@ static int copy_source(void *ctx, uint32_t offset, void *dst, uint32_t len) {
   uint32_t block;
 
   (void)ctx;
-  if (scheduler_kill_pending() ||
+  if (scheduler_kill_pending() || copy_job_cancelled() ||
       inode_map_with(&copy_map, &copy_inode, offset / GEMFS_BLOCK_SIZE,
                      &block) != GEMFS_OK ||
       block_read(block, dst) != GEMFS_OK) {
@@ -2805,6 +2825,7 @@ static int copy_tree(uint32_t number, const char *dst) {
     uint32_t length = stack[level].length;
     size_t name_length;
 
+    if (copy_job_cancelled()) return GEMFS_ERR_STOPPED;
     result = dir_entry_at(stack[level].inode, stack[level].next++, &entry);
     if (result == 1) {
       depth--;
@@ -2897,8 +2918,10 @@ static int copy_user_path(const char *src, const char *dst) {
   if (result != GEMFS_OK) {
     return result;
   }
+  if (copy_job_cancelled()) return GEMFS_ERR_STOPPED;
   result = inode.type == GEMFS_TYPE_DIR ? copy_tree(number, dst)
                                         : copy_file(number, dst);
+  if (result == GEMFS_OK && copy_job_cancelled()) result = GEMFS_ERR_STOPPED;
   if (result != GEMFS_OK) {
     /* a copy is all or nothing: what was made goes */
     map_forget(&map);
@@ -2919,7 +2942,71 @@ int gemfs_copy_user(const char *src, const char *dst) {
   return result;
 }
 
-static int list_path(const char *path, gemfs_list_fn_t fn, void *ctx) {
+static int import_tree_locked(const char *path, gemfs_import_next_t next,
+                              gemfs_source_t source, void *ctx) {
+  uint32_t existing;
+  int result = path_walk(path, 0, &existing, NULL);
+  if (result != GEMFS_ERR_NOENT)
+    return result == GEMFS_OK ? GEMFS_ERR_EXIST : result;
+
+  char full[GEMFS_PATH_MAX];
+  size_t length = strlen(path);
+  strcpy(full, path);
+  int wrote_root = 0;
+  for (;;) {
+    gemfs_import_entry_t item;
+    if (copy_job_cancelled()) { result = GEMFS_ERR_STOPPED; break; }
+    result = next(ctx, &item);
+    if (copy_job_cancelled()) { result = GEMFS_ERR_STOPPED; break; }
+    if (result == 1) return wrote_root ? GEMFS_OK : GEMFS_ERR_SOURCE;
+    if (result != GEMFS_OK) break;
+    if (scheduler_kill_pending()) { result = GEMFS_ERR_STOPPED; break; }
+
+    size_t tail = strlen(item.relative);
+    if ((!wrote_root && tail) || (wrote_root && !tail) ||
+        (tail && length + 1U + tail >= sizeof(full))) {
+      result = GEMFS_ERR_NAME;
+      break;
+    }
+    if (tail) {
+      full[length] = '/';
+      memcpy(full + length + 1, item.relative, tail + 1U);
+    }
+    const char *leaf = strrchr(full, '/');
+    if (name_is_program(leaf ? leaf + 1 : full)) {
+      result = GEMFS_ERR_DENIED;
+      break;
+    }
+
+    result = path_walk(full, 0, &existing, NULL);
+    if (result != GEMFS_ERR_NOENT) {
+      if (result == GEMFS_OK) result = GEMFS_ERR_NAME;
+      break;
+    }
+    result = item.directory ? mkdir_path(full) :
+                              gemfs_write_file(full, item.size, source, ctx, 0, 0, 1);
+    if (result < 0) {
+      if (!wrote_root && path_walk(path, 0, &existing, NULL) == GEMFS_OK)
+        wrote_root = 1;
+      break;
+    }
+    wrote_root = 1;
+  }
+  if (wrote_root) (void)delete_path(path);
+  return result;
+}
+
+int gemfs_import_tree(const char *path, gemfs_import_next_t next,
+                      gemfs_source_t source, void *ctx) {
+  int result = fs_lock();
+  if (result != GEMFS_OK) return result;
+  result = fs_device < 0 ? GEMFS_ERR_NOFS : import_tree_locked(path, next, source, ctx);
+  fs_unlock();
+  return result;
+}
+
+static int list_path(const char *path, gemfs_list_fn_t fn, void *ctx,
+                     uint32_t first, gemos_directory_info_t *details) {
   gemfs_inode_t dir;
   uint32_t number;
   uint32_t blocks;
@@ -2951,6 +3038,7 @@ static int list_path(const char *path, gemfs_list_fn_t fn, void *ctx) {
     if (result != GEMFS_OK) {
       return result;
     }
+    uint32_t info_lba = UINT32_MAX;
     for (uint32_t slot = 0; slot < ENTRIES_PER_BLOCK; ++slot) {
       const gemfs_dirent_t *entry =
           (const gemfs_dirent_t *)(dir_buf + slot * ENTRY_SIZE);
@@ -2963,9 +3051,25 @@ static int list_path(const char *path, gemfs_list_fn_t fn, void *ctx) {
       info.type = entry->type;
       memcpy(info.name, entry->name, GEMFS_NAME_MAX);
       info.name[GEMFS_NAME_MAX] = '\0';
-      if (fn != NULL) {
-        fn(ctx, &info);
+      if (details && (uint32_t)count >= first &&
+          (uint32_t)count - first < GEMOS_DIRECTORY_PAGE) {
+        gemfs_inode_t child;
+        gemos_directory_info_t *out = &details[(uint32_t)count - first];
+        out->flags = GEMOS_ENTRY_INFO_UNKNOWN;
+        if (inode_ok(entry->inode)) {
+          uint32_t lba = inode_lba(entry->inode);
+          if (info_lba != lba) {
+            info_lba = dev_read(lba, 1, sector_buf) == GEMFS_OK ? lba : UINT32_MAX;
+            fs_pause();
+          }
+          if (info_lba == lba) {
+            memcpy(&child, sector_buf + (entry->inode % INODES_PER_SECTOR) * INODE_SIZE, INODE_SIZE);
+            out->size = child.type == GEMFS_TYPE_FILE ? child.size : 0;
+            out->flags = (child.flags & GEMFS_FLAG_SYSTEM) ? GEMOS_FILE_SYSTEM : 0;
+          }
+        }
       }
+      if (fn != NULL) fn(ctx, &info);
       count++;
     }
     fs_pause();
@@ -2973,18 +3077,24 @@ static int list_path(const char *path, gemfs_list_fn_t fn, void *ctx) {
   return count;
 }
 
-int gemfs_list(const char *path, gemfs_list_fn_t fn, void *ctx,
-               uint32_t *listed_generation) {
+int gemfs_list_sized(const char *path, gemfs_list_fn_t fn, void *ctx,
+                     uint32_t *listed_generation, uint32_t first,
+                     gemos_directory_info_t *details) {
   int result = fs_lock();
 
   if (result == GEMFS_OK) {
-    result = list_path(path, fn, ctx);
+    result = list_path(path, fn, ctx, first, details);
     if (listed_generation != NULL) {
       *listed_generation = generation;
     }
     fs_unlock();
   }
   return result;
+}
+
+int gemfs_list(const char *path, gemfs_list_fn_t fn, void *ctx,
+               uint32_t *listed_generation) {
+  return gemfs_list_sized(path, fn, ctx, listed_generation, 0, NULL);
 }
 
 int gemfs_usage(gemfs_usage_t *usage) {

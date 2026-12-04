@@ -25,8 +25,8 @@ typedef struct {
   event_type_t type;
   union {
     struct {
-      uint8_t key_code;
-      char character;
+      uint16_t key_code;
+      uint32_t character;
       uint32_t modifiers;
     } key;
     struct {

@@ -1,435 +1,247 @@
-/*
- * GemOS icons: 32x32 ARGB pixels (0xAARRGGBB), declared in icons.h.
- *
- * Each icon names its colours right above its data; one source line is
- * one row of pixels.
- */
-
 #include "icons.h"
 
-/* Terminal - green terminal with a >_ prompt */
-#define _ 0x00000000 /* Transparent */
-#define G 0xFF40C040 /* Green */
-#define D 0xFF1A1A1A /* Dark */
-static const uint32_t icon_terminal_data[32 * 32] = {
-    _,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,_,_,_,_,
-    _,_,_,_,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,_,_,_,_,
-    _,_,_,_,G,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,G,_,_,_,_,
-    _,_,_,_,G,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,G,_,_,_,_,
-    _,_,_,_,G,D,D,G,G,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,G,_,_,_,_,
-    _,_,_,_,G,D,D,D,G,G,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,G,_,_,_,_,
-    _,_,_,_,G,D,D,D,D,G,G,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,G,_,_,_,_,
-    _,_,_,_,G,D,D,D,D,D,G,G,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,G,_,_,_,_,
-    _,_,_,_,G,D,D,D,D,G,G,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,G,_,_,_,_,
-    _,_,_,_,G,D,D,D,G,G,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,G,_,_,_,_,
-    _,_,_,_,G,D,D,G,G,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,G,_,_,_,_,
-    _,_,_,_,G,D,D,D,D,D,D,D,G,G,G,G,G,D,D,D,D,D,D,D,D,D,D,G,_,_,_,_,
-    _,_,_,_,G,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,G,_,_,_,_,
-    _,_,_,_,G,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,G,_,_,_,_,
-    _,_,_,_,G,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,G,_,_,_,_,
-    _,_,_,_,G,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,G,_,_,_,_,
-    _,_,_,_,G,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,G,_,_,_,_,
-    _,_,_,_,G,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,G,_,_,_,_,
-    _,_,_,_,G,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,G,_,_,_,_,
-    _,_,_,_,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,_,_,_,_,
-    _,_,_,_,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,G,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,
+#include "../include/heap.h"
+#include "../ui/ui_scale.h"
+#include "rect.h"
+#include <stddef.h>
+#include <string.h>
+
+typedef struct {
+  uint8_t x1, y1, x2, y2;
+} stroke_t;
+
+#define S(a, b, c, d) {a, b, c, d}
+
+/* Drawn on a common 24-unit grid, with round line ends. At every size the
+ * silhouettes stay distinct even when displayed in a single colour. */
+static const stroke_t terminal[] = {
+    S(5, 4, 19, 4), S(19, 4, 21, 6), S(21, 6, 21, 18),
+    S(21, 18, 19, 20), S(19, 20, 5, 20), S(5, 20, 3, 18),
+    S(3, 18, 3, 6), S(3, 6, 5, 4), S(7, 8, 11, 12),
+    S(11, 12, 7, 16), S(13, 16, 17, 16),
 };
-#undef _
-#undef G
-#undef D
-const icon_t icon_terminal = {32, 32, icon_terminal_data};
-
-/* About GemOS - teal diamond with a white G (GemOS logo) */
-#define _ 0x00000000 /* Transparent */
-#define T 0xFF00B5AD /* Teal - main */
-#define W 0xFFFFFFFF /* White */
-#define D 0xFF008A84 /* Teal dark */
-static const uint32_t icon_about_data[32 * 32] = {
-    _,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,_,_,_,_,_,T,T,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,_,_,_,_,T,T,T,T,_,_,_,_,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,_,_,_,T,T,T,T,T,T,_,_,_,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,_,_,T,T,T,T,T,T,T,T,_,_,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,_,T,T,T,T,T,T,T,T,T,T,_,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,T,T,T,T,T,T,T,T,T,T,T,T,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,T,T,T,T,W,W,W,W,W,W,T,T,T,T,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,T,T,T,T,W,W,W,W,W,W,W,W,T,T,T,T,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,T,T,T,T,W,W,T,T,T,T,T,T,W,W,T,T,T,T,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,T,T,T,T,W,W,T,T,T,T,T,T,T,T,W,W,T,T,T,T,_,_,_,_,_,_,
-    _,_,_,_,_,T,T,T,T,W,W,T,T,T,T,T,T,T,T,T,T,W,W,T,T,T,T,_,_,_,_,_,
-    _,_,_,_,T,T,T,T,W,W,T,T,T,T,T,T,T,T,T,T,T,T,W,W,T,T,T,T,_,_,_,_,
-    _,_,_,T,T,T,T,W,W,T,T,T,T,T,W,W,W,W,W,W,T,T,T,W,W,T,T,T,T,_,_,_,
-    _,_,_,T,T,T,T,W,W,T,T,T,T,T,W,W,W,W,W,W,T,T,T,W,W,T,T,T,T,_,_,_,
-    _,_,_,_,D,D,D,D,W,W,D,D,D,D,D,D,D,D,D,D,D,D,W,W,D,D,D,D,_,_,_,_,
-    _,_,_,_,_,D,D,D,D,W,W,D,D,D,D,D,D,D,D,D,D,W,W,D,D,D,D,_,_,_,_,_,
-    _,_,_,_,_,_,D,D,D,D,W,W,D,D,D,D,D,D,D,D,W,W,D,D,D,D,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,D,D,D,D,W,W,D,D,D,D,D,D,W,W,D,D,D,D,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,D,D,D,D,W,W,W,W,W,W,W,W,D,D,D,D,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,D,D,D,D,W,W,W,W,W,W,D,D,D,D,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,D,D,D,D,D,D,D,D,D,D,D,D,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,_,D,D,D,D,D,D,D,D,D,D,_,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,_,_,D,D,D,D,D,D,D,D,_,_,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,_,_,_,D,D,D,D,D,D,_,_,_,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,_,_,_,_,D,D,D,D,_,_,_,_,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,_,_,_,_,_,D,D,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,
+static const stroke_t about[] = {
+    S(8, 3, 16, 3), S(16, 3, 21, 8), S(21, 8, 21, 16), S(21, 16, 16, 21),
+    S(16, 21, 8, 21), S(8, 21, 3, 16), S(3, 16, 3, 8), S(3, 8, 8, 3),
+    S(12, 8, 12, 8), S(12, 12, 12, 16), S(10, 17, 14, 17),
 };
-#undef _
-#undef T
-#undef W
-#undef D
-const icon_t icon_about = {32, 32, icon_about_data};
-
-/* Text editor - white page with blue text lines */
-#define _ 0x00000000 /* Transparent */
-#define O 0xFF606060 /* Gray - outline */
-#define W 0xFFFFFFFF /* White - page */
-#define B 0xFF4080C0 /* Blue - text lines */
-static const uint32_t icon_textedit_data[32 * 32] = {
-    _,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,O,O,O,O,O,O,O,O,O,O,O,O,O,O,O,O,O,O,O,O,_,_,_,_,_,_,
-    _,_,_,_,_,_,O,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,O,_,_,_,_,_,_,
-    _,_,_,_,_,_,O,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,O,_,_,_,_,_,_,
-    _,_,_,_,_,_,O,W,W,B,B,B,B,B,B,B,B,B,B,B,W,W,W,W,W,O,_,_,_,_,_,_,
-    _,_,_,_,_,_,O,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,O,_,_,_,_,_,_,
-    _,_,_,_,_,_,O,W,W,B,B,B,B,B,B,B,B,B,B,B,B,B,B,W,W,O,_,_,_,_,_,_,
-    _,_,_,_,_,_,O,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,O,_,_,_,_,_,_,
-    _,_,_,_,_,_,O,W,W,B,B,B,B,B,B,B,B,B,W,W,W,W,W,W,W,O,_,_,_,_,_,_,
-    _,_,_,_,_,_,O,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,O,_,_,_,_,_,_,
-    _,_,_,_,_,_,O,W,W,B,B,B,B,B,B,B,B,B,B,B,B,W,W,W,W,O,_,_,_,_,_,_,
-    _,_,_,_,_,_,O,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,O,_,_,_,_,_,_,
-    _,_,_,_,_,_,O,W,W,B,B,B,B,B,B,B,B,B,B,B,B,B,W,W,W,O,_,_,_,_,_,_,
-    _,_,_,_,_,_,O,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,O,_,_,_,_,_,_,
-    _,_,_,_,_,_,O,W,W,B,B,B,B,B,B,B,W,W,W,W,W,W,W,W,W,O,_,_,_,_,_,_,
-    _,_,_,_,_,_,O,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,O,_,_,_,_,_,_,
-    _,_,_,_,_,_,O,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,O,_,_,_,_,_,_,
-    _,_,_,_,_,_,O,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,O,_,_,_,_,_,_,
-    _,_,_,_,_,_,O,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,O,_,_,_,_,_,_,
-    _,_,_,_,_,_,O,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,O,_,_,_,_,_,_,
-    _,_,_,_,_,_,O,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,O,_,_,_,_,_,_,
-    _,_,_,_,_,_,O,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,O,_,_,_,_,_,_,
-    _,_,_,_,_,_,O,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,O,_,_,_,_,_,_,
-    _,_,_,_,_,_,O,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,W,O,_,_,_,_,_,_,
-    _,_,_,_,_,_,O,O,O,O,O,O,O,O,O,O,O,O,O,O,O,O,O,O,O,O,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,
-    _,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,
+#define PAGE S(6, 3, 14, 3), S(14, 3, 19, 8), S(19, 8, 19, 21), \
+             S(19, 21, 5, 21), S(5, 21, 5, 4), S(5, 4, 6, 3), S(14, 3, 14, 8), S(14, 8, 19, 8)
+static const stroke_t file[] = { PAGE };
+static const stroke_t text[] = {
+    PAGE, S(8, 11, 15, 11), S(8, 14, 15, 14), S(8, 17, 13, 17),
 };
-#undef _
-#undef O
-#undef W
-#undef B
-const icon_t icon_textedit = {32, 32, icon_textedit_data};
-
-/* Missing icon - red square (dock fallback) */
-#define R 0xFFFF4040 /* Red */
-static const uint32_t icon_missing_data[32 * 32] = {
-    R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,
-    R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,
-    R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,
-    R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,
-    R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,
-    R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,
-    R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,
-    R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,
-    R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,
-    R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,
-    R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,
-    R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,
-    R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,
-    R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,
-    R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,
-    R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,
-    R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,
-    R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,
-    R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,
-    R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,
-    R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,
-    R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,
-    R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,
-    R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,
-    R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,
-    R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,
-    R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,
-    R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,
-    R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,
-    R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,
-    R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,
-    R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,R,
+static const stroke_t rich[] = {
+    PAGE, S(8, 18, 11, 10), S(11, 10, 12, 10), S(12, 10, 16, 18),
+    S(9, 15, 14, 15),
 };
-#undef R
-const icon_t icon_missing = {32, 32, icon_missing_data};
-
-/* Folder - gold folder with a shadow (file explorer) */
-#define _T 0x00000000 /* Transparent */
-#define F4 0xFFCC7700 /* Tab dark */
-#define F3 0xFFF0C050 /* Gold highlight */
-#define F1 0xFFE8A020 /* Gold main */
-#define F2 0xFFD08810 /* Gold shadow */
-static const uint32_t icon_folder_data[32 * 32] = {
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,F4,F4,F4,F4,F4,F4,F4,F4,F4,F4,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,F4,F3,F3,F3,F3,F3,F3,F3,F3,F3,F3,F4,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,F4,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F4,_T,_T,_T,_T,
-    _T,_T,_T,F4,F3,F3,F3,F3,F3,F3,F3,F3,F3,F3,F3,F3,F3,F3,F3,F3,F3,F3,F3,F3,F3,F3,F3,F4,_T,_T,_T,_T,
-    _T,_T,_T,F4,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F4,_T,_T,_T,_T,
-    _T,_T,_T,F4,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F4,_T,_T,_T,_T,
-    _T,_T,_T,F4,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F4,_T,_T,_T,_T,
-    _T,_T,_T,F4,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F4,_T,_T,_T,_T,
-    _T,_T,_T,F4,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F4,_T,_T,_T,_T,
-    _T,_T,_T,F4,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F4,_T,_T,_T,_T,
-    _T,_T,_T,F4,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F4,_T,_T,_T,_T,
-    _T,_T,_T,F4,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F4,_T,_T,_T,_T,
-    _T,_T,_T,F4,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F4,_T,_T,_T,_T,
-    _T,_T,_T,F4,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F4,_T,_T,_T,_T,
-    _T,_T,_T,F4,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F4,_T,_T,_T,_T,
-    _T,_T,_T,F4,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F4,_T,_T,_T,_T,
-    _T,_T,_T,F4,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F1,F4,_T,_T,_T,_T,
-    _T,_T,_T,F4,F2,F2,F2,F2,F2,F2,F2,F2,F2,F2,F2,F2,F2,F2,F2,F2,F2,F2,F2,F2,F2,F2,F2,F4,_T,_T,_T,_T,
-    _T,_T,_T,F4,F2,F2,F2,F2,F2,F2,F2,F2,F2,F2,F2,F2,F2,F2,F2,F2,F2,F2,F2,F2,F2,F2,F2,F4,_T,_T,_T,_T,
-    _T,_T,_T,_T,F4,F4,F4,F4,F4,F4,F4,F4,F4,F4,F4,F4,F4,F4,F4,F4,F4,F4,F4,F4,F4,F4,F4,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
+static const stroke_t folder[] = {
+    S(3, 19, 3, 7), S(3, 7, 5, 5), S(5, 5, 10, 5), S(10, 5, 12, 8),
+    S(12, 8, 18, 8), S(18, 8, 20, 10), S(20, 10, 20, 13),
+    S(3, 19, 6, 12), S(6, 12, 22, 12), S(22, 12, 19, 19), S(19, 19, 3, 19),
 };
-#undef _T
-#undef F4
-#undef F3
-#undef F1
-#undef F2
-const icon_t icon_folder = {32, 32, icon_folder_data};
-
-/* Text file - white page with blue lines and a folded corner (file explorer) */
-#define _T 0x00000000 /* Transparent */
-#define PB 0xFFDDDDDD /* Page border/shadow */
-#define PG 0xFFF0F0F0 /* Page white */
-#define FL 0xFFD0D0D0 /* Fold color */
-#define LN 0xFF4488CC /* Line color (blue) */
-static const uint32_t icon_textfile_data[32 * 32] = {
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PB,FL,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PB,FL,FL,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PB,FL,FL,FL,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PB,FL,FL,FL,FL,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PB,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PB,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PB,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,LN,LN,LN,LN,LN,LN,LN,LN,LN,LN,LN,LN,PG,PG,PB,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PB,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,LN,LN,LN,LN,LN,LN,LN,LN,LN,PG,PG,PG,PG,PG,PB,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PB,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,LN,LN,LN,LN,LN,LN,LN,LN,LN,LN,LN,PG,PG,PG,PB,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PB,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,LN,LN,LN,LN,LN,LN,LN,LN,PG,PG,PG,PG,PG,PG,PB,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PB,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,LN,LN,LN,LN,LN,LN,LN,LN,LN,LN,PG,PG,PG,PG,PB,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PB,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PB,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PB,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
+static const stroke_t package[] = {
+    S(12, 3, 21, 7), S(21, 7, 21, 16), S(21, 16, 12, 21), S(12, 21, 3, 16),
+    S(3, 16, 3, 7), S(3, 7, 12, 3), S(3, 7, 12, 12), S(12, 12, 21, 7),
+    S(12, 12, 12, 21), S(8, 5, 17, 10),
 };
-#undef _T
-#undef PB
-#undef PG
-#undef FL
-#undef LN
-const icon_t icon_textfile = {32, 32, icon_textfile_data};
-
-/* Generic file - white page with a gray folded corner (file explorer) */
-#define _T 0x00000000 /* Transparent */
-#define PB 0xFFBBBBBB /* Page border */
-#define PG 0xFFE8E8E8 /* Page gray-white */
-#define FL 0xFFA0A0A0 /* Fold color */
-static const uint32_t icon_generic_data[32 * 32] = {
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PB,FL,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PB,FL,FL,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PB,FL,FL,FL,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PB,FL,FL,FL,FL,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PB,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PB,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PB,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PB,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PB,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PB,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PB,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PB,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PB,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PB,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PB,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PB,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PB,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PG,PB,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,PB,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
-    _T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,_T,
+static const stroke_t versions[] = {
+    S(12, 2, 12, 12), S(8, 6, 12, 2), S(12, 2, 16, 6),
+    S(3, 10, 7, 10), S(17, 10, 21, 10), S(21, 10, 19, 15),
+    S(3, 10, 5, 15), S(5, 15, 5, 20), S(5, 20, 19, 20), S(19, 20, 19, 15),
+    S(5, 15, 19, 15),
 };
-#undef _T
-#undef PB
-#undef PG
-#undef FL
-const icon_t icon_generic_file = {32, 32, icon_generic_data};
+static const stroke_t floppy[] = {
+    S(4, 3, 17, 3), S(17, 3, 21, 7), S(21, 7, 21, 21),
+    S(21, 21, 3, 21), S(3, 21, 3, 4), S(3, 4, 4, 3),
+    S(8, 3, 8, 9), S(8, 9, 15, 9), S(15, 9, 15, 3),
+    S(7, 20, 7, 13), S(7, 13, 17, 13), S(17, 13, 17, 20),
+};
+static const stroke_t system[] = {
+    S(7, 4, 17, 4), S(17, 4, 22, 10), S(22, 10, 12, 21),
+    S(12, 21, 2, 10), S(2, 10, 7, 4), S(2, 10, 22, 10),
+    S(9, 4, 8, 10), S(15, 4, 16, 10), S(8, 10, 12, 21), S(16, 10, 12, 21),
+};
+static const stroke_t setup[] = {
+    S(12, 3, 12, 13), S(8, 9, 12, 13), S(12, 13, 16, 9),
+    S(6, 13, 3, 16), S(3, 16, 3, 20), S(3, 20, 21, 20),
+    S(21, 20, 21, 16), S(21, 16, 18, 13), S(7, 17, 8, 17), S(11, 17, 12, 17),
+};
+static const stroke_t disk[] = {
+    S(6, 5, 18, 5), S(18, 5, 21, 14), S(21, 14, 21, 19),
+    S(21, 19, 3, 19), S(3, 19, 3, 14), S(3, 14, 6, 5),
+    S(3, 14, 21, 14), S(16, 17, 17, 17),
+};
+static const stroke_t cd[] = {
+    S(8, 3, 16, 3), S(16, 3, 21, 8), S(21, 8, 21, 16), S(21, 16, 16, 21),
+    S(16, 21, 8, 21), S(8, 21, 3, 16), S(3, 16, 3, 8), S(3, 8, 8, 3),
+    S(12, 9, 15, 12), S(15, 12, 12, 15), S(12, 15, 9, 12), S(9, 12, 12, 9),
+    S(15, 9, 18, 6),
+};
+static const stroke_t brush[] = {
+    S(8, 14, 16, 5), S(16, 5, 20, 3), S(20, 3, 21, 4),
+    S(21, 4, 19, 8), S(19, 8, 11, 17), S(11, 17, 8, 14),
+    S(8, 14, 4, 15), S(4, 15, 3, 20), S(3, 20, 8, 20), S(8, 20, 11, 17),
+    S(13, 21, 21, 21),
+};
+static const stroke_t photos[] = {
+    S(6, 4, 21, 4), S(21, 4, 21, 17), S(21, 17, 6, 17), S(6, 17, 6, 4),
+    S(3, 8, 3, 20), S(3, 20, 18, 20),
+    S(7, 15, 11, 11), S(11, 11, 14, 14), S(14, 14, 17, 11), S(17, 11, 21, 15),
+    S(16, 7, 17, 7),
+};
+static const stroke_t usb[] = {
+    S(7, 8, 17, 8), S(17, 8, 17, 20), S(17, 20, 15, 22),
+    S(15, 22, 9, 22), S(9, 22, 7, 20), S(7, 20, 7, 8),
+    S(9, 8, 9, 3), S(9, 3, 15, 3), S(15, 3, 15, 8),
+    S(11, 15, 13, 15),
+};
+static const stroke_t task[] = {
+    S(5, 4, 19, 4), S(19, 4, 21, 6), S(21, 6, 21, 18),
+    S(21, 18, 19, 20), S(19, 20, 5, 20), S(5, 20, 3, 18),
+    S(3, 18, 3, 6), S(3, 6, 5, 4), S(6, 13, 9, 13), S(9, 13, 11, 8),
+    S(11, 8, 14, 16), S(14, 16, 16, 12), S(16, 12, 18, 12),
+};
+static const stroke_t settings[] = {
+    S(4, 6, 9, 6), S(13, 6, 20, 6), S(9, 4, 13, 4), S(13, 4, 13, 8),
+    S(13, 8, 9, 8), S(9, 8, 9, 4),
+    S(4, 12, 14, 12), S(18, 12, 20, 12), S(14, 10, 18, 10), S(18, 10, 18, 14),
+    S(18, 14, 14, 14), S(14, 14, 14, 10),
+    S(4, 18, 6, 18), S(10, 18, 20, 18), S(6, 16, 10, 16), S(10, 16, 10, 20),
+    S(10, 20, 6, 20), S(6, 20, 6, 16),
+};
+static const stroke_t hardware[] = {
+    S(6, 6, 18, 6), S(18, 6, 18, 18), S(18, 18, 6, 18), S(6, 18, 6, 6),
+    S(9, 9, 15, 9), S(15, 9, 15, 15), S(15, 15, 9, 15), S(9, 15, 9, 9),
+    S(9, 3, 9, 6), S(15, 3, 15, 6), S(9, 18, 9, 21), S(15, 18, 15, 21),
+    S(3, 9, 6, 9), S(3, 15, 6, 15), S(18, 9, 21, 9), S(18, 15, 21, 15),
+};
+static const stroke_t log_viewer[] = {
+    S(5, 3, 17, 3), S(17, 3, 19, 5), S(19, 5, 19, 18),
+    S(19, 18, 16, 21), S(16, 21, 5, 21), S(5, 21, 5, 3),
+    S(8, 8, 8, 8), S(11, 8, 16, 8), S(8, 12, 8, 12), S(11, 12, 16, 12),
+    S(8, 16, 8, 16), S(11, 16, 15, 16),
+};
+#undef PAGE
+#undef S
 
-const icon_t icon_versions = {0, 0, 0};
-const icon_t icon_package = {0, 0, 0};
-const icon_t icon_floppy = {0, 0, 0};
-const icon_t icon_system = {0, 0, 0};
-const icon_t icon_setup = {0, 0, 0};
-const icon_t icon_disk = {0, 0, 0};
-const icon_t icon_cd = {0, 0, 0};
-const icon_t icon_usb = {0, 0, 0};
+#define CATALOG(X) \
+    X(terminal, terminal) X(about, about) X(textedit, text) X(textfile, text) \
+    X(richtext, rich) X(folder, folder) X(generic_file, file) X(package, package) \
+    X(versions, versions) X(floppy, floppy) X(system, system) X(setup, setup) \
+    X(disk, disk) X(cd, cd) X(paint, brush) X(photos, photos) X(usb, usb) \
+    X(task, task) X(settings, settings) X(hardware, hardware) X(log, log_viewer) X(missing, file)
 
-/* A hard disk seen from the front: case, a slot and the activity light */
-static void outline_disk(gfx_context_t *ctx, int x, int y, int top,
-                         uint32_t ink) {
-  gfx_draw_rect(ctx, x + 1, y + top, 14, 15 - top, ink);
-  gfx_draw_line(ctx, x + 3, y + top + (15 - top) / 2, x + 8,
-                y + top + (15 - top) / 2, ink);
-  gfx_fill_rect(ctx, x + 11, y + top + (15 - top) / 2, 2, 1, ink);
-}
+#define DEFINE_ICON(name, path) const icon_t icon_##name = {0};
+CATALOG(DEFINE_ICON)
+#undef DEFINE_ICON
 
-/* A parcel: lid and box, tied with a band down the middle */
-static void outline_parcel(gfx_context_t *ctx, int x, int y, int top,
-                           uint32_t ink) {
-  gfx_draw_rect(ctx, x + 1, y + top, 14, 3, ink);
-  gfx_draw_rect(ctx, x + 2, y + top + 2, 12, 14 - top - 1, ink);
-  gfx_draw_line(ctx, x + 8, y + top, x + 8, y + 14, ink);
-}
+typedef struct {
+  const icon_t *icon;
+  const stroke_t *strokes;
+  unsigned count;
+  uint8_t *masks[3];
+} glyph_t;
 
-void icon_draw_outline(gfx_context_t *ctx, int x, int y, const icon_t *icon,
-                       uint32_t ink) {
-  if (icon == &icon_disk) {
-    outline_disk(ctx, x, y, 4, ink);
-  } else if (icon == &icon_usb) {
-    /* a stick standing up: the plug with its two holes, then the body */
-    gfx_draw_rect(ctx, x + 5, y + 1, 6, 4, ink);
-    gfx_fill_rect(ctx, x + 6, y + 2, 1, 1, ink);
-    gfx_fill_rect(ctx, x + 9, y + 2, 1, 1, ink);
-    gfx_draw_rect(ctx, x + 3, y + 5, 10, 10, ink);
-    gfx_draw_line(ctx, x + 6, y + 9, x + 9, y + 9, ink);
-  } else if (icon == &icon_cd) {
-    /* a disc: the rim as an octagon, the hole in the middle */
-    gfx_draw_line(ctx, x + 5, y + 1, x + 10, y + 1, ink);
-    gfx_draw_line(ctx, x + 10, y + 1, x + 14, y + 5, ink);
-    gfx_draw_line(ctx, x + 14, y + 5, x + 14, y + 10, ink);
-    gfx_draw_line(ctx, x + 14, y + 10, x + 10, y + 14, ink);
-    gfx_draw_line(ctx, x + 10, y + 14, x + 5, y + 14, ink);
-    gfx_draw_line(ctx, x + 5, y + 14, x + 1, y + 10, ink);
-    gfx_draw_line(ctx, x + 1, y + 10, x + 1, y + 5, ink);
-    gfx_draw_line(ctx, x + 1, y + 5, x + 5, y + 1, ink);
-    gfx_draw_rect(ctx, x + 6, y + 6, 4, 4, ink);
-  } else if (icon == &icon_setup) {
-    /* an arrow going down into a disk */
-    gfx_draw_line(ctx, x + 8, y + 1, x + 8, y + 7, ink);
-    gfx_draw_line(ctx, x + 8, y + 7, x + 5, y + 4, ink);
-    gfx_draw_line(ctx, x + 8, y + 7, x + 11, y + 4, ink);
-    outline_disk(ctx, x, y, 9, ink);
-  } else if (icon == &icon_package) {
-    outline_parcel(ctx, x, y, 4, ink);
-  } else if (icon == &icon_versions) {
-    /* an arrow rising out of an open parcel: two flaps, walls, floor */
-    gfx_draw_line(ctx, x + 8, y + 1, x + 8, y + 11, ink);
-    gfx_draw_line(ctx, x + 8, y + 1, x + 5, y + 4, ink);
-    gfx_draw_line(ctx, x + 8, y + 1, x + 11, y + 4, ink);
-    gfx_draw_line(ctx, x + 1, y + 8, x + 5, y + 8, ink);
-    gfx_draw_line(ctx, x + 11, y + 8, x + 15, y + 8, ink);
-    gfx_draw_line(ctx, x + 2, y + 8, x + 2, y + 14, ink);
-    gfx_draw_line(ctx, x + 14, y + 8, x + 14, y + 14, ink);
-    gfx_draw_line(ctx, x + 2, y + 14, x + 14, y + 14, ink);
-  } else if (icon == &icon_floppy) {
-    /* body with a cut corner, the metal shutter and the label */
-    gfx_draw_line(ctx, x + 2, y + 1, x + 12, y + 1, ink);
-    gfx_draw_line(ctx, x + 12, y + 1, x + 14, y + 3, ink);
-    gfx_draw_line(ctx, x + 14, y + 3, x + 14, y + 14, ink);
-    gfx_draw_line(ctx, x + 14, y + 14, x + 2, y + 14, ink);
-    gfx_draw_line(ctx, x + 2, y + 14, x + 2, y + 1, ink);
-    gfx_draw_rect(ctx, x + 5, y + 1, 6, 4, ink);
-    gfx_draw_line(ctx, x + 9, y + 2, x + 9, y + 3, ink);
-    gfx_draw_rect(ctx, x + 4, y + 8, 8, 6, ink);
-  } else if (icon == &icon_system) {
-    /* a cut gem: table, girdle and the point below */
-    gfx_draw_line(ctx, x + 4, y + 2, x + 12, y + 2, ink);
-    gfx_draw_line(ctx, x + 12, y + 2, x + 15, y + 6, ink);
-    gfx_draw_line(ctx, x + 15, y + 6, x + 8, y + 14, ink);
-    gfx_draw_line(ctx, x + 8, y + 14, x + 1, y + 6, ink);
-    gfx_draw_line(ctx, x + 1, y + 6, x + 4, y + 2, ink);
-    gfx_draw_line(ctx, x + 1, y + 6, x + 15, y + 6, ink);
-    gfx_draw_line(ctx, x + 6, y + 2, x + 5, y + 6, ink);
-    gfx_draw_line(ctx, x + 10, y + 2, x + 11, y + 6, ink);
-    gfx_draw_line(ctx, x + 5, y + 6, x + 8, y + 14, ink);
-    gfx_draw_line(ctx, x + 11, y + 6, x + 8, y + 14, ink);
-  } else if (icon == &icon_folder) {
-    gfx_draw_rect(ctx, x + 1, y + 4, 14, 11, ink);
-    gfx_draw_line(ctx, x + 2, y + 2, x + 6, y + 2, ink);
-    gfx_draw_line(ctx, x + 1, y + 3, x + 1, y + 4, ink);
-    gfx_draw_line(ctx, x + 6, y + 2, x + 8, y + 4, ink);
-  } else if (icon == &icon_terminal) {
-    gfx_draw_rect(ctx, x + 1, y + 2, 14, 12, ink);
-    gfx_draw_line(ctx, x + 4, y + 5, x + 7, y + 8, ink);
-    gfx_draw_line(ctx, x + 7, y + 8, x + 4, y + 11, ink);
-    gfx_draw_line(ctx, x + 9, y + 11, x + 12, y + 11, ink);
-  } else if (icon == &icon_about) {
-    gfx_draw_rect(ctx, x + 2, y + 2, 12, 12, ink);
-    gfx_put_pixel(ctx, x + 8, y + 5, ink);
-    gfx_draw_line(ctx, x + 8, y + 7, x + 8, y + 11, ink);
-  } else if (icon == &icon_generic_file || icon == &icon_textfile ||
-             icon == &icon_textedit) {
-    gfx_draw_rect(ctx, x + 3, y + 1, 10, 14, ink);
-    if (icon != &icon_generic_file) {
-      gfx_draw_line(ctx, x + 5, y + 6, x + 10, y + 6, ink);
-      gfx_draw_line(ctx, x + 5, y + 9, x + 10, y + 9, ink);
-      gfx_draw_line(ctx, x + 5, y + 12, x + 8, y + 12, ink);
-    }
-  } else {
-    gfx_draw_rect(ctx, x + 1, y + 2, 14, 12, ink);
-    gfx_draw_line(ctx, x + 1, y + 5, x + 14, y + 5, ink);
+static glyph_t catalog[] = {
+#define GLYPH(name, path) {&icon_##name, path, sizeof(path) / sizeof(*path), {0}},
+    CATALOG(GLYPH)
+#undef GLYPH
+};
+#undef CATALOG
+
+static const int sizes[] = {16, 20, 24};
+extern void aa_blend_pixel(gfx_context_t *ctx, int x, int y, uint32_t color, uint8_t alpha);
+
+static inline int min(int a, int b) { return a < b ? a : b; }
+static inline int max(int a, int b) { return a > b ? a : b; }
+
+static bool in_stroke(int x, int y, int ax, int ay, int bx, int by, int radius) {
+  int sx = bx - ax, sy = by - ay;
+  int dx = x - ax, dy = y - ay;
+  int length = sx * sx + sy * sy;
+  int projection = dx * sx + dy * sy;
+  int squared = radius * radius;
+  if (projection <= 0) return dx * dx + dy * dy <= squared;
+  if (projection >= length) {
+    dx = x - bx;
+    dy = y - by;
+    return dx * dx + dy * dy <= squared;
   }
+  int cross = dx * sy - dy * sx;
+  return (int64_t)cross * cross <= squared * length;
+}
+
+static void rasterize(uint8_t *mask, int px, const glyph_t *glyph) {
+  int radius = 3 * ui_scale; /* quarter-pixel units */
+  for (unsigned i = 0; i < glyph->count; ++i) {
+    const stroke_t *s = &glyph->strokes[i];
+    int ax = (s->x1 * px + 3) / 6, ay = (s->y1 * px + 3) / 6;
+    int bx = (s->x2 * px + 3) / 6, by = (s->y2 * px + 3) / 6;
+    int l = max(0, (min(ax, bx) - radius) / 4);
+    int r = min(px - 1, (max(ax, bx) + radius) / 4);
+    int t = max(0, (min(ay, by) - radius) / 4);
+    int b = min(px - 1, (max(ay, by) + radius) / 4);
+    for (int y = t; y <= b; ++y) {
+      for (int x = l; x <= r; ++x) {
+        for (int sample = 0; sample < 4; ++sample) {
+          int sx = x * 4 + 1 + (sample & 1) * 2;
+          int sy = y * 4 + 1 + (sample >> 1) * 2;
+          if (in_stroke(sx, sy, ax, ay, bx, by, radius)) mask[y * px + x] |= 1U << sample;
+        }
+      }
+    }
+  }
+  static const uint8_t alpha[] = {0, 64, 64, 128, 64, 128, 128, 192,
+                                  64, 128, 128, 192, 128, 192, 192, 255};
+  for (int i = 0; i < px * px; ++i) mask[i] = alpha[mask[i]];
+}
+
+void icons_init(void) {
+  size_t per_glyph = 0;
+  for (unsigned i = 0; i < 3; ++i) per_glyph += sizes[i] * sizes[i] * ui_scale * ui_scale;
+  size_t bytes = sizeof(catalog) / sizeof(*catalog) * per_glyph;
+  uint8_t *next = kalloc(bytes);
+  if (!next) return;
+  memset(next, 0, bytes);
+  for (unsigned n = 0; n < sizeof(catalog) / sizeof(*catalog); ++n) {
+    for (unsigned i = 0; i < 3; ++i) {
+      int px = sizes[i] * ui_scale;
+      catalog[n].masks[i] = next;
+      rasterize(next, px, &catalog[n]);
+      next += px * px;
+    }
+  }
+}
+
+void icon_draw_ui(gfx_context_t *ctx, int x, int y, const icon_t *icon,
+                  uint32_t ink, int size) {
+  unsigned n = 0;
+  while (n + 1 < sizeof(catalog) / sizeof(*catalog) && catalog[n].icon != icon) ++n;
+  const glyph_t *glyph = &catalog[n];
+  unsigned index = size == 24 ? 2 : size == 20 ? 1 : 0;
+  size = sizes[index];
+  int px = size * ui_scale;
+  rect_t r = {x * ui_scale, y * ui_scale, px, px}, clip;
+  if (!rect_intersect(&r, &ctx->clip_rect, &clip)) return;
+  const uint8_t *mask = glyph->masks[index];
+  if (!mask) {
+    for (unsigned i = 0; i < glyph->count; ++i) {
+      const stroke_t *s = &glyph->strokes[i];
+      gfx_draw_line(ctx, x + s->x1 * size / 24, y + s->y1 * size / 24,
+                    x + s->x2 * size / 24, y + s->y2 * size / 24, ink);
+    }
+    return;
+  }
+  for (int py = clip.y; py < clip.y + clip.h; ++py) {
+    const uint8_t *row = mask + (py - r.y) * px;
+    for (int x0 = clip.x; x0 < clip.x + clip.w; ++x0) {
+      uint8_t alpha = row[x0 - r.x];
+      if (alpha) aa_blend_pixel(ctx, x0, py, ink, alpha);
+    }
+  }
+}
+
+void icon_draw_outline(gfx_context_t *ctx, int x, int y, const icon_t *icon, uint32_t ink) {
+  icon_draw_ui(ctx, x, y, icon, ink, 16);
 }

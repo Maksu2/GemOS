@@ -25,7 +25,8 @@ static void term_render_status(const term_model_t *model, int32_t pid,
 
 /* The rows a line takes in a view this wide: long lines wrap */
 static uint32_t term_render_line_rows(const term_line_t *line, uint32_t width) {
-  return line->length == 0U ? 1U : (line->length + width - 1U) / width;
+  size_t cells = gemos_utf8_count(line->text, line->length);
+  return cells ? (cells + width - 1U) / width : 1U;
 }
 
 /* The newest lines, as many as fit above the footer; the oldest one shown
@@ -52,17 +53,15 @@ static void term_render_transcript(const term_model_t *model,
         &model->lines[(model->line_head + index) % UTERM2_SCROLLBACK_LINES];
     uint32_t parts = term_render_line_rows(line, width);
 
+    const char *text = line->text;
     for (uint32_t part = 0; part < parts; ++part) {
-      if (skip > 0U) {
-        skip--;
-        continue;
+      if (skip) {
+        --skip;
+      } else {
+        gemos_text_surface_write_text_n(cells, model->cols, model->rows,
+            UTERM2_TRANSCRIPT_ROW + row++, UTERM2_CONTENT_COL, line->style, text, width);
       }
-      if (part * width < line->length) {
-        gemos_text_surface_write_text_n(
-            cells, model->cols, model->rows, UTERM2_TRANSCRIPT_ROW + row,
-            UTERM2_CONTENT_COL, line->style, line->text + part * width, width);
-      }
-      row++;
+      for (uint32_t i = 0; i < width && *text; ++i) (void)gemos_utf8_znext(&text);
     }
   }
 }
@@ -84,24 +83,20 @@ static uint32_t term_render_prompt(const term_model_t *model,
   uint32_t prompt_row = model->rows - 1U;
   uint32_t prompt_length = (uint32_t)gemos_strlen(UTERM2_PROMPT);
   uint32_t available = model->cols - UTERM2_CONTENT_COL - prompt_length - 1U;
-  uint32_t input_start = 0;
-  uint32_t visible_length = model->input_length;
+  const char *start = model->input;
+  uint32_t cursor = gemos_utf8_count(model->input, model->cursor);
 
   gemos_text_surface_write_text(cells, model->cols, model->rows, prompt_row,
                                 UTERM2_CONTENT_COL, UTERM2_PROMPT_STYLE,
                                 UTERM2_PROMPT);
 
-  /* the end of a long input, and a cell for the cursor after it */
-  if (visible_length > available) {
-    input_start = visible_length - available;
-    visible_length = available;
+  while (cursor > available) {
+    (void)gemos_utf8_znext(&start);
+    --cursor;
   }
-
-  gemos_text_surface_write_text(cells, model->cols, model->rows, prompt_row,
-                                UTERM2_CONTENT_COL + prompt_length,
-                                UTERM2_TEXT_STYLE,
-                                model->input + input_start);
-  return UTERM2_CONTENT_COL + prompt_length + visible_length;
+  gemos_text_surface_write_text_n(cells, model->cols, model->rows, prompt_row,
+      UTERM2_CONTENT_COL + prompt_length, UTERM2_TEXT_STYLE, start, available);
+  return UTERM2_CONTENT_COL + prompt_length + cursor;
 }
 
 void term_render_build_frame(term_model_t *model, int32_t pid,

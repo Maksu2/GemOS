@@ -1,9 +1,11 @@
 #include <gemos/user_api.h>
+#include <gemos/canvas.h>
 #include <gemos/fs_abi.h>
 #include <gemos/package_abi.h>
 #include <gemos/setup_abi.h>
 #include <gemos/paths.h>
 #include <gemos/window_abi.h>
+#include <gemos/usb_files_abi.h>
 #include <string.h>
 
 /* The Rust event shape is used as the destination of a kernel copy. */
@@ -17,6 +19,19 @@ _Static_assert(GEMOS_CONSOLE_EVENT_KEY == 1 &&
                GEMOS_CONSOLE_EVENT_CLOSE_REQUEST == 2 &&
                GEMOS_WAIT_FOREVER == 0xFFFFFFFFU && GEMOS_ERR_INVAL == -1,
                "Update the Rust ABI constants");
+
+_Static_assert(sizeof(gemos_surface_t) == 16 && sizeof(gemos_point_t) == 8 &&
+                   sizeof(gemos_canvas_rect_t) == 16 && GEMOS_CANVAS_KEY_UP == 10 &&
+                   GEMOS_CANVAS_MAX_WIDTH == 1024 && GEMOS_CANVAS_MAX_HEIGHT == 768 &&
+                   GEMOS_ICON_PAINT == 13 && GEMOS_CANVAS_FIXED_WINDOW == 0x80000000U,
+               "Update the Rust canvas ABI");
+
+int32_t gemos_rust_canvas_open(const char *title, uint32_t width,
+                               uint32_t height, uint32_t flags) {
+  return gemos_canvas_open(title, width, height, flags);
+}
+
+uint32_t gemos_rust_ticks_ms(void) { return (uint32_t)gemos_ticks_ms(); }
 
 const uint32_t gemos_rust_key_escape = GEMOS_KEY_ESC;
 
@@ -123,8 +138,8 @@ int32_t gemos_rust_text_width(const char *text, uint32_t size) {
 }
 
 int32_t gemos_rust_directory_read(const char *path, uint32_t first,
-                                  gemos_directory_page_t *page) {
-  return gemos_syscall3(SYS_directory_read, (uintptr_t)path, first, (uintptr_t)page);
+                                  gemos_sized_directory_page_t *page) {
+  return gemos_syscall3(SYS_directory_read_sized, (uintptr_t)path, first, (uintptr_t)page);
 }
 
 int32_t gemos_rust_directory_create(const char *path) {
@@ -195,4 +210,30 @@ const char *gemos_rust_home(void) {
 /* LLVM can lower byte-slice equality to bcmp on the freestanding target. */
 int bcmp(const void *left, const void *right, size_t length) {
   return memcmp(left, right, length);
+}
+
+int32_t gemos_rust_usb_directory(const gemos_usb_ref_t *ref, uint32_t first,
+                                 gemos_sized_directory_page_t *page, uint32_t *directory) {
+  return gemos_syscall4(SYS_usb_directory_sized, (uintptr_t)ref, first, (uintptr_t)page,
+                        (uintptr_t)directory);
+}
+
+int32_t gemos_rust_copy_start(const void *source, const char *target, uint32_t usb) {
+  return gemos_syscall3(SYS_copy_start, (uintptr_t)source, (uintptr_t)target, usb);
+}
+
+int32_t gemos_rust_copy_poll(void) { return gemos_syscall0(SYS_copy_poll); }
+
+int32_t gemos_rust_copy_cancel(void) { return gemos_syscall0(SYS_copy_cancel); }
+
+int32_t gemos_rust_usb_copy(const gemos_usb_ref_t *ref, const char *target) {
+  return gemos_syscall2(SYS_usb_copy, (uintptr_t)ref, (uintptr_t)target);
+}
+
+int32_t gemos_rust_open_as(const char *path, uint32_t action) {
+  return gemos_syscall2(SYS_open_path_as, (uintptr_t)path, action);
+}
+
+uint32_t gemos_rust_files_media(void) {
+  return gemos_syscall0(SYS_files_media);
 }

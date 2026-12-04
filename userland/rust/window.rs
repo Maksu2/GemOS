@@ -9,6 +9,7 @@ const MENU_LABEL_BYTES: usize = 32;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Key {
     Byte(u8),
+    Unicode(char),
     Backspace,
     Enter,
     Escape,
@@ -25,7 +26,7 @@ pub enum Key {
 }
 
 impl Key {
-    fn from_character(character: u32) -> Self {
+    pub(crate) fn from_character(character: u32) -> Self {
         const MAPPED: [Key; 13] = [
             Key::Backspace, Key::Enter, Key::Escape, Key::Up, Key::Down, Key::Left,
             Key::Right, Key::Home, Key::End, Key::PageUp, Key::PageDown, Key::F2,
@@ -35,7 +36,8 @@ impl Key {
         let codes = unsafe { gemos_rust_window_keys };
         match codes.iter().position(|&code| u32::from(code) == character) {
             Some(index) => MAPPED[index],
-            None => Key::Byte(character as u8),
+            None if character < 0x80 => Key::Byte(character as u8),
+            None => Key::Unicode(char::from_u32(character).unwrap_or('\u{fffd}')),
         }
     }
 }
@@ -94,6 +96,9 @@ pub enum Icon {
     Disk = 10,
     Cd = 11,
     Usb = 12,
+    Paint = 13,
+    Photos = 14,
+    RichText = 15,
 }
 
 #[repr(C)]
@@ -127,7 +132,12 @@ impl DrawCommand {
 
 fn label<const N: usize>(bytes: &[u8]) -> [u8; N] {
     let mut out = [0; N];
-    let count = bytes.len().min(N - 1);
+    let mut count = bytes.len().min(N - 1);
+    if count < bytes.len() {
+        while count > 0 && bytes[count] & 0xc0 == 0x80 {
+            count -= 1;
+        }
+    }
     out[..count].copy_from_slice(&bytes[..count]);
     out
 }
@@ -167,6 +177,24 @@ impl Frame {
     pub fn fill(&mut self, rect: Rect, color: u32) {
         if rect.w > 0 && rect.h > 0 {
             self.push(1, rect, color, 0, b"");
+        }
+    }
+
+    pub fn round(&mut self, rect: Rect, radius: u32, color: u32) {
+        if rect.w > 0 && rect.h > 0 {
+            self.push(5, rect, color, radius, b"");
+        }
+    }
+
+    pub fn chrome(&mut self, rect: Rect) {
+        if rect.w > 0 && rect.h > 0 {
+            self.push(6, rect, 0, 0, b"");
+        }
+    }
+
+    pub fn ghost(&mut self, rect: Rect) {
+        if rect.w > 0 && rect.h > 0 {
+            self.push(7, rect, 0, 0, b"");
         }
     }
 
@@ -221,7 +249,7 @@ pub struct Window(i32);
 
 impl Window {
     pub fn open(title: &CStr, width: u32, height: u32, icon: Icon) -> Result<Self> {
-        syscall_result(unsafe { gemos_rust_window_open(title.as_ptr(), width, height, icon as u32) })
+        syscall_result(unsafe { gemos_rust_window_open(title.as_ptr(), width, height, icon as u32 | 0x4000_0000) })
             .map(Self)
     }
 

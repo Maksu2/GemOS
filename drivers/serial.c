@@ -5,6 +5,7 @@
  */
 
 #include "serial.h"
+#include "../kernel/boot_log.h"
 
 #include <stddef.h>
 
@@ -139,6 +140,7 @@ void serial_putc(char c) {
   serial_wait_tx_ready();
   outb(COM1 + DATA_REG, c);
   klog_putc(c); /* Also store in ring buffer */
+  boot_log_putc(c);
   if (serial_mirror != NULL) {
     serial_mirror(c); /* the text console on the screen */
   }

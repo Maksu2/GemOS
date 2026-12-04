@@ -1,5 +1,5 @@
 use super::{Result, syscall_result};
-use core::ffi::{CStr, c_char};
+use core::ffi::{CStr, c_char, c_void};
 
 pub const NAME_BYTES: usize = 56;
 pub const PATH_BYTES: usize = 128;
@@ -28,17 +28,44 @@ impl DirectoryEntry {
     }
 }
 
+pub const MEDIA_GEMFS: u32 = 1;
+pub const MEDIA_USB: u32 = 2;
+pub const MEDIA_CD: u32 = 4;
+pub const OPEN_PAINT: u32 = 1;
+pub const OPEN_WALLPAPER: u32 = 2;
+pub const OPEN_VERSIONS: u32 = 3;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DirectoryInfo {
+    pub size: u32,
+    flags: u32,
+}
+
+impl DirectoryInfo {
+    const EMPTY: Self = Self { size: 0, flags: 0 };
+
+    pub fn known(&self) -> bool { self.flags & 0x8000_0000 == 0 }
+    pub fn system(&self) -> bool { self.flags & 1 != 0 }
+}
+
 #[repr(C)]
 pub struct DirectoryPage {
     pub total: u32,
     pub generation: u32,
     count: u32,
     entries: [DirectoryEntry; PAGE_ENTRIES],
+    info: [DirectoryInfo; PAGE_ENTRIES],
 }
 
 impl DirectoryPage {
     pub const fn new() -> Self {
-        Self { total: 0, generation: 0, count: 0, entries: [DirectoryEntry::EMPTY; PAGE_ENTRIES] }
+        Self { total: 0, generation: 0, count: 0, entries: [DirectoryEntry::EMPTY; PAGE_ENTRIES],
+               info: [DirectoryInfo::EMPTY; PAGE_ENTRIES] }
+    }
+
+    pub fn info(&self, index: usize) -> Option<DirectoryInfo> {
+        self.entries().get(index).map(|_| self.info[index])
     }
 
     pub fn entries(&self) -> &[DirectoryEntry] {
@@ -54,6 +81,8 @@ unsafe extern "C" {
     fn gemos_rust_entry_delete(path: *const c_char) -> i32;
     fn gemos_rust_entry_copy(source: *const c_char, target: *const c_char) -> i32;
     fn gemos_rust_fs_generation() -> u32;
+    fn gemos_rust_open_as(path: *const c_char, action: u32) -> i32;
+    fn gemos_rust_files_media() -> u32;
     fn gemos_rust_home() -> *const c_char;
 }
 
@@ -90,6 +119,66 @@ pub fn open(path: &CStr) -> Result<()> {
     syscall_result(unsafe { gemos_rust_open_path(path.as_ptr()) }).map(|_| ())
 }
 
+pub fn open_as(path: &CStr, action: u32) -> Result<()> {
+    syscall_result(unsafe { gemos_rust_open_as(path.as_ptr(), action) }).map(|_| ())
+}
+
+pub fn media() -> u32 {
+    unsafe { gemos_rust_files_media() }
+}
+
 pub fn generation() -> u32 {
     unsafe { gemos_rust_fs_generation() }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct UsbRef {
+    pub media: u32,
+    pub directory: u32,
+    pub entry: u32,
+}
+
+unsafe extern "C" {
+    fn gemos_rust_usb_directory(reference: &UsbRef, first: u32, page: &mut DirectoryPage,
+                                directory: &mut u32) -> i32;
+    fn gemos_rust_usb_copy(reference: &UsbRef, target: *const c_char) -> i32;
+}
+
+pub fn usb_directory(reference: UsbRef, first: u32, page: &mut DirectoryPage) -> Result<u32> {
+    let mut directory = 0;
+    syscall_result(unsafe { gemos_rust_usb_directory(&reference, first, page, &mut directory) })?;
+    Ok(directory)
+}
+
+pub fn usb_copy(reference: UsbRef, target: &CStr) -> Result<()> {
+    syscall_result(unsafe { gemos_rust_usb_copy(&reference, target.as_ptr()) }).map(|_| ())
+}
+
+pub const COPY_CANCELLED: i32 = -14;
+
+unsafe extern "C" {
+    fn gemos_rust_copy_start(source: *const c_void, target: *const c_char, usb: u32) -> i32;
+    fn gemos_rust_copy_poll() -> i32;
+    fn gemos_rust_copy_cancel() -> i32;
+}
+
+/// Start the caller's single background copy. The kernel takes a snapshot
+/// of the source path/reference and destination before returning.
+pub fn copy_start(source: &CStr, usb: Option<UsbRef>, target: &CStr) -> Result<()> {
+    let result = match usb {
+        Some(reference) => unsafe {
+            gemos_rust_copy_start((&raw const reference).cast(), target.as_ptr(), 1)
+        },
+        None => unsafe { gemos_rust_copy_start(source.as_ptr().cast(), target.as_ptr(), 0) },
+    };
+    syscall_result(result).map(|_| ())
+}
+
+pub fn copy_pending() -> Result<bool> {
+    syscall_result(unsafe { gemos_rust_copy_poll() }).map(|result| result != 0)
+}
+
+pub fn copy_cancel() -> Result<()> {
+    syscall_result(unsafe { gemos_rust_copy_cancel() }).map(|_| ())
 }

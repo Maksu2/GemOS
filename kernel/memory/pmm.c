@@ -11,6 +11,10 @@
 /* Page tables, page directories and user pages of all processes. */
 #define PMM_FRAMES_MIN (2U * 1024U * 1024U)
 
+static uint32_t usable_kib;
+
+uint32_t pmm_usable_kib(void) { return usable_kib; }
+
 static int pmm_entry_valid(const e820_entry_t *entry) {
   /* ACPI 3.0: bit 0 clear means "ignore this entry" */
   return entry->length != 0 && (entry->acpi & 1U) != 0;
@@ -72,6 +76,8 @@ int pmm_plan(uintptr_t kernel_end, size_t heap_min, memory_layout_t *layout) {
       }
     }
   }
+
+  usable_kib = (uint32_t)((ram - ram_above) / 1024U);
 
   /* The heap needs one contiguous block after the kernel. */
   while (contiguous_end < PAGING_KERNEL_RAM_LIMIT &&

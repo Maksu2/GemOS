@@ -1,6 +1,11 @@
 #include "syscall.h"
+#include "gui/topbar/topbar.h"
+#include "../drivers/usb.h"
+#include "../drivers/atapi.h"
+#include "gui/wallpaper.h"
 
 #include "console.h"
+#include "app/app_manager.h"
 #include "fpu.h"
 #include "gdt.h"
 #include "idt.h"
@@ -9,10 +14,14 @@
 #include "process.h"
 #include "scheduler.h"
 #include "../apps/textedit/utextedit_launcher.h"
+#include "../apps/paint/paint.h"
+#include "../apps/photos/photos.h"
 
 #include "../drivers/pit.h"
 #include "../drivers/serial.h"
 #include "fs/gemfs.h"
+#include "fs/copy_job.h"
+#include "fs/usb_files.h"
 #include "include/heap.h"
 #include "pkg/package.h"
 #include "setup/setup.h"
@@ -500,6 +509,49 @@ static int syscall_window_open(const char *title_ptr, uint32_t width,
   return console_open_window(scheduler_get_current_pid(), title, width, height, icon);
 }
 
+static int syscall_canvas_open(const char *title_ptr, uint32_t width,
+                               uint32_t height, uint32_t flags) {
+  char title[GEMOS_CONSOLE_MAX_TITLE + 1];
+  if (!copy_user_string(title, title_ptr, sizeof(title))) return GEMOS_ERR_FAULT;
+  return console_open_canvas(scheduler_get_current_pid(), title, width, height, flags);
+}
+
+static int syscall_canvas_present(int handle, const void *pointer) {
+  gemos_canvas_update_t update;
+  if (!copy_from_user(&update, pointer, sizeof(update))) return GEMOS_ERR_FAULT;
+  return console_present_canvas(scheduler_get_current_pid(), handle, &update);
+}
+
+static int syscall_canvas_text(const void *pointer) {
+  gemos_canvas_text_t request;
+  char text[GEMOS_DRAW_TEXT_BYTES];
+  if (!copy_from_user(&request, pointer, sizeof(request))) return GEMOS_ERR_FAULT;
+  if (!request.width || request.width > GEMOS_CANVAS_MAX_WIDTH ||
+      !request.height || request.height > GEMOS_CANVAS_MAX_HEIGHT ||
+      request.stride < request.width || request.stride > GEMOS_CANVAS_MAX_WIDTH ||
+      request.x < -2048 || request.x > 2048 || request.y < -2048 || request.y > 2048 ||
+      request.size < 10 || request.size > 24 || request.color > 0xffffffU)
+    return GEMOS_ERR_INVAL;
+  process_t *process = syscall_current_process();
+  size_t span = ((request.height - 1U) * request.stride + request.width) * 4U;
+  if (!process || !request.pixels ||
+      !paging_is_user_range_mapped(process->as.page_directory,
+                                   (uintptr_t)request.pixels, span, 1) ||
+      !copy_user_string(text, request.text, sizeof(text))) return GEMOS_ERR_FAULT;
+
+  gfx_context_t ctx;
+  gfx_init_context(&ctx, request.pixels, request.width, request.height,
+                   request.stride * 4U, 32);
+  static fpu_state_t process_fpu;
+  static fpu_state_t clean_fpu;
+  fpu_save(&process_fpu);
+  fpu_init_state(&clean_fpu);
+  fpu_restore(&clean_fpu);
+  font_draw_pixels(&ctx, request.x, request.y, text, (int)request.size, request.color);
+  fpu_restore(&process_fpu);
+  return GEMOS_OK;
+}
+
 static int syscall_window_present(int handle, const void *commands, uint32_t count) {
   if (count > GEMOS_DRAW_LIMIT) {
     return GEMOS_ERR_TOO_BIG;
@@ -510,12 +562,14 @@ static int syscall_window_present(int handle, const void *commands, uint32_t cou
   return console_present_window(scheduler_get_current_pid(), handle, window_commands, count);
 }
 
-static int syscall_window_menu(int handle, const void *request) {
+static int syscall_window_menu(int handle, const void *request, bool actions) {
   gemos_window_menu_t menu;
   if (!copy_from_user(&menu, request, sizeof(menu))) {
     return GEMOS_ERR_FAULT;
   }
-  return console_window_menu(scheduler_get_current_pid(), handle, &menu);
+  uint32_t owner = scheduler_get_current_pid();
+  return actions ? console_window_actions(owner, handle, &menu) :
+                   console_window_menu(owner, handle, &menu);
 }
 
 static int syscall_text_width(const char *text_ptr, uint32_t size) {
@@ -564,18 +618,50 @@ static void directory_entry(void *ctx, const gemfs_entry_t *entry) {
   }
 }
 
-static int syscall_directory_read(uintptr_t path_ptr, uint32_t first, void *out) {
+static int syscall_directory_read(uintptr_t path_ptr, uint32_t first, void *out, bool sized) {
   char path[GEMFS_PATH_MAX];
   int result = (int)copy_user_path(path, path_ptr);
   if (result != GEMOS_OK) return result;
 
   /* Per-call storage: the process may sleep while GemFS is busy. */
-  gemos_directory_page_t page = {0};
-  directory_read_t read = {first, &page};
-  result = gemfs_list(path, directory_entry, &read, &page.generation);
+  gemos_sized_directory_page_t page = {0};
+  directory_read_t read = {first, &page.page};
+  result = gemfs_list_sized(path, directory_entry, &read, &page.page.generation,
+                            first, sized ? page.info : NULL);
   if (result < 0) return directory_error(result);
-  page.total = (uint32_t)result;
-  return copy_to_user(out, &page, sizeof(page)) ? GEMOS_OK : GEMOS_ERR_FAULT;
+  page.page.total = (uint32_t)result;
+  return copy_to_user(out, &page, sized ? sizeof(page) : sizeof(page.page)) ?
+         GEMOS_OK : GEMOS_ERR_FAULT;
+}
+
+static int syscall_usb_directory(const void *request, uint32_t first,
+                                 void *out, uint32_t *dir_out, bool sized) {
+  gemos_usb_ref_t ref;
+  if (!copy_from_user(&ref, request, sizeof(ref))) return GEMOS_ERR_FAULT;
+  gemos_sized_directory_page_t page = {0};
+  uint32_t directory;
+  int result = usb_files_directory(&ref, first, &page.page, &directory, sized ? page.info : NULL);
+  if (result != GEMOS_OK) return result;
+  return copy_to_user(out, &page, sized ? sizeof(page) : sizeof(page.page)) &&
+         copy_to_user(dir_out, &directory, sizeof(directory)) ? GEMOS_OK : GEMOS_ERR_FAULT;
+}
+
+static int syscall_usb_copy(const void *request, uintptr_t path_ptr) {
+  gemos_usb_ref_t ref;
+  char path[GEMFS_PATH_MAX];
+  if (!copy_from_user(&ref, request, sizeof(ref))) return GEMOS_ERR_FAULT;
+  int result = (int)copy_user_path(path, path_ptr);
+  return result == GEMOS_OK ? usb_files_copy(&ref, path) : result;
+}
+
+static int syscall_wallpaper(const void *pointer) {
+  gemos_wallpaper_t image;
+  char path[GEMFS_PATH_MAX];
+  if (!copy_from_user(&image, pointer, sizeof(image))) {
+    return GEMOS_ERR_FAULT;
+  }
+  int result = (int)copy_user_path(path, (uintptr_t)image.path);
+  return result == GEMOS_OK ? wallpaper_apply(&image, path) : result;
 }
 
 static int syscall_directory_create(uintptr_t path_ptr) {
@@ -613,6 +699,28 @@ static int syscall_entry_copy(uintptr_t source_ptr, uintptr_t target_ptr) {
   if (result != GEMOS_OK) return result;
   result = gemfs_copy_user(source, target);
   return result == GEMFS_OK ? GEMOS_OK : directory_error(result);
+}
+
+static int syscall_copy_start(uintptr_t source_ptr, uintptr_t target_ptr, uint32_t usb) {
+  char source[GEMFS_PATH_MAX];
+  char target[GEMFS_PATH_MAX];
+  gemos_usb_ref_t ref;
+  if (usb > 1) return GEMOS_ERR_INVAL;
+  int result = (int)copy_user_path(target, target_ptr);
+  if (result != GEMOS_OK) return result;
+  if (usb) {
+    if (!copy_from_user(&ref, (const void *)source_ptr, sizeof(ref))) return GEMOS_ERR_FAULT;
+    return copy_job_start(NULL, &ref, target);
+  }
+  result = (int)copy_user_path(source, source_ptr);
+  return result == GEMOS_OK ? copy_job_start(source, NULL, target) : result;
+}
+
+static int syscall_copy_poll(void) {
+  int result, gemfs_status;
+  int progress = copy_job_poll(&result, &gemfs_status);
+  if (progress != GEMOS_OK) return progress;
+  return result != GEMOS_OK && gemfs_status ? directory_error(result) : result;
 }
 
 static int syscall_entry_rename(uintptr_t path_ptr, uintptr_t name_ptr) {
@@ -716,17 +824,54 @@ static int syscall_memory(uint32_t size, uintptr_t info_ptr) {
   return result;
 }
 
-static int syscall_open_path(uintptr_t path_ptr) {
+int gui_open_path(const char *path) {
+  int pid = -1;
+  if (path_ends_in(path, ".txt") || path_ends_in(path, ".gemtext")) {
+    pid = utextedit_launcher_spawn(path);
+  } else if (path_ends_in(path, ".rtf")) {
+    const char *program = "/Apps/rich-text/RICHTEXT.ELF";
+    gemfs_stat_t info;
+    if (gemfs_stat(program, &info) != GEMFS_OK || info.type != GEMFS_TYPE_FILE)
+      return GEMOS_ERR_NOENT;
+    pid = process_spawn_user_with_arg(program, path);
+  } else if (path_ends_in(path, ".png") || path_ends_in(path, ".jpg") || path_ends_in(path, ".jpeg")) {
+    pid = photos_launch(path);
+  } else if (path_ends_in(path, ".bmp")) {
+    pid = paint_launch(path);
+  } else if (path_ends_in(path, ".elf")) {
+    return process_spawn_user_from_file(path) >= 0 ? GEMOS_OK : GEMOS_ERR_INVAL;
+  } else {
+    return GEMOS_ERR_INVAL;
+  }
+  if (pid < 0) return GEMOS_ERR_BUSY;
+  shell_note_recent(path);
+  return GEMOS_OK;
+}
+
+static int syscall_open_path_as(uintptr_t path_ptr, uint32_t action) {
+  if (action == GEMOS_OPEN_CD_VERSIONS) {
+    if (!atapi_drive_count()) return GEMOS_ERR_NOENT;
+    app_open("Version Manager");
+    return GEMOS_OK;
+  }
   char path[GEMFS_PATH_MAX];
   int result = (int)copy_user_path(path, path_ptr);
   if (result != GEMOS_OK) return result;
-  if (path_ends_in(path, ".txt") || path_ends_in(path, ".gemtext")) {
-    return utextedit_launcher_spawn(path) >= 0 ? GEMOS_OK : GEMOS_ERR_BUSY;
+  if (!(path_ends_in(path, ".bmp") || path_ends_in(path, ".png") ||
+        path_ends_in(path, ".jpg") || path_ends_in(path, ".jpeg"))) return GEMOS_ERR_INVAL;
+  if (action == GEMOS_OPEN_PAINT) {
+    if (paint_launch(path) < 0) return GEMOS_ERR_BUSY;
+    shell_note_recent(path);
+    return GEMOS_OK;
   }
-  if (path_ends_in(path, ".elf")) {
-    return process_spawn_user_from_file(path) >= 0 ? GEMOS_OK : GEMOS_ERR_INVAL;
-  }
+  if (action == GEMOS_OPEN_WALLPAPER) return photos_set_wallpaper(path) >= 0 ? GEMOS_OK : GEMOS_ERR_BUSY;
   return GEMOS_ERR_INVAL;
+}
+
+static int syscall_open_path(uintptr_t path_ptr) {
+  char path[GEMFS_PATH_MAX];
+  int result = (int)copy_user_path(path, path_ptr);
+  return result == GEMOS_OK ? gui_open_path(path) : result;
 }
 
 /*
@@ -793,13 +938,17 @@ void syscall_interrupt_handler(registers_t *regs) {
     regs->eax = syscall_window_present((int)regs->ebx, (const void *)regs->ecx, regs->edx);
     break;
   case SYS_window_menu:
-    regs->eax = syscall_window_menu((int)regs->ebx, (const void *)regs->ecx);
+  case SYS_window_actions:
+    regs->eax = syscall_window_menu((int)regs->ebx, (const void *)regs->ecx,
+                                    regs->eax == SYS_window_actions);
     break;
   case SYS_text_width:
     regs->eax = syscall_text_width((const char *)regs->ebx, regs->ecx);
     break;
   case SYS_directory_read:
-    regs->eax = syscall_directory_read(regs->ebx, regs->ecx, (void *)regs->edx);
+  case SYS_directory_read_sized:
+    regs->eax = syscall_directory_read(regs->ebx, regs->ecx, (void *)regs->edx,
+                                      regs->eax == SYS_directory_read_sized);
     break;
   case SYS_directory_create:
     regs->eax = syscall_directory_create(regs->ebx);
@@ -844,6 +993,44 @@ void syscall_interrupt_handler(registers_t *regs) {
   case SYS_file_write_at:
     regs->eax = syscall_file_write_at((uintptr_t)regs->ebx, regs->ecx,
                                       (uintptr_t)regs->edx, regs->esi);
+    break;
+  case SYS_usb_directory:
+  case SYS_usb_directory_sized:
+    regs->eax = (uint32_t)syscall_usb_directory((const void *)regs->ebx, regs->ecx,
+                           (void *)regs->edx, (void *)regs->esi, regs->eax == SYS_usb_directory_sized);
+    break;
+  case SYS_usb_copy:
+    regs->eax = (uint32_t)syscall_usb_copy((const void *)regs->ebx, regs->ecx);
+    break;
+  case SYS_copy_start:
+    regs->eax = syscall_copy_start(regs->ebx, regs->ecx, regs->edx);
+    break;
+  case SYS_copy_poll:
+    regs->eax = syscall_copy_poll();
+    break;
+  case SYS_copy_cancel:
+    regs->eax = copy_job_cancel();
+    break;
+  case SYS_wallpaper:
+    regs->eax = (uint32_t)syscall_wallpaper((const void *)regs->ebx);
+    break;
+  case SYS_canvas_open:
+    regs->eax = (uint32_t)syscall_canvas_open((const char *)regs->ebx, regs->ecx,
+                                             regs->edx, regs->esi);
+    break;
+  case SYS_canvas_present:
+    regs->eax = (uint32_t)syscall_canvas_present((int)regs->ebx, (const void *)regs->ecx);
+    break;
+  case SYS_canvas_text:
+    regs->eax = (uint32_t)syscall_canvas_text((const void *)regs->ebx);
+    break;
+  case SYS_files_media:
+    regs->eax = (gemfs_available() ? GEMOS_MEDIA_GEMFS : 0) |
+                (usb_port_attached() ? GEMOS_MEDIA_USB : 0) |
+                (atapi_drive_count() ? GEMOS_MEDIA_CD : 0);
+    break;
+  case SYS_open_path_as:
+    regs->eax = syscall_open_path_as(regs->ebx, regs->ecx);
     break;
   case SYS_file_info:
     regs->eax = syscall_file_info((uintptr_t)regs->ebx, (uintptr_t)regs->ecx);

@@ -48,6 +48,23 @@ enum {
   SYS_file_read_at = 30,
   SYS_file_write_at = 31,
   SYS_file_info = 32,
+  SYS_canvas_open = 33,
+  SYS_canvas_present = 34,
+  SYS_canvas_text = 35,
+  SYS_usb_directory = 36,
+  SYS_usb_copy = 37,
+  SYS_wallpaper = 38, /* gemos_wallpaper_t in wallpaper_abi.h */
+  /* One asynchronous copy per process. The source is a path or a
+   * gemos_usb_ref_t (third argument 0 or 1). Poll returns 1 while
+   * pending, otherwise consumes the result. Cancel requests rollback. */
+  SYS_copy_start = 39,
+  SYS_copy_poll = 40,
+  SYS_copy_cancel = 41,
+  SYS_directory_read_sized = 42,
+  SYS_usb_directory_sized = 43,
+  SYS_files_media = 44,
+  SYS_open_path_as = 45,
+  SYS_window_actions = 46, /* gemos_window_menu_t, position supplied by WM */
 };
 
 /* timeout_ms for SYS_console_wait_event: no timeout */
@@ -72,6 +89,7 @@ enum {
   GEMOS_ERR_FORMAT = -12,
   /* not enough RAM */
   GEMOS_ERR_NOMEM = -13,
+  GEMOS_ERR_CANCELLED = -14,
 };
 
 #endif /* GEMOS_SYSCALL_ABI_H */

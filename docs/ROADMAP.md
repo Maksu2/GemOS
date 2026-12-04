@@ -101,7 +101,7 @@ Zasady:
 - **Paint** otwiera PNG i JPEG i zapisuje PNG.
 - **Nazwy z polskimi literami** z pendrive'a do etapu 0.8 dostają litery bez ogonków.
 
-**Nie teraz:** zapis na pendrive, kontrolery USB inne niż OHCI (0.10) i HEIC z iPhone'a (na Macu: eksport do JPEG).
+**Nie teraz:** zapis na pendrive, UHCI i huby (0.9.1) oraz HEIC z iPhone'a.
 
 **Na Toshibie:** folder zdjęć z Maca kopiuje się z pendrive'a, a zdjęcie z aparatu otwiera się w rozsądnym czasie.
 
@@ -111,14 +111,13 @@ Zasady:
 
 **Zakres:**
 
-- **Porządne wyłączanie:** ACPI (stan S5 z tablic BIOS-u), a APM jako zapas dla starszych BIOS-ów. Toshiba gaśnie sama.
-- **Bateria i zasilacz** w topbarze.
+- **Porządne wyłączanie:** ACPI (stan S5 z tablic BIOS-u), z APM jako zapasem dla starszych BIOS-ów i ekranem ręcznego wyłączenia.
 - **Menedżer zadań:** procesy, pamięć każdego z nich, zakończenie procesu, zajętość RAM-u i dysku.
 - **Informacje o systemie:** procesor, RAM, karta i tryb grafiki, dyski i urządzenia PCI. To pomoże też z „uniwersalnie”, bo widać, czego GemOS nie zna.
-- **Ustawienia:** data i godzina oraz tapeta z obrazka.
-- **Log na dysku:** log startu zapisany w pliku, do diagnozy prawdziwego sprzętu bez kabla szeregowego.
+- **Ustawienia:** ręczna data i godzina oraz tapeta z obrazka. Po utracie ustawień CMOS zegar można ustawić ponownie.
+- **Log na dysku:** jeden plik ostatniego startu do 16 KiB, do diagnozy prawdziwego sprzętu bez kabla szeregowego.
 
-**Na Toshibie:** Shutdown wyłącza laptopa, a stan baterii zgadza się z rzeczywistością.
+**Na Toshibie do sprawdzenia:** czy jej BIOS obsługuje wyłączenie przez ACPI S5 lub APM.
 
 ### 0.8 — Polskie litery
 
@@ -132,7 +131,8 @@ Zasady:
 - edytor, Terminal i Files;
 - długie nazwy FAT przy kopiowaniu z pendrive'a.
 
-Czcionka konsoli startowej z BIOS-u zostaje bez ogonków; to tylko log.
+Czcionka konsoli startowej z BIOS-u zostaje bez ogonków. Zasady nazw, limity
+i zgodność opisuje [UTF-8 w GemOS](UTF8.md).
 
 ### 0.9 — Edytor z formatowaniem
 
@@ -144,9 +144,9 @@ Czcionka konsoli startowej z BIOS-u zostaje bez ogonków; to tylko log.
 - pogrubienie, kursywa, przekreślenie i reszta stylów;
 - zapis do podzbioru RTF.
 
-Fonty leżą jako pliki na GemFS, a nie w jądrze, więc dawny limit dyskietki go nie dotyczy. Potrzebuje płótna z 0.5 i polskich liter z 0.8.
+Fonty leżą jako pliki na GemFS, a nie w jądrze, więc dawny limit dyskietki go nie dotyczy. Potrzebuje płótna z 0.5 i polskich liter z 0.8. [Instalacja i podzbiór RTF](RICH-TEXT.md).
 
-### 0.10 — Sprzęt szerzej
+### 0.9.1 — Sprzęt szerzej
 
 **Cel:** USB i dyski działają na typowym PC z epoki, nie tylko na kontrolerach jak w Toshibie.
 
@@ -157,12 +157,41 @@ Fonty leżą jako pliki na GemFS, a nie w jądrze, więc dawny limit dyskietki g
 - Płyta instalacyjna bez emulacji dyskietki (niżej, „Ograniczenia”).
 - Reszta według tego, co pokażą Informacje o systemie z 0.7 na maszynach, które znajdziemy.
 
+[Limity USB, rozruch płyty i testy](HARDWARE-091.md).
+
 ### 1.0 — stabilizacja i wydanie
 
-- **Znane problemy z [AGENTS.md](../AGENTS.md):** GUI nie może stać, gdy GemFS czyta albo zapisuje coś długo (przy zdjęciach to zaboli), a długi render ma dać się przerwać.
+- **Kandydat 1.0.0-rc1:** operacje GemFS w tle, anulowanie kopiowania i podział renderowania na pasy. [Konfiguracje, aktualizacja, kopia i checklisty](STABILITY-RC.md).
 - **Wydajność na K6-2.**
 - **Porządek w dokumentacji.**
 - **Pierwsze wydanie bez dopisku „test”.**
+
+### 1.1 — redesign interfejsu
+
+**Status:** wdrożenie na gałęzi `codex/1.1-redesign`, build testowy. Bazą jest 1.0.0-rc1 (`27e1a69`). Stan i sposób weryfikacji są w [REDESIGN.md](REDESIGN.md).
+
+**Cel:** ujednolicić interfejs GemOS wokół dolnego paska zadań i czytelnych, płaskich okien na DSTN 800×600, z tym samym układem w pozostałych trybach.
+
+**Wzorzec wyglądu:** załączona makieta HTML „GemOS 1.1 Redesign”. Przy rozbieżności z opisem albo planem pierwszeństwo ma wygląd ekranów GemOS wynikający z HTML i CSS w widoku 1:1, w tym wymiary, kolory, typografia, odstępy i stany kontrolek. Ikony aplikacji tworzą autorski, odrębny zestaw spójny z tym układem. Otoczenie prezentacji, symulacja DSTN oraz przykładowe dane nie są częścią interfejsu systemu. Funkcje korzystają z rzeczywistych danych GemOS.
+
+#### Kolejność wdrożenia
+
+1. **Pasek zadań i Start.** Usunąć górny pasek i zastąpić dock paskiem o wysokości 44 px. Obszar roboczy zaczyna się w `y=0`. Start ma 44×36 px, przypięta aplikacja bez okna ma 40×36 px. Przyciski okien mają wysokość 36 px, przerwę 3 px, szerokość 38–150 px i tytuł od 76 px. Klik aktywnego okna minimalizuje je, klik innego przełącza fokus lub przywraca. Gdy zabraknie miejsca, dostęp do każdego okna zachowa przewijana myszą i klawiaturą lista przycisków o minimalnej szerokości 38 px. Zegar i data z RTC oraz wskaźnik USB nie odpytują nośnika podczas rysowania. Zmiany odświeżają sam zasobnik. Start (420×444 px) ma wyszukiwanie, siatkę 4×3 z dostępem do zainstalowanych paczek, faktycznie otwarte ostatnie pliki, Restart i Shut down. Esc i klik poza panelem zamykają go. `Install GemOS` pojawia się w trybie instalacji. Wyszukiwanie obejmuje aplikacje i listę Recent. Recent przechowuje krótką listę z bieżącej sesji.
+2. **Okna i wspólne kontrolki.** Ramka 1 px, promień 10, tytuł 34 px, opcjonalna belka poleceń 44 px. Aktywność różnicują jednocześnie belka, ramka, tekst i ikona. Zaokrąglenia użyją masek policzonych przy starcie dla obu skal. Podstawa przy rogach będzie odtwarzana także w klatkach częściowych, a antyaliasing dotyczy wyłącznie krawędzi maski. Interfejs nie stosuje animacji, gradientów, rozmycia, przezroczystości powierzchni ani cieni. Wszystkie wymiary przechodzą przez `ui_scale`. Rozmiary tekstu bierzemy z HTML, w tym 12 px dla daty i pomocniczych etykiet w Files, a rasteryzacja fontu pozostaje w skali szarości. Jądro i SDK Rust współdzielą specyfikację i obliczanie geometrii ghost, pill, list, separatorów i menu. Kontrolki na płótnie korzystają z tych samych wymiarów, stanów i kolorów.
+3. **Files jako pierwsza migracja.** Wdrożyć Back/Up, ścieżkę, New folder, panel Places/Drives, tabelę Name/Type/Size i pasek stanu. USB i CD mają być dostępne w panelu wtedy, gdy istnieje rzeczywista ścieżka obsługi danego nośnika. Rozmiar pochodzi z danych systemu plików. Menu zachowuje uprawnienia, obsługuje Open, Open with Paint i Set as wallpaper dla pasujących plików oraz Rename, Copy i Delete tam, gdzie są dozwolone. Zachować obsługę schowka i anulowania kopiowania z 1.0 RC.
+4. **Migracja pozostałych aplikacji.** Rich Text dostaje New/Open/Save, listę fontów i rozmiaru oraz B/I/U/S. Paint dostaje New/Open/Save/Undo, kapsułę narzędzi, listę grubości i próbki kolorów z przyciskiem własnego koloru. Photos, Text Editor, Terminal, Version Manager i Log Viewer używają wspólnej belki i kontrolek. Menu aplikacji trafiają do ich okien. Task Manager dostaje zakładki Processes/Performance w kapsule oraz większy wykres wybranego zasobu po prawej. Źródła danych pozostają te same. Transfer ATA nadal jest pokazywany w KiB/s, zajętość GemFS osobno.
+
+#### Decyzje techniczne do akceptacji
+
+- **Paleta RGB565.** Obowiązują kolory z HTML, w tym `hover #DCD8CF`, `chrome-off #D5D1C8` i `edge #2F2D29`. Sprawdzać stykające się powierzchnie po kwantyzacji sterownika. Dla par `hover / chrome-off` i `edge / desk` różnica spada poniżej 8 w co najmniej jednym kanale. Wynik należy udokumentować wraz ze zrzutem 16 bpp. Ewentualna korekta makiety wymaga osobnego uzgodnienia.
+- **Okna tekstowe i ABI.** Najpierw przenieść istniejące menu obsługiwane przez jądro do okna. Terminal i Text Editor używają opcjonalnie syscalla `SYS_window_actions` do rejestrowania poleceń w menu „⋯”. Akcje używają istniejącego zdarzenia menu, a aplikacje spoza tego etapu zachowują dotychczasowe ABI. Siatka tekstowa zachowuje geometrię klienta właściwą dla wysokości nowej ramki. W Files dane rozmiarów będą miały osobny zgodny odczyt, jeśli stary rekord katalogu nie wystarczy. Format GemFS, GPK i bootloader pozostają dotychczasowe.
+- **Koszt odświeżania.** Zmiana aktywnego obszaru hover odświeża co najwyżej poprzedni i nowy prostokąt. Szerokość tytułu jest buforowana i zmienia się przy otwarciu, zamknięciu, zmianie tytułu lub układu paska. Zachować pasy renderowania i istniejące oczekiwanie na dysk w tle z RC. Propozycja: tryb automatycznego przeciągania obrysem przenieść do poczekalni do czasu pomiaru na fizycznej Toshibie. W pierwszym przebiegu zachować obecne przeciąganie i zmianę rozmiaru.
+
+#### Weryfikacja
+
+- Przepisać smoke pod dolny pasek. Sprawdzić mysz i klawiaturę, zamykanie Start, pomijanie niedostępnych aplikacji, ukrywanie tytułów przy wielu oknach, minimalizację, przywracanie i geometrię obszaru roboczego. Potwierdzić, że hover i zegar nie powodują pełnych klatek, a częściowy render odsłoniętych rogów zgadza się pikselowo z pełnym. W macierzy `--bpp 16` raportować pary sąsiednich kolorów, które nie osiągają różnicy 8 poziomów na kanał, z podaniem rzeczywistych wartości.
+- Uruchomić pełną macierz QEMU, w tym 800×600/16 i 32 bpp, skalę 2, `make check-cpu`, przekrojowe scenariusze aplikacji i aktualizację z 1.0 RC przez FAT32/OHCI. Porównać RAM przed i po w tych samych profilach i zachować zrzuty rzeczywistych ekranów. Aktualizacja ma zachować MBR, Stage 1/2, pliki i zainstalowany Rich Text z fontami. Opisać zmiany w AGENTS.md i dokumentacji po implementacji.
+- Na fizycznej Toshibie sprawdzić czytelność belki, ikon i zaznaczeń na DSTN, kliknięcia i klawisze, zmianę fokusu, przewijanie, menu w Files oraz rozpoznanie pendrive’a podłączonego po starcie z HDD. Do próby aktualizacji użyć kopii dysku. Znany problem startu Stage 2 z podłączonym USB pozostaje osobnym zadaniem.
 
 ## Etap ruchomy: gra i dźwięk
 
@@ -180,7 +209,7 @@ Może wejść w dowolnym miejscu po 0.5, kiedy przyjdzie ochota:
             └─> 0.9 Edytor z formatowaniem <────────────────────────────┘
 ```
 
-0.7 (bez tapety) i 0.10 nie zależą od niczego nowego: można je przestawić, jeśli sprzęt tego zażąda.
+0.7 (bez tapety) i 0.9.1 nie zależą od niczego nowego: można je przestawić, jeśli sprzęt tego zażąda.
 
 ## Ograniczenia, o których pamiętamy
 
@@ -189,7 +218,7 @@ Może wejść w dowolnym miejscu po 0.5, kiedy przyjdzie ochota:
   - S3 ViRGE/MX 2 MB, czyli 800×600×32 na wolnym ekranie DSTN;
   - USB przez NEC OHCI, BIOS z ACPI.
   - Napęd CD martwy, a BIOS nie startuje z USB. Aktualizacje idą tylko przez paczkę GPK na pendrivie. Gdy system przestanie startować, ratunkiem jest przełożenie dysku do Asusa i instalacja z płyty.
-- **Dyskietek nie używamy.** Instalacja jest z płyty, aktualizacje przez USB. Płyta startuje jednak instalator jako obraz dyskietki 1,44 MB (emulacja El Torito), więc do świeżej instalacji jądro musi zmieścić się w ok. 1,4 MB. Dziś ma 0,72 MB. Aktualizacja przez USB tego limitu nie ma (obszar startowy dysku: 4 MB). Zanim jądro się zbliży do limitu, płyta przejdzie na start bez emulacji (0.10).
+- **Dyskietek nie używamy.** Instalacja jest z płyty, aktualizacje przez USB. Od 0.9.1 płyta startuje bez emulacji El Torito. Rozmiar instalowanego jądra ogranicza obszar startowy dysku, około 4 MB. Zgodność wsteczna BIOS-u i dotychczasowe limity paczek są opisane w [dokumentacji sprzętu](HARDWARE-091.md).
 - **Zmiana ABI psuje stare paczki aplikacji**, jak przy 0.4. Plan etapu mówi to wprost.
 - **Ograniczenia formatów:** RAM ponad 2 GB nieużywany, dysk do 128 GiB (LBA28).
 
@@ -203,5 +232,6 @@ Pomysły bez miejsca w planie. Wracają przy przeglądzie roadmapy albo na proś
 - DMA na IDE (szybszy dysk), LBA48 (dyski ponad 128 GiB).
 - Warstwy, zaznaczanie i przycinanie w Paincie.
 - Powłoka w userlandzie, GUI w userlandzie.
+- Alternatywne palety oraz opcjonalne przeciąganie okien obrysem po pomiarach na fizycznym sprzęcie.
 - Wycofanie dyskietek z wydań (zostaje obraz w płycie).
 - Nie planujemy: SMP, 64 bity, RAM ponad 2 GB, sloty A/B jądra (autor odrzucił 28.11).

@@ -100,7 +100,13 @@ DISK_IMAGE := $(BUILD_DIR)/disk.img
 UPDATE_IMAGE := $(BUILD_DIR)/update.img
 INSTALL_IMAGE := $(BUILD_DIR)/install.img
 SYSTEM_PACKAGE := $(BUILD_DIR)/GEMOS.GPK
+RICHTEXT_PACKAGE := $(BUILD_DIR)/RICHTEXT.GPK
+RICHTEXT_FONTS := $(wildcard assets/richtext/*.GFN) assets/richtext/OFL-FONTS.TXT
 CD_IMAGE := $(BUILD_DIR)/gemos.iso
+CD_BOOTSTRAP := $(BUILD_DIR)/cdboot.bin
+CD_STAGE2 := $(BUILD_DIR)/cdloader.bin
+CD_BOOT_IMAGE := $(BUILD_DIR)/bootcd.bin
+CD_INSTALL_AREA := $(BUILD_DIR)/install-cd.img
 RUST_SDK := $(RUST_BUILD_DIR)/libgemos.rlib
 RUST_DEMO_LIB := $(RUST_BUILD_DIR)/librustdemo.a
 RUST_EXPLORER_LIB := $(RUST_BUILD_DIR)/libexplorer.a
@@ -115,9 +121,9 @@ RUST_DATA_IMAGE := $(RUST_BUILD_DIR)/data.img
 # The order below is the link order. entry.S must stay first: stage 2 jumps
 # to the first byte of the kernel image (0x100000), which must be _start.
 KERNEL_ASM_SOURCES := kernel/entry.S kernel/interrupts.S \
-                      kernel/context_switch.S kernel/gdt_flush.S
+                      kernel/context_switch.S kernel/gdt_flush.S drivers/apm.S
 
-KERNEL_C_SOURCES := kernel/kernel.c kernel/console.c kernel/gdt.c kernel/idt.c \
+KERNEL_C_SOURCES := kernel/kernel.c kernel/boot_log.c kernel/console.c kernel/gdt.c kernel/idt.c \
                     kernel/fpu.c \
                     kernel/isr.c kernel/scheduler.c kernel/process.c kernel/elf.c \
                     kernel/syscall.c kernel/heap.c \
@@ -126,17 +132,18 @@ KERNEL_C_SOURCES := kernel/kernel.c kernel/console.c kernel/gdt.c kernel/idt.c \
                     kernel/gfx/rect.c kernel/gfx/context.c kernel/gfx/primitives.c \
                     kernel/gfx/icons.c \
                     kernel/gfx/font/font.c \
-                    kernel/gui/desktop.c kernel/gui/user_draw.c kernel/gui/window/window.c \
-                    kernel/gui/wm/wm.c kernel/gui/topbar/topbar.c \
+                    kernel/gui/desktop.c kernel/gui/default_wallpaper.c kernel/gui/wallpaper.c kernel/gui/user_draw.c kernel/gui/window/window.c \
+                    kernel/gui/wm/wm.c kernel/gui/topbar/topbar.c kernel/ui/round.c \
                     kernel/ui/ui_scale.c kernel/ui/menu.c kernel/ui/dock/dock.c \
                     kernel/ui/cursor.c kernel/ui/focus.c kernel/ui/textcon.c \
-                    kernel/app/app_manager.c apps/testapp/testapp.c \
-                    apps/about/uabout_launcher.c \
+                    kernel/app/app_manager.c kernel/fs/disk_work.c kernel/fs/copy_job.c apps/testapp/testapp.c \
+                    apps/about/uabout_launcher.c apps/system/system_ui.c apps/system/date_time.c \
+                    apps/system/hardware_info.c apps/system/task_manager.c apps/system/wallpaper_settings.c \
                     apps/terminal/terminal.c apps/terminal/uterm_launcher.c \
                     apps/textedit/utextedit_launcher.c \
-                    apps/explorer/explorer.c apps/versions/versions.c \
+                    apps/explorer/explorer.c apps/versions/versions.c apps/paint/paint.c apps/photos/photos.c \
                     kernel/fs/gemfs.c kernel/fs/crc32.c kernel/fs/fat12.c \
-                    kernel/fs/iso9660.c kernel/fs/fat.c \
+                    kernel/fs/iso9660.c kernel/fs/fat.c kernel/fs/usb_files.c \
                     kernel/pkg/package.c kernel/setup/setup.c \
                     kernel/font/aa.c kernel/font/truetype.c kernel/font/scanline.c \
                     kernel/font/font_cache.c kernel/font/font_mem.c
@@ -152,8 +159,8 @@ endif
 
 DRIVER_SOURCES := drivers/serial.c drivers/vbe.c drivers/pic.c drivers/pit.c \
                   drivers/keyboard.c drivers/mouse.c drivers/ata.c drivers/rtc.c \
-                  drivers/power.c drivers/floppy.c drivers/atapi.c drivers/pci.c \
-                  drivers/ohci.c drivers/usb.c
+                  drivers/power.c drivers/acpi.c drivers/floppy.c drivers/atapi.c drivers/pci.c \
+                  drivers/ohci.c drivers/uhci.c drivers/usb.c
 
 LIB_SOURCES := lib/string.c
 
@@ -190,6 +197,12 @@ KERNEL_OBJS := $(call obj,$(KERNEL_ASM_SOURCES) $(KERNEL_C_SOURCES) \
 USER_CRT0_OBJ := $(call obj,$(USER_CRT0_SOURCE))
 RUST_ABI_OBJ := $(call obj,$(RUST_DIR)/abi.c)
 USER_MALLOC_OBJ := $(call obj,$(USERLAND_DIR)/common/malloc.c)
+CANVAS_OBJS := $(call obj,$(USERLAND_DIR)/canvas/draw.c)
+IMAGE_OBJS := $(call obj,$(USERLAND_DIR)/canvas/bmp.c $(USERLAND_DIR)/photos/image.c \
+                         $(USERLAND_DIR)/photos/inflate.c $(USERLAND_DIR)/photos/png.c \
+                         $(USERLAND_DIR)/photos/jpeg.c)
+PAINT_OBJS := $(call obj,$(USERLAND_DIR)/paint/main.c)
+PHOTOS_OBJS := $(call obj,$(USERLAND_DIR)/photos/main.c)
 USRSMOKE_OBJ := $(call obj,$(USRSMOKE_SOURCE))
 UTERM_OBJS := $(call obj,$(UTERM_SOURCES))
 ABOUT_OBJS := $(call obj,$(ABOUT_SOURCES))
@@ -205,7 +218,7 @@ SELFTEST_USER_OBJS := $(call obj,$(USERLAND_DIR)/selftest/faults.S \
                       $(call obj,$(USERLAND_DIR)/selftest/memtest.c \
                                  $(USERLAND_DIR)/common/malloc.c)
 USER_OBJS := $(USER_CRT0_OBJ) $(USRSMOKE_OBJ) $(UTERM_OBJS) $(ABOUT_OBJS) \
-             $(UTEXTEDIT_OBJS)
+             $(UTEXTEDIT_OBJS) $(CANVAS_OBJS) $(IMAGE_OBJS) $(PAINT_OBJS) $(PHOTOS_OBJS)
 ifeq ($(SELFTEST),1)
     USER_OBJS += $(SELFTEST_USER_OBJS)
 endif
@@ -220,7 +233,9 @@ USER_BLOBS := $(OBJ_DIR)/blobs/usrsmoke.elf.o \
               $(OBJ_DIR)/blobs/explorer_image.bin.o \
               $(OBJ_DIR)/blobs/versions_image.bin.o \
               $(OBJ_DIR)/blobs/setup_image.bin.o \
-              $(OBJ_DIR)/blobs/utextedit_image.bin.o
+              $(OBJ_DIR)/blobs/utextedit_image.bin.o \
+              $(OBJ_DIR)/blobs/paint_image.bin.o \
+              $(OBJ_DIR)/blobs/photos_image.bin.o
 ifeq ($(SELFTEST),1)
     USER_BLOBS += $(OBJ_DIR)/blobs/faults.elf.o $(OBJ_DIR)/blobs/fpucheck.elf.o \
                   $(OBJ_DIR)/blobs/filetest.elf.o $(OBJ_DIR)/blobs/longio.elf.o \
@@ -238,12 +253,13 @@ $(call obj,kernel/entry.S): VERSION
 # Targets
 # =============================================================================
 
-.PHONY: all clean run run-setup run-cd debug info selftest rust run-rust test-rust check-cpu
+.PHONY: all install-cd clean run run-setup run-cd debug info selftest rust run-rust test-rust check-cpu
 
 # Keep intermediate files (e.g. build/uterm_image.bin) instead of deleting them
 .SECONDARY:
 
-all: $(OS_IMAGE) $(UPDATE_IMAGE) $(INSTALL_IMAGE) $(CD_IMAGE)
+all: $(OS_IMAGE) $(UPDATE_IMAGE) $(INSTALL_IMAGE) $(CD_IMAGE) $(RICHTEXT_PACKAGE)
+install-cd: $(CD_IMAGE)
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
@@ -295,11 +311,21 @@ $(BUILD_DIR)/about.elf: $(USER_CRT0_OBJ) $(ABOUT_OBJS) $(USER_LDSCRIPT)
 $(BUILD_DIR)/utextedit.elf: $(USER_CRT0_OBJ) $(UTEXTEDIT_OBJS) $(USER_LDSCRIPT)
 	$(link-user)
 
-$(RUST_SDK): $(RUST_DIR)/gemos.rs $(RUST_DIR)/window.rs $(RUST_DIR)/fs.rs \
-             $(RUST_DIR)/package.rs $(RUST_DIR)/setup.rs $(RUST_DIR)/memory.rs \
-             Makefile
+$(BUILD_DIR)/paint.elf: $(USER_CRT0_OBJ) $(PAINT_OBJS) $(CANVAS_OBJS) $(IMAGE_OBJS) $(USER_MALLOC_OBJ) $(call obj,lib/string.c) $(USER_LDSCRIPT)
+	$(link-user)
+
+$(BUILD_DIR)/photos.elf: $(USER_CRT0_OBJ) $(PHOTOS_OBJS) $(CANVAS_OBJS) $(IMAGE_OBJS) $(USER_MALLOC_OBJ) $(call obj,lib/string.c) $(USER_LDSCRIPT)
+	$(link-user)
+
+$(RUST_BUILD_DIR)/theme.rs: kernel/ui/theme.h Makefile
 	@mkdir -p $(@D)
-	$(RUSTC) $(GEMOS_RUSTFLAGS) --crate-name gemos --crate-type rlib $< -o $@
+	awk '$$1 == "#define" && $$2 ~ /^UI_/ && NF == 3 { sub(/^UI_/, "", $$2); sub(/^UI_/, "", $$3); print "pub const " $$2 ": u32 = " $$3 ";" }' $< > $@
+
+$(RUST_SDK): $(RUST_DIR)/gemos.rs $(RUST_DIR)/window.rs $(RUST_DIR)/fs.rs $(RUST_DIR)/canvas.rs \
+             $(RUST_DIR)/package.rs $(RUST_DIR)/setup.rs $(RUST_DIR)/memory.rs \
+             $(RUST_BUILD_DIR)/theme.rs Makefile
+	@mkdir -p $(@D)
+	GEMOS_UI_THEME=$(abspath $(RUST_BUILD_DIR)/theme.rs) $(RUSTC) $(GEMOS_RUSTFLAGS) --crate-name gemos --crate-type rlib $< -o $@
 
 $(RUST_DEMO_LIB): $(RUST_DIR)/demo.rs $(RUST_SDK) Makefile
 	$(RUSTC) $(GEMOS_RUSTFLAGS) --crate-type staticlib --extern gemos=$(RUST_SDK) $< -o $@
@@ -321,11 +347,29 @@ define link-rust
 	  $(filter %.o %.a,$^) -o $@
 endef
 
-RUST_RUNTIME := $(USER_CRT0_OBJ) $(RUST_ABI_OBJ) $(USER_MALLOC_OBJ) \
+RUST_RUNTIME := $(USER_CRT0_OBJ) $(RUST_ABI_OBJ) $(USER_MALLOC_OBJ) $(CANVAS_OBJS) \
                 $(call obj,lib/string.c)
 
 $(RUST_DEMO): $(RUST_RUNTIME) $(RUST_DEMO_LIB) $(USER_LDSCRIPT)
 	$(link-rust)
+
+$(RUST_BUILD_DIR)/libcanvasprobe.a: $(USERLAND_DIR)/selftest/canvas_probe.rs $(RUST_SDK) Makefile
+	$(RUSTC) $(GEMOS_RUSTFLAGS) --crate-name canvasprobe --crate-type staticlib --extern gemos=$(RUST_SDK) $< -o $@
+
+$(BUILD_DIR)/canvasprobe.elf: $(RUST_RUNTIME) $(call obj,$(USERLAND_DIR)/selftest/canvas_abi_probe.c) $(RUST_BUILD_DIR)/libcanvasprobe.a $(USER_LDSCRIPT)
+	$(link-rust)
+
+$(RUST_BUILD_DIR)/librichtext.a: $(USERLAND_DIR)/richtext/main.rs \
+                                $(wildcard $(USERLAND_DIR)/richtext/*.rs) $(RUST_SDK) Makefile
+	$(RUSTC) $(GEMOS_RUSTFLAGS) --crate-name richtext --crate-type staticlib \
+	  --extern gemos=$(RUST_SDK) $< -o $@
+
+$(BUILD_DIR)/RICHTEXT.ELF: $(RUST_RUNTIME) $(RUST_BUILD_DIR)/librichtext.a $(USER_LDSCRIPT)
+	$(link-rust)
+
+$(RICHTEXT_PACKAGE): $(BUILD_DIR)/RICHTEXT.ELF $(RICHTEXT_FONTS) tools/mkgpk VERSION
+	tools/mkgpk app $@ --name rich-text --title 'Rich Text' --version $(GEMOS_VERSION) \
+	  --program RICHTEXT.ELF $(BUILD_DIR)/RICHTEXT.ELF $(RICHTEXT_FONTS)
 
 $(BUILD_DIR)/explorer.elf: $(RUST_RUNTIME) $(RUST_EXPLORER_LIB) $(USER_LDSCRIPT)
 	$(link-rust)
@@ -367,6 +411,9 @@ $(BUILD_DIR)/filetest.elf: $(USER_CRT0_OBJ) $(FILETEST_OBJS) $(USER_LDSCRIPT)
 	$(link-user)
 
 $(BUILD_DIR)/longio.elf: $(USER_CRT0_OBJ) $(LONGIO_OBJS) $(USER_LDSCRIPT)
+	$(link-user)
+
+$(BUILD_DIR)/taskload.elf: $(USER_CRT0_OBJ) $(call obj,$(USERLAND_DIR)/selftest/task_load.c) $(USER_LDSCRIPT)
 	$(link-user)
 
 $(BUILD_DIR)/memtest.elf: $(USER_CRT0_OBJ) $(MEMTEST_OBJS) $(USER_LDSCRIPT)
@@ -490,15 +537,31 @@ $(INSTALL_IMAGE): $(BOOT_STAGE1) $(BOOT_STAGE2) $(KERNEL_BIN)
 	@mv $@.tmp $@
 	@echo "Install floppy created: $@"
 
-# The install CD (docs/INSTALL.md, tools/mkiso): BIOSes start the install
-# floppy from it (El Torito floppy emulation); GemOS Setup reads the boot
-# area from its INSTALL.IMG, Version Manager the system package.
+# The ISO's BIOS boot image and the HDD boot area written by Setup are
+# separate. Neither target uses the legacy install floppy.
+$(CD_BOOTSTRAP): $(BOOT_DIR)/cdrom/boot.asm | $(BUILD_DIR)
+	$(AS) -f bin $< -o $@
+
+$(CD_STAGE2): $(BOOT_DIR)/stage2/loader.asm | $(BUILD_DIR)
+	$(AS) -D ELTORITO_CD=1 -f bin $< -o $@
+
+$(CD_BOOT_IMAGE): $(CD_BOOTSTRAP) $(CD_STAGE2) $(KERNEL_BIN)
+	$(check-kernel-image)
+	cat $^ > $@.tmp
+	mv $@.tmp $@
+
+$(CD_INSTALL_AREA): $(BOOT_STAGE1) $(BOOT_STAGE2) $(KERNEL_BIN)
+	$(check-kernel-image)
+	cat $(BOOT_STAGE1) $(BOOT_STAGE2) > $@.tmp
+	dd if=$(KERNEL_BIN) of=$@.tmp bs=512 seek=$(KERNEL_START_SECTOR) conv=sync,notrunc status=none
+	mv $@.tmp $@
+
 CD_FILES := $(SYSTEM_PACKAGE) README.TXT=tools/release/cd-readme.txt \
             LICENSE.TXT=LICENSE OFL.TXT=assets/OFL.txt
 
-$(CD_IMAGE): $(INSTALL_IMAGE) $(SYSTEM_PACKAGE) tools/mkiso \
+$(CD_IMAGE): $(CD_BOOT_IMAGE) $(CD_INSTALL_AREA) $(SYSTEM_PACKAGE) tools/mkiso \
              tools/release/cd-readme.txt LICENSE assets/OFL.txt
-	tools/mkiso $@ --boot $(INSTALL_IMAGE) $(CD_FILES)
+	tools/mkiso $@ --boot-no-emulation $(CD_BOOT_IMAGE) INSTALL.IMG=$(CD_INSTALL_AREA) $(CD_FILES)
 	@echo "Install CD created: $@"
 
 # Install GemOS in QEMU: the install floppy and an empty 64 MB disk
@@ -542,7 +605,8 @@ debug: $(DISK_IMAGE)
 # no CMOV, FCMOV, FCOMI or long NOPs (tools/check-i586)
 check-cpu: $(KERNEL_ELF) $(BUILD_DIR)/usrsmoke.elf $(BUILD_DIR)/uterm.elf \
            $(BUILD_DIR)/about.elf $(BUILD_DIR)/utextedit.elf \
-           $(BUILD_DIR)/explorer.elf $(BUILD_DIR)/versions.elf $(BUILD_DIR)/setup.elf
+           $(BUILD_DIR)/explorer.elf $(BUILD_DIR)/versions.elf $(BUILD_DIR)/setup.elf \
+           $(BUILD_DIR)/paint.elf $(BUILD_DIR)/photos.elf $(BUILD_DIR)/RICHTEXT.ELF
 	tools/check-i586 $^
 
 # Self-test image: the same build with SELFTEST=1 in build/selftest/

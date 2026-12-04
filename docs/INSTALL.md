@@ -1,32 +1,31 @@
 # Installing GemOS
 
-GemOS installs from an install CD or an install floppy. Both start the
-same thing: the install floppy (`build/install.img`, `GemOS-*-install.img`
-in a release) is a 1.44 MB disk with the boot area of the system disk:
-stage 1 in sector 0 (without a partition table), stage 2 in sectors 1–32
-and the kernel from sector 33. The install CD (`build/gemos.iso`,
-`GemOS-*.iso`, made by `tools/mkiso`) carries that floppy twice: as its El
-Torito boot image in floppy emulation, so the BIOS starts it as drive A
-the way it starts a Windows 98 CD, and as the file `INSTALL.IMG`. Next to
-it: `GEMOS.GPK` (the system package, for Version Manager), `README.TXT`
-and the licences.
+The install CD (`build/gemos.iso`, built by `make install-cd`) starts via
+El Torito no-emulation boot. The BIOS loads the first CD block, then the
+CD loader reads the rest through extended INT 13h calls. Setup uses
+`INSTALL.IMG`, which holds the boot area to write to the HDD. This keeps
+the HDD layout: stage 1 in sector 0, stage 2 in sectors 1–32 and the
+kernel from sector 33. The ISO also carries `GEMOS.GPK`, `README.TXT` and
+the licences. A separate legacy floppy (`build/install.img`) remains
+available for a kernel that fits on 1.44 MB media.
 
 ## Setup mode
 
-GemOS that started from a floppy (boot drive below `0x80`: the install
-floppy, or the CD in floppy emulation) runs in setup mode:
+GemOS runs in setup mode when started from the no-emulation install CD
+or a floppy, including an older CD in floppy emulation:
 
 - it mounts no disk, so GemFS writes nothing anywhere (`[GemFS] Setup
   mode: no disk mounted`) and the programs run from the kernel image;
-- **GemOS Setup** opens by itself, and **GemOS → Install GemOS** opens it
-  again; closing it leaves a desktop that changes no disk;
+- **GemOS Setup** opens by itself. In 1.1, search for **Install GemOS** in
+  **Start** to reopen it. Earlier versions use **GemOS → Install GemOS**.
+  Closing Setup leaves a desktop that changes no disk;
 - only here may a process install (`SYS_install`) or restart the machine
   (`SYS_restart`); a system started from its disk refuses both with
   `GEMOS_ERR_DENIED`.
 
-Stage 2 asks the BIOS whether it started a CD (INT 13h AX=4B01h, the El
-Torito status call) and tells the kernel (`boot_info.boot_cd`, log
-`[BOOT] Started from a CD (floppy emulation)`).
+The CD loader sets `boot_info.boot_cd` and the kernel logs
+`[BOOT] Started from a CD (no emulation)`. The legacy floppy loader still
+checks for El Torito floppy emulation with INT 13h AX=4B01h.
 
 ## GemOS Setup
 
@@ -71,14 +70,13 @@ make run-setup   # the same from the install floppy
 
 The BIOS tries the disk first (`-boot order=cd` / `order=ca`): while it is
 empty, GemOS starts from the CD or floppy; after the install, the same
-command starts GemOS from the disk. Delete `build/setup-disk.img` to start
-over. With a release:
+command starts GemOS from the disk. Use a fresh empty image for each installation test. With a release:
 
 ```bash
 qemu-img create -f raw disk.img 64M
 qemu-system-i386 -m 128M -boot order=cd \
   -drive file=disk.img,if=ide,index=0,format=raw \
-  -drive file=GemOS-0.3.0.iso,if=ide,index=2,media=cdrom,format=raw
+  -drive file=GemOS-1.0.0-rc1.iso,if=ide,index=2,media=cdrom,format=raw
 ```
 
 `tools/smoke.sh --install-cd` does this headless on a PC like the Toshiba
@@ -99,7 +97,7 @@ S3 ViRGE/MX with 2 MB, 800x600, a CD-ROM drive):
   image, not as a file. On Linux:
 
   ```bash
-  wodim -v dev=/dev/sr0 speed=8 -dao GemOS-0.3.0.iso   # or cdrskin, same options
+  wodim -v dev=/dev/sr0 speed=8 -dao GemOS-1.0.0-rc1.iso   # or cdrskin, same options
   ```
 
   (Brasero or K3b: "Burn image".) Use a CD-R: drives from the late 1990s
@@ -133,16 +131,13 @@ What to expect: while GemOS starts, its log runs on the screen in the VGA
 BIOS font, and the desktop replaces it. If the kernel stops, the screen
 turns red with the reason and the registers (`kernel/ui/textcon.c`); a
 photo of it is enough to find the cause. A serial cable on COM1 (115200
-baud, 8N1) gives the whole log. Shutdown halts with "It is now safe to turn
-off the computer" where there is no ACPI to turn the machine off (GemOS
-does not read the ACPI tables of a real machine yet).
+baud, 8N1) gives the whole log. If firmware shutdown is unavailable, GemOS halts and shows "It is now safe to turn off the computer."
+
+See the [candidate checklist](STABILITY-RC.md#próba-na-toshibie) for the Stage 2 issue and the comparison to run on the laptop.
 
 ## Not yet
 
-- GemOS has not run on a real computer yet.
-- USB is only for sticks with packages, read only, plugged straight into
-  the computer (no hubs), on an OHCI controller.
-- A kernel larger than the floppy (about 1.4 MB) does not fit in the
-  install image, on the floppy or the CD.
+- A BIOS with floppy emulation only needs an older CD or the legacy
+  install floppy. See [hardware 0.9.1](HARDWARE-091.md) for BIOS and USB limits.
 - GemOS takes the whole disk; sharing it with another system (a boot
   manager, other partitions) is not supported.

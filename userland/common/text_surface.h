@@ -4,6 +4,7 @@
 #include "format.h"
 
 #include <gemos/console_abi.h>
+#include <gemos/utf8.h>
 
 #include <stdint.h>
 
@@ -47,30 +48,24 @@ static inline void gemos_text_surface_write_row(gemos_console_cell_t *cells,
                                                 uint32_t cols, uint32_t rows,
                                                 uint32_t row, uint8_t style,
                                                 const char *text) {
-  size_t index = 0;
-  size_t length = 0;
-  size_t cell_index;
-
-  if (cells == 0 || row >= rows || cols == 0U) {
-    return;
+  if (cells == 0 || row >= rows) return;
+  for (uint32_t col = 0; col < cols; ++col) {
+    uint32_t cp = text && *text ? gemos_utf8_znext(&text) : ' ';
+    gemos_console_put_cell(&cells[(size_t)row * cols + col], cp, style);
   }
+}
 
-  if (text != 0) {
-    length = gemos_strlen(text);
-  }
-
-  cell_index = (size_t)row * cols;
-  while (index < cols) {
-    char ch = ' ';
-
-    if (text != 0 && index < length) {
-      ch = text[index];
-    }
-
-    cells[cell_index + index].ch = ch;
-    cells[cell_index + index].style = style;
-    cells[cell_index + index].flags = 0;
-    index++;
+/* At most max cells of text from (row, col). */
+static inline void gemos_text_surface_write_text_n(gemos_console_cell_t *cells,
+                                                   uint32_t cols, uint32_t rows,
+                                                   uint32_t row, uint32_t col,
+                                                   uint8_t style,
+                                                   const char *text,
+                                                   uint32_t max) {
+  if (cells == 0 || text == 0 || row >= rows || col >= cols) return;
+  for (uint32_t i = 0; i < max && i < cols - col && *text; ++i) {
+    uint32_t cp = gemos_utf8_znext(&text);
+    gemos_console_put_cell(&cells[(size_t)row * cols + col + i], cp, style);
   }
 }
 
@@ -79,43 +74,7 @@ static inline void gemos_text_surface_write_text(gemos_console_cell_t *cells,
                                                  uint32_t row, uint32_t col,
                                                  uint8_t style,
                                                  const char *text) {
-  size_t index = 0;
-  size_t length;
-  size_t cell_index;
-
-  if (cells == 0 || text == 0 || row >= rows || col >= cols) {
-    return;
-  }
-
-  length = gemos_strlen(text);
-  while (index < length && col + index < cols) {
-    cell_index = (size_t)row * cols + col + index;
-    cells[cell_index].ch = text[index];
-    cells[cell_index].style = style;
-    cells[cell_index].flags = 0;
-    index++;
-  }
-}
-
-/* At most max characters of text from (row, col) */
-static inline void gemos_text_surface_write_text_n(gemos_console_cell_t *cells,
-                                                   uint32_t cols, uint32_t rows,
-                                                   uint32_t row, uint32_t col,
-                                                   uint8_t style,
-                                                   const char *text,
-                                                   uint32_t max) {
-  uint32_t index = 0;
-
-  if (cells == 0 || text == 0 || row >= rows) {
-    return;
-  }
-  while (index < max && text[index] != '\0' && col + index < cols) {
-    size_t cell_index = (size_t)row * cols + col + index;
-    cells[cell_index].ch = text[index];
-    cells[cell_index].style = style;
-    cells[cell_index].flags = 0;
-    index++;
-  }
+  gemos_text_surface_write_text_n(cells, cols, rows, row, col, style, text, cols);
 }
 
 /* left from the margin and right up to the margin at the other end of the
@@ -126,7 +85,7 @@ static inline void gemos_text_surface_write_ends(
     uint32_t margin, uint8_t left_style, const char *left, uint8_t right_style,
     const char *right) {
   uint32_t room = cols > 2U * margin ? cols - 2U * margin : 0U;
-  uint32_t right_length = right != 0 ? (uint32_t)gemos_strlen(right) : 0U;
+  uint32_t right_length = right != 0 ? (uint32_t)gemos_utf8_count(right, gemos_strlen(right)) : 0U;
   uint32_t left_room;
 
   if (right_length > room) {
@@ -153,7 +112,7 @@ gemos_text_surface_write_centered(gemos_console_cell_t *cells, uint32_t cols,
     return;
   }
 
-  length = gemos_strlen(text);
+  length = gemos_utf8_count(text, gemos_strlen(text));
   if (length >= cols) {
     start_col = 0;
   } else {
@@ -177,7 +136,7 @@ static inline void gemos_text_surface_write_right(gemos_console_cell_t *cells,
     return;
   }
 
-  length = gemos_strlen(text);
+  length = gemos_utf8_count(text, gemos_strlen(text));
   if (length + right_padding >= cols) {
     start_col = 0U;
   } else {

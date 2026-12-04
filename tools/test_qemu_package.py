@@ -122,10 +122,11 @@ def main():
         env = dict(os.environ, QEMU=str(monitor_wrapper(directory)),
                    GEMOS_TEST_QEMU=qemu, GEMOS_QEMU_DIR=str(data_directory))
         boot_package(launcher, env, args.out / "first", disk, create_folder=True)
-        saved_hash = smoke.sha256(disk)
+        saved = smoke.gemfs_content(disk)
+        boot = smoke.boot_area(disk)
         boot_package(launcher, env, args.out / "second", disk, create_folder=False)
-        if saved_hash != smoke.sha256(disk):
-            raise smoke.SmokeError("the second start changed the saved disk")
+        if saved != smoke.gemfs_content(disk) or boot != smoke.boot_area(disk):
+            raise smoke.SmokeError("the second start changed saved files or the boot area")
     print(f"PACKAGE: PASS ({PLATFORM[sys.platform]})")
 
 

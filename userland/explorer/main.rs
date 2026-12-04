@@ -8,8 +8,8 @@ use gemos::window::{Event, Frame, Icon, Key, MenuItem, Pointer, Window};
 use gemos::{Error, Result, debug_write};
 use view::Layout;
 
-const FIRST_WIDTH: i32 = 518;
-const FIRST_HEIGHT: i32 = 372;
+const FIRST_WIDTH: i32 = 540;
+const FIRST_HEIGHT: i32 = 420;
 const PAGE_STEP: u32 = 16;
 const OPEN: u32 = 1;
 const RENAME: u32 = 2;
@@ -18,6 +18,9 @@ const COPY: u32 = 4;
 const PASTE: u32 = 5;
 const DELETE: u32 = 6;
 const NEW_TEXT: u32 = 7;
+const OPEN_PAINT: u32 = 8;
+const SET_WALLPAPER: u32 = 9;
+const BACK_LIMIT: usize = 12;
 const COPY_TRIES: u32 = 10;
 
 #[derive(Clone, Copy)]
@@ -117,19 +120,80 @@ struct Confirm {
 struct Clipboard {
     path: Path,
     directory: bool,
+    usb: Option<fs::UsbRef>,
+}
+
+struct CopyProgress {
+    clip: Clipboard,
+    target: Path,
+    attempt: u32,
+}
+
+const USB_DEPTH: usize = 32;
+
+#[derive(Clone, Copy)]
+struct UsbLevel {
+    directory: u32,
+    name: [u8; NAME_BYTES],
+}
+
+impl UsbLevel {
+    const ROOT: Self = Self { directory: 0, name: [0; NAME_BYTES] };
+
+    fn label(&self) -> &[u8] {
+        &self.name[..self.name.iter().position(|byte| *byte == 0).unwrap_or(NAME_BYTES)]
+    }
+}
+
+struct UsbView {
+    levels: [UsbLevel; USB_DEPTH],
+    depth: usize,
+    media: u32,
+}
+
+impl UsbView {
+    fn new() -> Self {
+        Self { levels: [UsbLevel::ROOT; USB_DEPTH], depth: 0, media: 0 }
+    }
+
+    fn reference(&self, entry: u32) -> fs::UsbRef {
+        fs::UsbRef { media: self.media, directory: self.levels[self.depth].directory, entry }
+    }
 }
 
 struct NamePrompt {
     action: NameAction,
-    name: [u8; NAME_BYTES + 1],
+    name: [u8; NAME_BYTES + 4],
     len: usize,
     caret: usize,
     selected: bool,
 }
 
+fn next_name_byte(bytes: &[u8], index: usize) -> usize {
+    if index == bytes.len() { return index; }
+    let len = match bytes[index] {
+        0xc2..=0xdf => 2,
+        0xe0..=0xef => 3,
+        0xf0..=0xf4 => 4,
+        _ => 1,
+    };
+    let end = index + len;
+    if end <= bytes.len() && core::str::from_utf8(&bytes[index..end]).is_ok() { end }
+    else { index + 1 }
+}
+
+fn previous_name_byte(bytes: &[u8], end: usize) -> usize {
+    if end == 0 { return 0; }
+    let mut candidate = end - 1;
+    while candidate > 0 && end - candidate < 4 && bytes[candidate] & 0xc0 == 0x80 {
+        candidate -= 1;
+    }
+    if next_name_byte(&bytes[..end], candidate) == end { candidate } else { end - 1 }
+}
+
 impl NamePrompt {
     fn new(action: NameAction, initial: &[u8]) -> Self {
-        let mut name = [0; NAME_BYTES + 1];
+        let mut name = [0; NAME_BYTES + 4];
         name[..initial.len()].copy_from_slice(initial);
         Self {
             action, name, len: initial.len(), caret: 0,
@@ -144,39 +208,41 @@ impl NamePrompt {
     fn valid(&self) -> bool {
         let bytes = self.bytes();
         !bytes.is_empty() && bytes.len() < NAME_BYTES && bytes != b"." &&
-            bytes != b".." && !bytes.contains(&b'/')
+            bytes != b".." && !bytes.contains(&b'/') && core::str::from_utf8(bytes).is_ok()
+    }
+
+    fn replace(&mut self, start: usize, end: usize, text: &[u8]) {
+        let new_len = self.len - (end - start) + text.len();
+        // Keep the first overflowing UTF-8 character visible so Enter can reject
+        // the name rather than acting on a different, silently shortened one.
+        if new_len >= self.name.len() { return; }
+        self.name.copy_within(end..self.len, start + text.len());
+        self.name[start..start + text.len()].copy_from_slice(text);
+        self.len = new_len;
+        self.caret = start + text.len();
     }
 
     fn edit(&mut self, key: Key) -> bool {
+        let start = if self.selected { 0 } else { self.caret };
+        let end = if self.selected { self.len } else { self.caret };
         match key {
             Key::Home => self.caret = 0,
             Key::End => self.caret = self.len,
-            Key::Left => self.caret = self.caret.saturating_sub(1),
+            Key::Left => self.caret = previous_name_byte(self.bytes(), start),
             Key::Right if self.selected => self.caret = self.len,
-            Key::Right => self.caret = (self.caret + 1).min(self.len),
-            Key::Byte(0x20..=0x7e) | Key::Backspace | Key::Delete => {
-                if self.selected {
-                    self.len = 0;
-                    self.caret = 0;
-                }
-                match key {
-                    Key::Byte(byte) if self.len < NAME_BYTES => {
-                        self.name.copy_within(self.caret..self.len, self.caret + 1);
-                        self.name[self.caret] = byte;
-                        self.caret += 1;
-                        self.len += 1;
-                    }
-                    Key::Backspace if self.caret > 0 => {
-                        self.name.copy_within(self.caret..self.len, self.caret - 1);
-                        self.caret -= 1;
-                        self.len -= 1;
-                    }
-                    Key::Delete if self.caret < self.len => {
-                        self.name.copy_within(self.caret + 1..self.len, self.caret);
-                        self.len -= 1;
-                    }
-                    _ => {}
-                }
+            Key::Right => self.caret = next_name_byte(self.bytes(), end),
+            Key::Byte(byte @ 0x20..=0x7e) => self.replace(start, end, &[byte]),
+            Key::Unicode(ch) if ch >= '\u{a0}' => {
+                let mut utf8 = [0; 4];
+                self.replace(start, end, ch.encode_utf8(&mut utf8).as_bytes());
+            }
+            Key::Backspace => {
+                let from = if self.selected { start } else { previous_name_byte(self.bytes(), start) };
+                self.replace(from, end, b"");
+            }
+            Key::Delete => {
+                let to = if self.selected { end } else { next_name_byte(self.bytes(), end) };
+                self.replace(start, to, b"");
             }
             _ => return false,
         }
@@ -184,12 +250,16 @@ impl NamePrompt {
         self.selected = false;
         true
     }
+
 }
 
 #[derive(Clone, Copy)]
 enum Kind {
     Directory,
     Text,
+    RichText,
+    Bitmap,
+    Photo,
     Program,
     File,
 }
@@ -201,6 +271,12 @@ impl Kind {
             Self::Directory
         } else if suffix(name, b".txt") || suffix(name, b".gemtext") {
             Self::Text
+        } else if suffix(name, b".rtf") {
+            Self::RichText
+        } else if suffix(name, b".bmp") {
+            Self::Bitmap
+        } else if suffix(name, b".png") || suffix(name, b".jpg") || suffix(name, b".jpeg") {
+            Self::Photo
         } else if suffix(name, b".elf") {
             Self::Program
         } else {
@@ -216,6 +292,10 @@ fn suffix(name: &[u8], extension: &[u8]) -> bool {
 
 struct Explorer {
     path: Path,
+    back: [Path; BACK_LIMIT],
+    back_len: usize,
+    media: u32,
+    usb: Option<UsbView>,
     page: DirectoryPage,
     base: u32,
     first: u32,
@@ -229,6 +309,7 @@ struct Explorer {
     prompt: Option<NamePrompt>,
     confirm: Option<Confirm>,
     clipboard: Option<Clipboard>,
+    copying: Option<CopyProgress>,
     status: [u8; 96],
     status_len: usize,
     error: bool,
@@ -240,6 +321,10 @@ impl Explorer {
     const fn new() -> Self {
         Self {
             path: Path::ROOT,
+            back: [Path::ROOT; BACK_LIMIT],
+            back_len: 0,
+            media: 0,
+            usb: None,
             page: DirectoryPage::new(),
             base: 0,
             first: 0,
@@ -253,6 +338,7 @@ impl Explorer {
             prompt: None,
             confirm: None,
             clipboard: None,
+            copying: None,
             status: [0; 96],
             status_len: 0,
             error: false,
@@ -296,10 +382,20 @@ impl Explorer {
         }
     }
 
+    fn read_page(&mut self, first: u32) -> Result<()> {
+        if let Some(usb) = &mut self.usb {
+            fs::usb_directory(usb.reference(0), first, &mut self.page)?;
+            usb.media = self.page.generation;
+            Ok(())
+        } else {
+            fs::read_directory(self.path.cstr(), first, &mut self.page)
+        }
+    }
+
     fn load(&mut self, window: &Window) -> Result<()> {
         let selected_inode = self.selected.and_then(|index| self.entry(index)).map(|entry| entry.inode);
         let base = self.page_start();
-        fs::read_directory(self.path.cstr(), base, &mut self.page)?;
+        self.read_page(base)?;
         self.base = base;
         if self.loaded && self.generation != self.page.generation {
             self.last_click = None;
@@ -315,14 +411,44 @@ impl Explorer {
         self.first = self.first.min(self.layout().last_top);
         if self.first < self.base {
             self.base = self.page_start();
-            fs::read_directory(self.path.cstr(), self.base, &mut self.page)?;
+            self.read_page(self.base)?;
             self.generation = self.page.generation;
         }
         self.dirty = true;
         Ok(())
     }
 
+    fn visit(&mut self, path: Path, window: &Window) {
+        if self.usb.is_none() && self.path.cstr() != path.cstr() {
+            if self.back_len == BACK_LIMIT {
+                self.back.copy_within(1.., 0);
+                self.back_len -= 1;
+            }
+            self.back[self.back_len] = self.path;
+            self.back_len += 1;
+        }
+        self.navigate(path, window);
+    }
+
+    fn go_back(&mut self, window: &Window) {
+        if self.usb.is_some() {
+            self.go_up(window);
+        } else if self.back_len > 0 {
+            self.back_len -= 1;
+            self.navigate(self.back[self.back_len], window);
+        }
+    }
+
+    fn refresh_media(&mut self) {
+        let media = fs::media();
+        if self.media != media {
+            self.media = media;
+            self.dirty = true;
+        }
+    }
+
     fn navigate(&mut self, path: Path, window: &Window) {
+        self.usb = None;
         self.path = path;
         self.first = 0;
         self.selected = None;
@@ -350,8 +476,77 @@ impl Explorer {
     }
 
     fn refresh(&mut self, window: &Window) {
-        if self.load(window).is_err() {
+        if let Err(err) = self.load(window) {
+            if self.usb.is_some() {
+                self.loaded = false;
+                self.set_status(b"", usb_error(err), true);
+            } else {
+                self.navigate(self.path, window);
+            }
+        }
+    }
+
+    fn reset_view(&mut self, window: &Window) {
+        self.base = 0;
+        self.first = 0;
+        self.selected = None;
+        self.last_click = None;
+        self.drag = None;
+        self.status_len = 0;
+        self.loaded = false;
+        self.dirty = true;
+        let _ = window.menu(0, 0, &[]);
+    }
+
+    fn switch_medium(&mut self, window: &Window) {
+        if self.usb.is_some() {
             self.navigate(self.path, window);
+        } else {
+            self.usb = Some(UsbView::new());
+            self.reset_view(window);
+            self.refresh(window);
+            if self.loaded {
+                debug_write("[EXPLORER] USB root opened\n");
+            }
+        }
+    }
+
+    fn go_up(&mut self, window: &Window) {
+        if let Some(usb) = &mut self.usb {
+            if usb.depth == 0 {
+                self.switch_medium(window);
+            } else {
+                usb.depth -= 1;
+                self.reset_view(window);
+                self.refresh(window);
+            }
+        } else if self.path.len > 1 {
+            self.visit(self.path.parent(), window);
+        }
+    }
+
+    fn open_usb(&mut self, entry: DirectoryEntry, window: &Window) {
+        if !entry.is_directory() {
+            self.set_status(b"", b"Copy this file to GemFS to open it", false);
+            return;
+        }
+        let usb = self.usb.as_mut().unwrap();
+        if usb.depth + 1 == USB_DEPTH {
+            self.set_status(b"", b"USB folder is nested too deeply", true);
+            return;
+        }
+        match fs::usb_directory(usb.reference(entry.inode), 0, &mut self.page) {
+            Ok(directory) => {
+                usb.depth += 1;
+                let mut label = UsbLevel::ROOT;
+                label.directory = directory;
+                label.name[..entry.name().len()].copy_from_slice(entry.name());
+                usb.levels[usb.depth] = label;
+                self.reset_view(window);
+                self.loaded = true;
+                debug_write("[EXPLORER] USB folder opened\n");
+            }
+            Err(err) => self.set_status(b"", usb_error(err), true),
         }
     }
 
@@ -375,6 +570,10 @@ impl Explorer {
     }
 
     fn begin_new(&mut self, action: NameAction) {
+        if self.usb.is_some() {
+            self.set_status(b"", b"USB is read-only", true);
+            return;
+        }
         if self.loaded {
             let initial: &[u8] = match action {
                 NameAction::CreateText => b"New Text.txt",
@@ -394,6 +593,10 @@ impl Explorer {
     }
 
     fn begin_delete(&mut self) {
+        if self.usb.is_some() {
+            self.set_status(b"", b"USB is read-only", true);
+            return;
+        }
         let Some((entry, path)) = self.selected_entry() else { return; };
         if self.home_entry(&entry) {
             self.set_status(b"", b"Home stays", true);
@@ -428,12 +631,27 @@ impl Explorer {
     }
 
     fn copy_selected(&mut self) {
+        if let Some(usb) = &self.usb {
+            let Some(entry) = self.selected.and_then(|index| self.entry(index)).copied() else {
+                return;
+            };
+            if matches!(Kind::of(&entry), Kind::Program) {
+                self.set_status(b"", b"Programs cannot be copied from USB", true);
+                return;
+            }
+            let Some(path) = Path::ROOT.child(entry.name()) else { return; };
+            self.clipboard = Some(Clipboard {
+                path, directory: entry.is_directory(), usb: Some(usb.reference(entry.inode)),
+            });
+            self.set_status(b"Copied from USB: ", entry.name(), false);
+            return;
+        }
         let Some((entry, path)) = self.selected_entry() else { return; };
         if matches!(Kind::of(&entry), Kind::Program) {
             self.set_status(b"Programs cannot be copied: ", entry.name(), true);
             return;
         }
-        self.clipboard = Some(Clipboard { path, directory: entry.is_directory() });
+        self.clipboard = Some(Clipboard { path, directory: entry.is_directory(), usb: None });
         self.set_status(b"Copied ", entry.name(), false);
     }
 
@@ -467,7 +685,11 @@ impl Explorer {
         len
     }
 
-    fn paste(&mut self, window: &Window) {
+    fn paste(&mut self) {
+        if self.usb.is_some() {
+            self.set_status(b"", b"USB is read-only. Switch to GemFS to paste", true);
+            return;
+        }
         let Some(clip) = self.clipboard else {
             self.set_status(b"", b"Nothing to paste: copy an entry first", true);
             return;
@@ -475,35 +697,87 @@ impl Explorer {
         if !self.loaded {
             return;
         }
-        if clip.directory && self.path.within(&clip.path) {
+        if clip.usb.is_none() && clip.directory && self.path.within(&clip.path) {
             self.set_status(b"", b"A folder cannot go into itself", true);
             return;
         }
+        self.start_copy(clip, 0);
+    }
+
+    fn start_copy(&mut self, clip: Clipboard, attempt: u32) {
+        if attempt == COPY_TRIES {
+            self.set_status(b"", b"Too many copies with that name", true);
+            return;
+        }
         let mut name = [0u8; NAME_BYTES];
-        for n in 0..COPY_TRIES {
-            let len = Self::copy_name(clip.path.name(), clip.directory, n, &mut name);
-            let Some(target) = self.path.child(&name[..len]) else {
-                self.set_status(b"", b"Path too long", true);
-                return;
-            };
-            match fs::copy(clip.path.cstr(), target.cstr()) {
-                Ok(()) => {
-                    target.log(b"[EXPLORER] Pasted ");
-                    self.set_status(b"Pasted ", &name[..len], false);
-                    self.refresh(window);
-                    return;
-                }
-                Err(err) if err.0 == fs::NAME_IN_USE => continue,
-                Err(err) => {
-                    self.set_status(b"", error_text(err), true);
-                    return;
+        let len = Self::copy_name(clip.path.name(), clip.directory, attempt, &mut name);
+        let Some(target) = self.path.child(&name[..len]) else {
+            self.set_status(b"", b"Path too long", true);
+            return;
+        };
+        if fs::copy_start(clip.path.cstr(), clip.usb, target.cstr()).is_err() {
+            self.set_status(b"", b"Copy queue is busy. Try again.", true);
+            return;
+        }
+        self.copying = Some(CopyProgress { clip, target, attempt });
+        let detail: &[u8] = if clip.usb.is_some() { b"Copying from USB. Esc cancels." }
+                            else { b"Copying. Esc cancels." };
+        self.set_status(b"", detail, false);
+        debug_write("[EXPLORER] Copy started\n");
+    }
+
+    fn finish_copy(&mut self, window: &Window) {
+        let result = fs::copy_pending();
+        if matches!(result, Ok(true)) {
+            return;
+        }
+        let Some(copy) = self.copying.take() else { return };
+        match result {
+            Ok(false) => {
+                copy.target.log(b"[EXPLORER] Pasted ");
+                self.set_status(b"Pasted ", copy.target.name(), false);
+                self.refresh(window);
+            }
+            Err(err) if err.0 == fs::NAME_IN_USE => self.start_copy(copy.clip, copy.attempt + 1),
+            Err(err) if err.0 == fs::COPY_CANCELLED => {
+                debug_write("[EXPLORER] Copy cancelled\n");
+                self.set_status(b"", b"Copy cancelled", false);
+                self.refresh(window);
+            }
+            Err(err) => {
+                let message = if copy.clip.usb.is_some() {
+                    debug_write("[EXPLORER] USB copy failed\n");
+                    usb_error(err)
+                } else {
+                    error_text(err)
+                };
+                self.set_status(b"", message, true);
+            }
+            Ok(true) => {}
+        }
+    }
+
+    fn copying_event(&mut self, event: Event) {
+        match event {
+            Event::Key { key: Key::Escape, .. } => {
+                if fs::copy_cancel().is_ok() {
+                    self.set_status(b"", b"Cancelling copy...", false);
                 }
             }
+            Event::Resize { width, height } => {
+                self.width = width;
+                self.height = height;
+                self.dirty = true;
+            }
+            _ => {}
         }
-        self.set_status(b"", b"Too many copies with that name", true);
     }
 
     fn begin_rename(&mut self) {
+        if self.usb.is_some() {
+            self.set_status(b"", b"USB is read-only", true);
+            return;
+        }
         let Some(entry) = self.selected.and_then(|index| self.entry(index)).copied() else {
             return;
         };
@@ -523,7 +797,7 @@ impl Explorer {
         let Some(prompt) = &self.prompt else { return; };
         if !prompt.valid() {
             let message: &[u8] = if prompt.len >= NAME_BYTES {
-                b"Name is longer than 55 characters"
+                b"Name is longer than 55 UTF-8 bytes"
             } else {
                 b"Enter a valid name"
             };
@@ -549,7 +823,7 @@ impl Explorer {
                     len += 4;
                 }
                 if len >= NAME_BYTES {
-                    self.set_status(b"", b"Name is longer than 55 characters", true);
+                    self.set_status(b"", b"Name is longer than 55 UTF-8 bytes", true);
                     return;
                 }
                 let Some(path) = self.path.child(&text_name[..len]) else {
@@ -602,14 +876,26 @@ impl Explorer {
         let Some(entry) = self.selected.and_then(|index| self.entry(index)).copied() else {
             return;
         };
+        if self.usb.is_some() {
+            self.open_usb(entry, window);
+            return;
+        }
         let Some(path) = self.path.child(entry.name()) else {
             self.set_status(b"Path too long: ", entry.name(), true);
             return;
         };
         self.last_click = None;
         match Kind::of(&entry) {
-            Kind::Directory => self.navigate(path, window),
-            Kind::Text | Kind::Program => {
+            Kind::Directory => self.visit(path, window),
+            Kind::RichText => {
+                self.selected = None;
+                match fs::open(path.cstr()) {
+                    Ok(()) => {}
+                    Err(Error(-6)) => self.set_status(b"", b"Install Rich Text in Version Manager.", true),
+                    Err(_) => self.set_status(b"Could not open ", entry.name(), true),
+                }
+            }
+            Kind::Text | Kind::Bitmap | Kind::Photo | Kind::Program => {
                 self.selected = None;
                 if fs::open(path.cstr()).is_err() {
                     self.set_status(b"Could not start ", entry.name(), true);
@@ -618,6 +904,18 @@ impl Explorer {
             Kind::File => self.set_status(b"No program opens ", entry.name(), true),
         }
         self.dirty = true;
+    }
+
+    fn open_image_as(&mut self, action: u32) {
+        if self.usb.is_some() { return; }
+        let Some((entry, path)) = self.selected_entry() else { return; };
+        if !matches!(Kind::of(&entry), Kind::Bitmap | Kind::Photo) { return; }
+        match fs::open_as(path.cstr(), action) {
+            Ok(()) if action == fs::OPEN_WALLPAPER =>
+                self.set_status(b"Preparing wallpaper: ", entry.name(), false),
+            Ok(()) => {}
+            Err(err) => self.set_status(b"", error_text(err), true),
+        }
     }
 
     fn right_press(&mut self, point: Pointer, window: &Window) {
@@ -638,17 +936,33 @@ impl Explorer {
             let rename = MenuItem::new(RENAME, b"Rename");
             let copy = MenuItem::new(COPY, b"Copy");
             let delete = MenuItem::new(DELETE, b"Delete");
-            if self.home_entry(&entry) {
+            if self.usb.is_some() {
+                if entry.is_directory() {
+                    let _ = window.menu(point.x, point.y, &[open, copy]);
+                } else {
+                    let _ = window.menu(point.x, point.y, &[copy]);
+                }
+            } else if self.home_entry(&entry) {
                 let _ = window.menu(point.x, point.y, &[open, copy]);
             } else {
-                match Kind::of(&entry) {
-                    // programs stay as they are (the kernel refuses changes)
-                    Kind::Program => { let _ = window.menu(point.x, point.y, &[open]); }
-                    Kind::File => { let _ = window.menu(point.x, point.y, &[rename, copy, delete]); }
-                    _ => { let _ = window.menu(point.x, point.y, &[open, rename, copy, delete]); }
+                let kind = Kind::of(&entry);
+                let mut items = [open; 6];
+                let mut count = usize::from(!matches!(kind, Kind::File));
+                if matches!(kind, Kind::Bitmap | Kind::Photo) {
+                    items[count] = MenuItem::new(OPEN_PAINT, b"Open with Paint");
+                    items[count + 1] = MenuItem::new(SET_WALLPAPER, b"Set as wallpaper");
+                    count += 2;
                 }
+                let writable = !matches!(kind, Kind::Program) &&
+                    index.checked_sub(self.base).and_then(|i| self.page.info(i as usize))
+                        .is_some_and(|info| info.known() && !info.system());
+                if writable {
+                    items[count..count + 3].copy_from_slice(&[rename, copy, delete]);
+                    count += 3;
+                }
+                let _ = window.menu(point.x, point.y, &items[..count]);
             }
-        } else if index >= self.total() || row >= layout.rows {
+        } else if self.usb.is_none() && (index >= self.total() || row >= layout.rows) {
             self.selected = None;
             let folder = MenuItem::new(NEW_FOLDER, b"New Folder");
             let text = MenuItem::new(NEW_TEXT, b"New Text File");
@@ -680,10 +994,12 @@ impl Explorer {
                 let start = view::visible_name(prompt, layout.field.w);
                 let x = point.x - layout.field.x - 6;
                 let mut caret = start;
-                while caret < prompt.len &&
-                    gemos::window::text_width(&prompt.name[start..caret + 1], view::FONT) <= x
-                {
-                    caret += 1;
+                while caret < prompt.len {
+                    let next = next_name_byte(prompt.bytes(), caret);
+                    if gemos::window::text_width(&prompt.name[start..next], view::FONT) > x {
+                        break;
+                    }
+                    caret = next;
                 }
                 prompt.caret = caret;
                 prompt.selected = false;
@@ -693,9 +1009,22 @@ impl Explorer {
         }
         self.status_len = 0;
         self.dirty = true;
-        if layout.up.contains(point.x, point.y) {
-            if self.path.len > 1 {
-                self.navigate(self.path.parent(), window);
+        if layout.back.contains(point.x, point.y) {
+            self.go_back(window);
+        } else if layout.up.contains(point.x, point.y) {
+            self.go_up(window);
+        } else if layout.new_folder.contains(point.x, point.y) && self.usb.is_none() {
+            self.begin_new(NameAction::Create);
+        } else if layout.home.contains(point.x, point.y) && self.media & fs::MEDIA_GEMFS != 0 {
+            self.visit(Path::home(), window);
+        } else if layout.system.contains(point.x, point.y) && self.media & fs::MEDIA_GEMFS != 0 {
+            self.visit(Path::ROOT, window);
+        } else if layout.usb.contains(point.x, point.y) &&
+                  self.media & fs::MEDIA_USB != 0 && self.usb.is_none() {
+            self.switch_medium(window);
+        } else if layout.cd(self.media).contains(point.x, point.y) && self.media & fs::MEDIA_CD != 0 {
+            if let Err(err) = fs::open_as(c"", fs::OPEN_VERSIONS) {
+                self.set_status(b"", error_text(err), true);
             }
         } else if layout.last_top > 0 && layout.track.contains(point.x, point.y) {
             let thumb = layout.thumb(self.first, self.total());
@@ -781,8 +1110,15 @@ impl Explorer {
             Key::F2 => self.begin_rename(),
             Key::Delete => self.begin_delete(),
             Key::Byte(b'c' | b'C') if control => self.copy_selected(),
-            Key::Byte(b'v' | b'V') if control => self.paste(window),
-            Key::Backspace if self.path.len > 1 => self.navigate(self.path.parent(), window),
+            Key::Byte(b'v' | b'V') if control => self.paste(),
+            Key::Backspace => self.go_up(window),
+            Key::Left if alt => self.go_back(window),
+            Key::Byte(b'u' | b'U') if control => self.switch_medium(window),
+            Key::Byte(b'r' | b'R') if self.usb.is_some() && !control && !alt => {
+                self.usb = Some(UsbView::new());
+                self.reset_view(window);
+                self.refresh(window);
+            }
             _ => {}
         }
     }
@@ -802,16 +1138,28 @@ impl Explorer {
                 self.dirty = true;
             }
             Event::Menu(OPEN) => self.open_selected(window),
+            Event::Menu(OPEN_PAINT) => self.open_image_as(fs::OPEN_PAINT),
+            Event::Menu(SET_WALLPAPER) => self.open_image_as(fs::OPEN_WALLPAPER),
             Event::Menu(RENAME) => self.begin_rename(),
             Event::Menu(NEW_FOLDER) => self.begin_new(NameAction::Create),
             Event::Menu(NEW_TEXT) => self.begin_new(NameAction::CreateText),
             Event::Menu(COPY) => self.copy_selected(),
-            Event::Menu(PASTE) => self.paste(window),
+            Event::Menu(PASTE) => self.paste(),
             Event::Menu(DELETE) => self.begin_delete(),
             #[cfg(gemos_selftest)]
             Event::Menu(u32::MAX) => panic!("Explorer self-test panic"),
             _ => {}
         }
+    }
+}
+
+fn usb_error(error: Error) -> &'static [u8] {
+    match error.0 {
+        -10 => b"No supported USB stick",
+        -12 => b"Unsupported or damaged FAT",
+        -6 => b"USB entry changed. Press R to check again",
+        -1 => b"USB names do not fit on GemFS or conflict",
+        _ => error_text(error),
     }
 }
 
@@ -833,6 +1181,7 @@ fn run() -> Result<()> {
     let window = Window::open(c"Files", FIRST_WIDTH as u32, FIRST_HEIGHT as u32, Icon::Folder)?;
     // GemOS starts one thread in the process. Only this event loop uses the state.
     let explorer = unsafe { &mut *(&raw mut EXPLORER) };
+    explorer.refresh_media();
     explorer.navigate(Path::home(), &window);
     loop {
         if explorer.dirty {
@@ -843,17 +1192,26 @@ fn run() -> Result<()> {
             }
             explorer.dirty = false;
         }
-        // The kernel sends FsChanged after any change to GemFS, so the
-        // Explorer sleeps until something happens.
-        let event = window.wait_event(gemos::WAIT_FOREVER)?;
+        // During a copy don't issue synchronous directory calls. Input
+        // and resize events still arrive, and Esc can request a rollback.
+        let copying = explorer.copying.is_some();
+        let event = window.wait_event(if copying { 100 } else { 750 })?;
         if matches!(event, Some(Event::CloseRequested)) {
             return Ok(());
         }
-        if explorer.generation != fs::generation() {
-            explorer.refresh(&window);
-        }
-        if let Some(event) = event {
-            explorer.event(event, &window);
+        if copying {
+            if let Some(event) = event {
+                explorer.copying_event(event);
+            }
+            explorer.finish_copy(&window);
+        } else {
+            if event.is_none() { explorer.refresh_media(); }
+            if explorer.usb.is_none() && explorer.generation != fs::generation() {
+                explorer.refresh(&window);
+            }
+            if let Some(event) = event {
+                explorer.event(event, &window);
+            }
         }
     }
 }

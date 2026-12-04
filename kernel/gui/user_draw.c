@@ -1,8 +1,10 @@
 #include "user_draw.h"
+#include "wm/wm.h"
 #include "../gfx/font/font.h"
 #include "../gfx/icons.h"
 #include "../gfx/primitives.h"
 #include "../ui/theme.h"
+#include "../ui/round.h"
 
 const icon_t *user_draw_icon(uint32_t id) {
   switch (id) {
@@ -17,6 +19,9 @@ const icon_t *user_draw_icon(uint32_t id) {
   case GEMOS_ICON_SETUP: return &icon_setup;
   case GEMOS_ICON_DISK: return &icon_disk;
   case GEMOS_ICON_CD: return &icon_cd;
+  case GEMOS_ICON_PAINT: return &icon_paint;
+  case GEMOS_ICON_PHOTOS: return &icon_photos;
+  case GEMOS_ICON_RICH_TEXT: return &icon_richtext;
   case GEMOS_ICON_USB: return &icon_usb;
   default: return 0;
   }
@@ -34,7 +39,12 @@ bool user_draw_valid(const gemos_draw_command_t *commands, uint32_t count) {
     switch (cmd->kind) {
     case GEMOS_DRAW_FILL:
     case GEMOS_DRAW_FRAME:
+    case GEMOS_DRAW_CHROME:
+    case GEMOS_DRAW_GHOST:
       if (!cmd->w || !cmd->h) return false;
+      break;
+    case GEMOS_DRAW_ROUND:
+      if (!cmd->w || !cmd->h || cmd->value < 1 || cmd->value > 19) return false;
       break;
     case GEMOS_DRAW_TEXT:
       if (!cmd->w || cmd->value < 10 || cmd->value > 24 ||
@@ -48,6 +58,18 @@ bool user_draw_valid(const gemos_draw_command_t *commands, uint32_t count) {
     }
   }
   return true;
+}
+
+rect_t user_draw_hover(const window_t *win, const gemos_draw_command_t *commands,
+                       uint32_t count, int x, int y) {
+  for (uint32_t i = 0; i < count; ++i) {
+    const gemos_draw_command_t *c = &commands[i];
+    if (c->kind == GEMOS_DRAW_GHOST) {
+      rect_t r = {win->client_rect.x + c->x, win->client_rect.y + c->y, c->w, c->h};
+      if (rect_contains(&r, x, y)) return r;
+    }
+  }
+  return (rect_t){0};
 }
 
 /* WM sets the client clip before calling this. The retained commands are
@@ -65,8 +87,20 @@ void user_draw_render(window_t *win, const gemos_draw_command_t *commands,
     case GEMOS_DRAW_FILL:
       gfx_fill_rect(ctx, x, y, cmd->w, cmd->h, cmd->color);
       break;
+    case GEMOS_DRAW_CHROME:
+      gfx_fill_rect(ctx, x, y, cmd->w, cmd->h,
+                    win == wm_get_focused_window() ? UI_CHROME : UI_CHROME_OFF);
+      break;
+    case GEMOS_DRAW_GHOST: {
+      rect_t r = {x, y, cmd->w, cmd->h};
+      if (wm_client_hovered(win, r)) ui_round_fill(ctx, r, UI_GHOST_RADIUS, UI_HOVER);
+      break;
+    }
     case GEMOS_DRAW_FRAME:
       gfx_draw_rect(ctx, x, y, cmd->w, cmd->h, cmd->color);
+      break;
+    case GEMOS_DRAW_ROUND:
+      ui_round_fill(ctx, (rect_t){x, y, cmd->w, cmd->h}, (int)cmd->value, cmd->color);
       break;
     case GEMOS_DRAW_TEXT:
       font_draw_text_fit(ctx, x, y, cmd->text, (int)cmd->value, cmd->color, cmd->w);

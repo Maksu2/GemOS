@@ -29,7 +29,12 @@ KERNEL_MAX_SECTORS  equ 8192 - 33   ; the boot area in front of the GemFS
                                     ; partition (kernel/include/boot_layout.h)
 BUFFER_SEG          equ 0x2000      ; read buffer at 0x20000 (64 KB aligned,
                                     ; so no floppy DMA crosses a 64 KB line)
-CHUNK_SECTORS       equ 64          ; 32 KB per read + copy
+%ifdef ELTORITO_CD
+MEDIA_SHIFT         equ 11          ; CD blocks
+%else
+MEDIA_SHIFT         equ 9           ; disk sectors
+%endif
+CHUNK_SECTORS       equ 32768 >> MEDIA_SHIFT
 READ_RETRIES        equ 3
 
 PROTECTED_MODE_BASE equ 0x100000    ; 1MB - where kernel will be in PM
@@ -41,7 +46,12 @@ stage2_start:
     ; Save boot drive number (passed in DL from Stage 1)
     mov [boot_drive_saved], dl
     mov [bi_boot_drive], dl
+%ifdef ELTORITO_CD
+    mov [cd_kernel_lba], ebp       ; from the no-emulation bootstrap
+    mov dword [bi_boot_cd], 2
+%else
     call check_cd
+%endif
     
     ; Print welcome message
     mov si, msg_stage2
@@ -428,6 +438,10 @@ check_cd:
 ; drive (hard disks), CHS with the geometry from AH=08h otherwise (floppies)
 ; =============================================================================
 disk_init:
+%ifdef ELTORITO_CD
+    mov byte [disk_use_lba], 1    ; the bootstrap just used AH=42h on this CD
+    ret
+%else
     mov byte [disk_use_lba], 0
     mov ah, 0x41
     mov bx, 0x55AA
@@ -465,6 +479,7 @@ disk_init:
     mov word [disk_spt], 18
     mov word [disk_heads], 2
     ret
+%endif
 
 ; Read CX sectors (1..CHUNK_SECTORS) starting at LBA EAX into BUFFER_SEG:0.
 read_sectors:
@@ -577,7 +592,11 @@ load_kernel:
     call disk_init
 
     ; kernel header (kernel/entry.S): magic at +4, image bytes at +8
+%ifdef ELTORITO_CD
+    mov eax, [cd_kernel_lba]
+%else
     mov eax, KERNEL_START_SECTOR
+%endif
     mov cx, 1
     call read_sectors
     push ds
@@ -591,12 +610,24 @@ load_kernel:
     test ecx, ecx
     jz .bad_header
     mov [bi_kernel_bytes], ecx
+%ifdef ELTORITO_CD
+    cmp ecx, KERNEL_MAX_SECTORS * 512
+    ja .bad_header
+    add ecx, (1 << MEDIA_SHIFT) - 1
+    shr ecx, MEDIA_SHIFT
+%else
     add ecx, 511
     shr ecx, 9
     cmp ecx, KERNEL_MAX_SECTORS
     ja .bad_header
+%endif
     mov [load_left], cx
+%ifdef ELTORITO_CD
+    mov eax, [cd_kernel_lba]
+    mov [load_lba], eax
+%else
     mov dword [load_lba], KERNEL_START_SECTOR
+%endif
     mov dword [load_dest], PROTECTED_MODE_BASE
 
 .chunk:
@@ -610,7 +641,7 @@ load_kernel:
     call read_sectors
 
     movzx ecx, word [load_chunk]
-    shl ecx, 7                  ; sectors -> dwords
+    shl ecx, MEDIA_SHIFT - 2    ; media blocks -> dwords
     mov esi, BUFFER_SEG * 16
     mov edi, [load_dest]
     call copy_high
@@ -735,6 +766,9 @@ disk_spt:           dw 0
 disk_heads:         dw 0
 
 ; kernel load progress
+%ifdef ELTORITO_CD
+cd_kernel_lba:      dd 0
+%endif
 load_lba:           dd 0
 load_dest:          dd 0
 load_left:          dw 0
@@ -795,7 +829,7 @@ bi_e820_count:      dd 0
 bi_e820:            times BOOT_INFO_E820_MAX * 24 db 0
 bi_vbe_mode_info:   times 256 db 0  ; ModeInfoBlock of bi_vbe_mode
 bi_font_8x16:       dd 0            ; VGA BIOS 8x16 font (linear), 0 = none
-bi_boot_cd:         dd 0            ; 1: a CD in El Torito floppy emulation
+bi_boot_cd:         dd 0            ; 1: emulated floppy, 2: no-emulation CD
 
 ; Pad Stage 2 to fill allocated sectors
 times (STAGE2_SECTORS * 512) - ($ - $$) db 0

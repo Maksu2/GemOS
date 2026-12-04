@@ -3,9 +3,8 @@
  *
  * The install floppy has the layout of the boot area: stage 1 in sector 0,
  * stage 2 in sectors 1-32 and the kernel from sector 33. The install CD
- * (tools/mkiso) starts that floppy through El Torito floppy emulation and
- * holds it as the file INSTALL.IMG. Installing copies the boot area, from
- * the medium GemOS started from, to the same sectors of the chosen disk,
+ * starts its own El Torito loader and stores the HDD layout in INSTALL.IMG.
+ * Installing copies that boot area to the same sectors of the chosen disk,
  * formats GemFS in a partition from sector 8192 to the end of the disk (at
  * most 128 GiB), and writes the boot sector with the partition table last: a
  * disk where the install stopped half way does not look like a GemOS disk.
@@ -42,7 +41,9 @@
 extern uint8_t _binary_setup_image_bin_start[];
 extern uint8_t _binary_setup_image_bin_end[];
 
-int setup_mode(void) { return boot_info.boot_drive < 0x80U; }
+int setup_mode(void) {
+  return boot_info.boot_drive < 0x80U || boot_info.boot_cd == 2U;
+}
 
 /* -- GemOS Setup ------------------------------------------------------------- */
 
@@ -66,7 +67,7 @@ void setup_init(void) {
     return;
   }
   app_register(&setup);
-  topbar_add_system_item("Install GemOS", setup_action);
+  shell_add_system_item("Install GemOS", setup_action);
   serial_print(boot_info.boot_cd
                    ? "[SETUP] Started from the install CD: setup mode, no "
                      "disk mounted\n"

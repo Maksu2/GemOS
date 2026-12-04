@@ -6,8 +6,6 @@ term_input_action_t term_input_handle_event(term_model_t *model,
                                             const gemos_console_event_t *event,
                                             char *command_buffer,
                                             size_t command_capacity) {
-  char ch;
-
   if (model == 0 || event == 0) {
     return TERM_INPUT_NONE;
   }
@@ -46,10 +44,12 @@ term_input_action_t term_input_handle_event(term_model_t *model,
     return TERM_INPUT_NONE;
   }
 
-  ch = (char)(uint8_t)event->character;
-  if (ch >= 0x20 && ch <= 0x7E) {
-    term_model_push_input_char(model, ch);
+  if (event->character == GEMOS_KEY_DELETE) {
+    term_model_delete(model);
+  } else if (event->character >= GEMOS_KEY_LEFT && event->character <= GEMOS_KEY_END) {
+    term_model_move(model, event->character);
+  } else if (!(event->modifiers & (GEMOS_KEYMOD_CTRL | GEMOS_KEYMOD_ALT))) {
+    term_model_push_input_char(model, event->character);
   }
-
   return TERM_INPUT_NONE;
 }

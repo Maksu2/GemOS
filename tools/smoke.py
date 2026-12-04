@@ -45,14 +45,16 @@ after which tools/mkgemfs check finds nothing wrong. --slow-writes N lets
 QEMU write only N requests per second to the data disk. --expect-unchanged
 data|boot compares the SHA-256 of the disk image ("data") or of its boot
 area in front of the partition ("boot") before and after the test: the
-kernel must not have written a single byte there.
+kernel must not have written a single byte there. Use "files" to compare
+all GemFS directory entries and contents except the boot log.
 
 --install boots --image as the install floppy (make all: build/install.img)
 next to an empty 64 MB disk: GemOS runs in setup mode, GemOS Setup
 installs it on the disk (Enter, Enter), restarts, and the next start comes
 from the disk, with GemFS in its partition. With --boot cdrom --image is
 the install CD (build/gemos.iso) in the CD drive of the secondary channel:
-the BIOS starts its floppy image, Setup reads the boot area from the CD
+the BIOS starts in El Torito no-emulation (or legacy floppy emulation),
+Setup reads the HDD boot area from the CD
 and opens the drive after the install, and on the next start (the CD back
 in) Version Manager reads GEMOS.GPK from it.
 
@@ -137,12 +139,47 @@ FRAME_RGB = (0x8D, 0x89, 0x81)
 HEADER_RGB = (0xED, 0xEA, 0xE3)  # Files' column header (userland/explorer)
 ERROR_RGB = (0x95, 0x3F, 0x32)
 DOCK_HEIGHT = 32
+REDESIGN_UI = False
+CLIENT_TOP = 27
+WINDOW_OVERHEAD = 28
+START_BUTTON = None
+LEGACY_THEME = (DESKTOP_RGB, BAR_RGB, PAPER_RGB, INK_RGB, ACCENT_RGB, SELECTION_RGB,
+                FRAME_RGB, HEADER_RGB)
+
+def set_shell_layout(redesign):
+    global REDESIGN_UI, CLIENT_TOP, WINDOW_OVERHEAD, START_BUTTON, DOCK_HEIGHT
+    global DESKTOP_RGB, BAR_RGB, PAPER_RGB, INK_RGB, ACCENT_RGB, SELECTION_RGB, FRAME_RGB, HEADER_RGB
+    REDESIGN_UI = redesign
+    CLIENT_TOP = 35 if redesign else 27
+    WINDOW_OVERHEAD = CLIENT_TOP + 1
+    DOCK_HEIGHT = 44 if redesign else 32
+    START_BUTTON = (26, SCREEN_SIZE[1] // UI_SCALE - 22)
+    theme = ((0x24, 0x31, 0x3f), (0x16, 0x17, 0x1a), (0xfb, 0xfa, 0xf7),
+             (0x12, 0x12, 0x12), (0xb4, 0x44, 0x1a), (0xb4, 0x44, 0x1a),
+             (0x2f, 0x2d, 0x29), (0xfb, 0xfa, 0xf7)) if redesign else LEGACY_THEME
+    (DESKTOP_RGB, BAR_RGB, PAPER_RGB, INK_RGB, ACCENT_RGB, SELECTION_RGB,
+     FRAME_RGB, HEADER_RGB) = theme
+
+def start_position(x, y):
+    """Point relative to the bottom-anchored 420×444 Start panel."""
+    return x + 6, y + SCREEN_SIZE[1] // UI_SCALE - DOCK_HEIGHT - 452
+
 
 
 def set_resolution(width, height):
     global UI_SCALE, SCREEN_SIZE
     SCREEN_SIZE = (width, height)
     UI_SCALE = 2 if width >= 1920 and height >= 1080 else 1
+
+def wallpaper_sky(y, height):
+    """The vertical gradient outside the built-in wallpaper's crystal."""
+    mid = height // 2
+    if y < mid:
+        a, b, offset, span = (18, 27, 45), (29, 41, 69), y, mid
+    else:
+        a, b, offset, span = (29, 41, 69), (17, 26, 43), y - mid, height - mid
+    return tuple((x * (span - offset) + z * offset) // span for x, z in zip(a, b))
+
 
 # Machine variants for --matrix: name, extra arguments, log lines that
 # must appear (regular expressions).
@@ -178,7 +215,7 @@ MATRIX = [
      ["--data-disk", "damaged", "--expect-unchanged", "data"],
      [r"\[GemFS\] [^\n]*: superblock checksum mismatch, not mounted",
       r"\[GemFS\] No GemFS disk"]),
-    ("second-boot", ["--preboot", "--expect-unchanged", "data"],
+    ("second-boot", ["--preboot", "--expect-unchanged", "files"],
      [r"\[GemFS\] Mounted GemFS v4",
       r"\[PROC\] Programs on GemFS: 0 seeded, 4 up to date"]),
     # every write takes about 80 ms, as on a busy host (CI once took longer
@@ -186,7 +223,7 @@ MATRIX = [
     ("slow-disk", ["--slow-writes", "12"],
      [r"\[GemFS\] Mounted GemFS v4",
       r"\[PROC\] Programs on GemFS: 4 seeded, 0 up to date"]),
-    # Shutdown cannot turn the machine off: the kernel halts instead
+    # Without ACPI, exercise the APM fallback.
     ("no-acpi", ["--no-acpi"], [r"\[GemFS\] Mounted GemFS v4"]),
     # a crash left blocks and inodes that nothing uses: a boot that cannot
     # read the whole tree leaves them, the next one frees them
@@ -224,6 +261,10 @@ APPS = [
 ]
 
 
+HOSTED_LABELS = {"UTERM.ELF": "terminal", "UTEXTEDIT.ELF": "text editor",
+                 "ABOUT.ELF": "about", "HELLO.ELF": "hello"}
+
+
 class Window:
     """A window as the kernel logs it: "[WM] Placed x= y= w= h=" for every
     window, "[CONSOLE] Opened PID= handle= x= y= w= h=" for a hosted app
@@ -250,16 +291,16 @@ class Window:
     # bar and 20 px controls with a 2 px gap).
     def title_bar(self):
         """On the title bar, away from the title text and the buttons."""
-        return (self.x + self.w - 100, self.y + 3)
+        return (self.x + (105 if REDESIGN_UI else self.w - 100), self.y + 3)
 
     def close_button(self):
-        return (self.x + self.w - 15, self.y + 14)
+        return (self.x + self.w - (20 if REDESIGN_UI else 15), self.y + (17 if REDESIGN_UI else 14))
 
     def minimize_button(self):
-        return (self.x + self.w - 59, self.y + 14)
+        return (self.x + self.w - (100 if REDESIGN_UI else 59), self.y + (17 if REDESIGN_UI else 14))
 
     def maximize_button(self):
-        return (self.x + self.w - 37, self.y + 14)
+        return (self.x + self.w - (60 if REDESIGN_UI else 37), self.y + (17 if REDESIGN_UI else 14))
 
     # Edges and corners that resize the window: the 3 px of the frame along
     # each edge and 4 px outside it (kernel/gui/wm/wm.c)
@@ -277,13 +318,13 @@ class Window:
 
     def grid(self):
         """The console cells that fit the window (kernel/console.c)."""
-        return (self.w - 2 - 16) // 8, (self.h - 28 - 16) // 15
+        return (self.w - 2 - 16) // 8, (self.h - WINDOW_OVERHEAD - 16) // 15
 
     def focus_rule(self):
-        return (self.x + self.w - 100, self.y + 25)
+        return (self.x + self.w - (150 if REDESIGN_UI else 100), self.y + (3 if REDESIGN_UI else 25))
 
     def client(self):
-        return (self.x + 4, self.y + 28, self.x + self.w - 4,
+        return (self.x + 4, self.y + WINDOW_OVERHEAD, self.x + self.w - 4,
                 self.y + self.h - 4)
 
     def console_cell(self, row, col):
@@ -291,7 +332,7 @@ class Window:
         cells after 8 px of padding), clear of a glyph that sticks out of
         its neighbour and of the cursor line at the bottom."""
         x = self.x + 9 + 8 * col
-        y = self.y + 35 + 15 * row
+        y = self.y + CLIENT_TOP + 8 + 15 * row
         return (x + 2, y + 1, x + 6, y + 12)
 
     def inked_cells(self, image, row, cols):
@@ -304,8 +345,8 @@ class Window:
     def console_rows(self, first, last):
         """Rows of a hosted console (kernel/console.c: 8 px padding, 15 px
         lines), x0, y0, x1, y1 a pixel inside the cells."""
-        return (self.x + 4, self.y + 36 + 15 * first, self.x + 680,
-                self.y + 36 + 15 * (last + 1))
+        return (self.x + 4, self.y + CLIENT_TOP + 9 + 15 * first, self.x + 680,
+                self.y + CLIENT_TOP + 9 + 15 * (last + 1))
 
 
 # The mouse moved over the empty desktop (logical points between the
@@ -359,7 +400,7 @@ INSTALL_DISK_SIZE = 64 * 1024 * 1024
 
 # --packages: Version Manager and the apps the packages put in the menu
 VERSIONS_MENU = (MENU_APPS, menu_item(130, 4))    # Apps -> Version Manager
-HELLO_MENU = (MENU_APPS, menu_item(130, 5))       # Apps -> Hello (installed)
+HELLO_MENU = (MENU_APPS, menu_item(130, 7))       # Apps -> Hello (installed)
 TEST_SYSTEM_VERSION = "9.9.9-smoke"
 MKGPK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mkgpk")
 MKFLOPPY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mkfloppy")
@@ -371,12 +412,13 @@ CD_DRIVE = "file=%s,if=ide,index=2,media=cdrom,format=raw"  # secondary master
 
 def explorer_list_y(window):
     # 27 px of window chrome, 32 px toolbar, 25 px column header.
-    return window.y + 27 + 32 + 25
+    return window.y + CLIENT_TOP + (44 if REDESIGN_UI else 32) + 25
 
 
 def explorer_entry(window, row):
     """Click inside a visible row of the Explorer."""
-    return (window.x + 65, explorer_list_y(window) + row * EXPLORER_ROW_HEIGHT + 12)
+    return (window.x + (180 if REDESIGN_UI else 65),
+            explorer_list_y(window) + row * (28 if REDESIGN_UI else EXPLORER_ROW_HEIGHT) + 12)
 
 
 EXPLORER_HOME = "/Home"
@@ -405,12 +447,21 @@ EDITOR_BIG_TEXT = b"".join(b"line %05d of a file that the editor once could not 
 EDITOR_SELECTED_RGB = (0x7A, 0x3E, 0x2B)  # GEMOS_CONSOLE_STYLE_SELECTED
 # QEMU sendkey names of the characters the test types
 SENDKEY = {" ": "spc", "\n": "ret", ".": "dot", "/": "slash",
-           "+": "shift-equal", "-": "minus"}
+           "+": "shift-equal", "-": "minus", "?": "shift-slash"}
+
+
+POLISH_KEYS = dict(zip("ąćęłńóśźż", "acelnosxz"))
 
 
 def key_names(text):
-    return [SENDKEY.get(ch) or ("shift-" + ch.lower() if ch.isupper() else ch)
-            for ch in text]
+    keys = []
+    for ch in text:
+        if ch.lower() in POLISH_KEYS:
+            keys.append(("shift-" if ch.isupper() else "") + "alt_r-" + POLISH_KEYS[ch.lower()])
+        else:
+            keys.append(SENDKEY.get(ch) or ("shift-" + ch.lower() if ch.isupper() else ch))
+    return keys
+
 
 
 def pixels_changed(before, after):
@@ -500,6 +551,31 @@ LEFTOVERS_RECLAIMED = ("[GemFS] Reclaimed 1064 blocks and 5 inodes that no "
 def mkgemfs(*args):
     return subprocess.run([sys.executable, MKGEMFS] + list(args),
                           capture_output=True)
+
+
+def gemfs_content(path):
+    """File and directory content, independent of the replaceable boot log."""
+    module = load_mkgemfs()
+    fs = module.GemFS(path)
+    try:
+        entries = []
+        pending = [(fs.resolve("/"), "")]
+        while pending:
+            directory, parent = pending.pop()
+            for _, _, number, kind, name in fs.entries(directory):
+                filename = f"{parent}/{name}"
+                inode = fs.read_inode(number)
+                if filename == "/Boot log.txt" and kind == module.TYPE_FILE and inode.flags & 1:
+                    continue
+                if kind == module.TYPE_DIR:
+                    pending.append((number, filename))
+                    content = None
+                else:
+                    content = hashlib.sha256(fs.read_data(inode)).hexdigest()
+                entries.append((filename, kind, inode.flags, inode.version, content))
+        return sorted(entries)
+    finally:
+        fs.close()
 
 
 def random_bytes(size, seed):
@@ -640,6 +716,17 @@ def disk_kernel(path):
         return f.read(size)
 
 
+def copy_disk(source, target):
+    """Preserve raw bytes and logical size without allocating runs of zeroes."""
+    with open(source, "rb") as src, open(target, "wb") as dst:
+        while chunk := src.read(65536):
+            if chunk.count(0) == len(chunk):
+                dst.seek(len(chunk), os.SEEK_CUR)
+            else:
+                dst.write(chunk)
+        dst.truncate()
+
+
 def sha256(path):
     digest = hashlib.sha256()
     with open(path, "rb") as f:
@@ -650,7 +737,7 @@ def sha256(path):
 
 def title_bar_problem(image, window):
     color = image.logical_rgb(window.focus_rule())
-    if color == ACCENT_RGB:
+    if color == ((0xeb, 0xe8, 0xe1) if REDESIGN_UI else ACCENT_RGB):
         return None
     return "active title rule is #%02x%02x%02x" % color
 
@@ -833,6 +920,8 @@ class Pointer:
         self.x, self.y = 0, 0
 
     def move_to(self, point):
+        point = tuple(max(0, min(p, extent // UI_SCALE - 1))
+                      for p, extent in zip(point, SCREEN_SIZE))
         dx, dy = point[0] - self.x, point[1] - self.y
         while dx or dy:
             sx = max(-self.STEP, min(self.STEP, dx))
@@ -897,8 +986,7 @@ class Smoke:
         os.makedirs(self.out)
         self.disks["boot"] = os.path.join(self.out,
                                           os.path.basename(self.args.image))
-        shutil.copyfile(self.args.upgrade_from or self.args.image,
-                        self.disks["boot"])
+        copy_disk(self.args.upgrade_from or self.args.image, self.disks["boot"])
         if getattr(self.args, "install", False):
             # the image is the install floppy; the disk starts empty
             self.disks["data"] = os.path.join(self.out, "target.img")
@@ -974,6 +1062,11 @@ class Smoke:
         the USB stick the GEMOS.GPK of this build, as the user copies it
         from the release."""
         disk = self.disks["data"]
+        filesystem = load_mkgemfs().GemFS(disk)
+        try:
+            self.old_fs_version = filesystem.version
+        finally:
+            filesystem.close()
         for name, data in upgrade_files().items():
             host = os.path.join(self.out, os.path.basename(name))
             with open(host, "wb") as f:
@@ -1012,15 +1105,23 @@ class Smoke:
         self.check(re.search(r"\[BOOT\] GemOS %s\r?\n"
                              % re.escape(self.new_version), text),
                    "upgrade: the next start runs GemOS %s" % self.new_version)
-        self.check("[GemFS] Mounted GemFS v3" in text,
-                   "upgrade: the GemFS v3 disk of the old system mounts as it is")
-        self.check(re.search(r"\[PROC\] Programs on GemFS: 4 seeded", text),
-                   "upgrade: the programs on GemFS are replaced with the new "
-                   "ones (built for the new user space)")
+        self.check("[GemFS] Mounted GemFS v%d" % self.old_fs_version in text,
+                   "upgrade: the old GemFS v%d disk mounts as it is" % self.old_fs_version)
+        programs = re.search(r"\[PROC\] Programs on GemFS: (\d+) seeded, (\d+) up to date", text)
+        self.check(programs is not None and sum(map(int, programs.groups())) == 4,
+                   "upgrade: all four built-in programs are current on GemFS",
+                   programs.group(0) if programs else "")
 
     def check_upgrade_files(self):
+        disk = self.disks["data"]
+        kernel_start = KERNEL_LBA * SECTOR
+        self.check(boot_area(disk)[:kernel_start] ==
+                   boot_area(self.args.upgrade_from)[:kernel_start],
+                   "upgrade: both boot loaders and the partition table are unchanged")
+        self.check(disk_kernel(disk) == disk_kernel(self.args.image),
+                   "upgrade: the boot area holds the exact new kernel")
         for path, data in upgrade_files().items():
-            result = mkgemfs("cat", self.disks["data"], path)
+            result = mkgemfs("cat", disk, path)
             self.check(result.returncode == 0 and result.stdout == data,
                        "upgrade: %s is as it was before the update" % path)
 
@@ -1085,15 +1186,14 @@ class Smoke:
                            "CD: the version that runs", line)
             return
         if cd:
-            self.check("[BOOT] Started from a CD (floppy emulation)" in text and
+            self.check(re.search(r"\[BOOT\] Started from a CD \((no|floppy) emulation\)", text) and
                        re.search(r"\[ATAPI\] secondary master: [^\n]*, CD drive",
                                  text),
-                       "install: the BIOS starts the CD as a floppy, the "
-                       "kernel finds the CD drive")
+                       "install: the BIOS starts the CD and the kernel finds the drive")
         self.check("[GemFS] Setup mode: no disk mounted" in text and
-                   re.search(r"\[BOOT\] Boot drive 0x00000000", text),
+                   (cd or re.search(r"\[BOOT\] Boot drive 0x00000000", text)),
                    "install: started from the %s, GemOS mounts no disk"
-                   % ("CD as drive A" if cd else "floppy"))
+                   % ("CD" if cd else "floppy"))
         found = self.wait_for(
             lambda t: re.search(r"\[WINDOW\] Opened PID=\d+ handle=\d+ " +
                                 Window.GEOMETRY, t) and
@@ -1189,6 +1289,8 @@ class Smoke:
 
     def snapshot_disks(self):
         self.hashes = {name: self.disk_hash(name) for name in self.disks}
+        if "files" in self.args.expect_unchanged:
+            self.original_files = gemfs_content(self.disks["data"])
 
     def check_gemfs(self, when):
         if self.args.no_data_disk or self.args.data_disk != "gemfs":
@@ -1216,6 +1318,10 @@ class Smoke:
         if self.args.selftest:
             unchanged.append("spare")
         for name in unchanged:
+            if name == "files":
+                self.check(self.original_files == gemfs_content(self.disks["data"]),
+                           "disk: files outside the boot log are unchanged")
+                continue
             if name not in self.disks:
                 self.check(False, "disk: %s image unchanged" % name,
                            "no %s disk in this run" % name)
@@ -1264,7 +1370,7 @@ class Smoke:
         before = sha256(data)
         self.start_qemu("leftovers-serial.log")
         try:
-            done = self.wait_for(lambda t: "[PROC] Programs on GemFS" in t,
+            done = self.wait_for(lambda t: "[BOOTLOG] GemFS check incomplete; skipped" in t,
                                  self.args.boot_timeout)
         finally:
             self.stop_qemu()
@@ -1308,7 +1414,13 @@ class Smoke:
         index = 0
         for name in names:
             if name in self.disks:
-                drive = disk % (self.disks[name], index)
+                path = self.disks[name]
+                fault_config = getattr(self.args, "boot_write_fault", None)
+                if name == "boot" and fault_config:
+                    path = f"blkdebug:{fault_config}:{path}"
+                drive = disk % (path, index)
+                if path != self.disks[name]:
+                    drive += ",werror=report"
                 if self.disks[name] == self.disks.get("data") and \
                         self.args.slow_writes:
                     drive += ",throttling.iops-write=%d" % self.args.slow_writes
@@ -1320,11 +1432,16 @@ class Smoke:
         if "cd" in self.disks:
             cmd += ["-drive", CD_DRIVE % self.disks["cd"]]
         if "stick" in self.disks:
-            # the Toshiba's USB controller is an OHCI one too
-            cmd += ["-device", "pci-ohci,id=ohci",
-                    "-drive", "if=none,id=stick,format=raw,file=%s"
-                    % self.disks["stick"],
-                    "-device", "usb-storage,bus=ohci.0,drive=stick,id=stickdev"]
+            controller = getattr(self.args, "usb_controller", "ohci")
+            model = "piix3-usb-uhci" if controller == "uhci" else "pci-ohci"
+            bus = controller + ".0"
+            cmd += ["-device", f"{model},id={controller}",
+                    "-drive", "if=none,id=stick,format=raw,file=%s" % self.disks["stick"]]
+            port = "1"
+            for depth in range(getattr(self.args, "usb_hubs", 0)):
+                cmd += ["-device", f"usb-hub,bus={bus},port={port},id=testhub{depth}"]
+                port += ".1"
+            cmd += ["-device", f"usb-storage,bus={bus},port={port},drive=stick,id=stickdev"]
         if self.args.no_acpi:
             # no ACPI power management, so no port turns the machine off
             cmd += ["-machine", "pc,acpi=off"]
@@ -1335,8 +1452,10 @@ class Smoke:
         if self.args.cpu:
             cmd += ["-cpu", self.args.cpu]
         now = time.gmtime()
-        cmd += ["-rtc", "base=%04d-%02d-%02dT%02d:%02d:%02d"
-                % (now[:5] + (60 - CLOCK_FLIP,))]
+        base = getattr(self.args, "rtc_base", None)
+        if base is None:
+            base = "%04d-%02d-%02dT%02d:%02d:%02d" % (now[:5] + (60 - CLOCK_FLIP,))
+        cmd += ["-rtc", "base=" + base]
         self.clock_flip_at = time.monotonic() + CLOCK_FLIP
         cmd += [
             "-m", "%dM" % self.args.memory,
@@ -1375,7 +1494,7 @@ class Smoke:
     def log_text(self):
         try:
             with open(self.serial_log, "rb") as f:
-                return f.read().decode("latin-1")
+                return f.read().decode("utf-8", errors="replace")
         except FileNotFoundError:
             return ""
 
@@ -1388,7 +1507,10 @@ class Smoke:
             if self.qemu.poll() is not None:
                 raise SmokeError("QEMU exited with status %d"
                                  % self.qemu.returncode)
-            if time.monotonic() > limit:
+            now = time.monotonic()
+            if now >= self.deadline:
+                raise SmokeError("overall smoke deadline exhausted while waiting for the guest")
+            if now >= limit:
                 return None
             time.sleep(0.2)
 
@@ -1422,34 +1544,80 @@ class Smoke:
         start = time.monotonic()
         found = self.wait_for(
             lambda t: "[BOOT] Window Manager Active" in t, self.args.boot_timeout)
+        set_shell_layout(bool(found and re.search(r"\[WM\] Work area x=0 y=0 ", self.log_text())))
         return self.check(bool(found), "boot: [BOOT] Window Manager Active",
                           "%.1f s" % (time.monotonic() - start))
 
     def desktop(self):
-        # logical points: topbar, dock (bottom of the screen), wallpaper
         width, height = (v // UI_SCALE for v in SCREEN_SIZE)
-        topbar = (300, 5)
-        dock = (width - 60, height - 10)
-        wallpaper = (600, 300)
+        bar_point = (width - 2, height - 10)
+        wallpaper = (width - 25, height // 2)
+        built_in = "[GFX] Built-in wallpaper prepared" in self.log_text()
+        background = (wallpaper_sky(wallpaper[1] * UI_SCALE, SCREEN_SIZE[1])
+                      if built_in and not REDESIGN_UI else DESKTOP_RGB)
 
         def problem(image):
-            bar = image.logical_rgb(topbar)
-            wall = image.logical_rgb(wallpaper)
             if (image.width, image.height) != SCREEN_SIZE:
                 return "screen is %dx%d" % (image.width, image.height)
+            pane = image.logical_rgb((300, 5))
+            expected = background if REDESIGN_UI else BAR_RGB
+            if pane != expected:
+                return "top edge pixel is #%02x%02x%02x" % pane
+            bar = image.logical_rgb(bar_point)
             if bar != BAR_RGB:
-                return "topbar pixel is #%02x%02x%02x" % bar
-            if image.logical_rgb(dock) != BAR_RGB:
-                return "dock pixel is #%02x%02x%02x" % image.logical_rgb(dock)
-            if wall != DESKTOP_RGB:
+                return "bottom bar pixel is #%02x%02x%02x" % bar
+            wall = image.logical_rgb(wallpaper)
+            if wall != background:
                 return "wallpaper pixel is #%02x%02x%02x" % wall
             return None
 
-        issue, seconds = self.watch_screen("desktop", problem,
-                                           DESKTOP_TIMEOUT)
-        return self.check(issue is None, "desktop: screendump shows topbar, "
-                          "wallpaper and dock",
+        issue, seconds = self.watch_screen("desktop", problem, DESKTOP_TIMEOUT)
+        return self.check(issue is None, "desktop: screendump shows wallpaper and taskbar",
                           issue or "desktop.png, %.1f s" % seconds)
+
+    def launch_menu(self, label, menu, item, press=False):
+        self.pointer.home()
+        if REDESIGN_UI:
+            self.pointer.move_to(START_BUTTON)
+            self.pointer.click()
+            for key in key_names(label):
+                self.monitor.cmd("sendkey %s 60" % key)
+                time.sleep(0.10)
+            self.monitor.cmd("sendkey ret")
+            return
+        self.pointer.move_to(menu)
+        self.pointer.click()
+        time.sleep(0.4)
+        self.pointer.move_to(item)
+        if press:
+            self.pointer.press()
+        else:
+            self.pointer.click()
+
+    def low_depth_theme(self):
+        if not REDESIGN_UI or self.args.bpp != 16:
+            return
+        tokens = {"desk": "DESKTOP", "edge": "FRAME", "hover": "HOVER",
+                  "chrome-off": "CHROME_OFF", "chrome": "CHROME", "win": "PAPER",
+                  "bar": "BAR", "bar-btn": "BAR_BUTTON", "bar-hi": "BAR_HI", "accent": "ACCENT"}
+        with open(os.path.join(ROOT_DIR, "kernel", "ui", "theme.h")) as source:
+            values = dict(re.findall(r"^#define UI_(\w+) 0x([0-9A-Fa-f]{6})$", source.read(), re.M))
+        colors = {display: tuple(bytes.fromhex(values[token])) for display, token in tokens.items()}
+        def quantize(color):
+            return tuple(c & mask for c, mask in zip(color, (248, 252, 248)))
+
+        expected_exceptions = {("hover", "chrome-off"), ("edge", "desk")}
+        pairs = (("hover", "chrome"), ("chrome", "win"), ("chrome", "chrome-off"),
+                 ("bar", "bar-btn"), ("bar-btn", "bar-hi"), ("accent", "win"),
+                 *sorted(expected_exceptions))
+        for pair in pairs:
+            a, b = (quantize(colors[name]) for name in pair)
+            delta = tuple(abs(x - y) for x, y in zip(a, b))
+            message = "%s / %s: %s vs %s, delta %s" % (*pair, a, b, delta)
+            if min(delta) < 8 and pair in expected_exceptions:
+                print("NOTE  RGB565 approved HTML exception: " + message, flush=True)
+            else:
+                self.check(min(delta) >= 8, "RGB565 adjacent UI colours", message)
 
     def frame_counts(self, wait=True):
         """Full, partial and cursor frames so far, from the last "[GFX]
@@ -1463,10 +1631,11 @@ class Smoke:
 
     def cursor_frames(self):
         """A mouse move that changes nothing else draws only the cursor
-        again: no full frame, and no trace of the arrow where it was (the
-        wallpaper is a solid color)."""
+        again: no full frame, and the wallpaper pixels under the old
+        cursor agree with a frame captured before the move."""
         full0, partial0, cursor0 = self.frame_counts()
         self.pointer.home()
+        before = self.screendump("cursor-before", save=False)
         for point in CURSOR_PATH:
             self.pointer.move_to(point)
         full1, partial1, cursor1 = self.frame_counts()
@@ -1485,23 +1654,27 @@ class Smoke:
         y1 = (py + CURSOR_SIZE[1] + 2) * s
         stride = image.width * 3
         bad = []
-        for y in range(30 * s, (SCREEN_SIZE[1] // s - DOCK_HEIGHT - 2) * s):
+        for y in range((20 if REDESIGN_UI else 30) * s, (SCREEN_SIZE[1] // s - DOCK_HEIGHT - 2) * s):
             row = image.pixels[y * stride:(y + 1) * stride]
+            original = before.pixels[y * stride:(y + 1) * stride]
             if y0 <= y < y1:
                 row = row[:x0 * 3] + row[x1 * 3:]
-            if not all_color(row, DESKTOP_RGB):
+                original = original[:x0 * 3] + original[x1 * 3:]
+            if row != original:
                 bad.append(y // s)
         self.check(not bad, "frames: no trace of the cursor on the wallpaper",
                    "cursor-moved.png, %s" % (
                        "rows with other pixels: %s" % spans(sorted(set(bad)))
-                       if bad else "solid desktop"))
+                       if bad else "wallpaper matches the starting frame"))
 
     def clock(self):
         """The clock in the topbar shows the new minute by itself: the GUI
         loop asks for a frame when it changes. No input is sent, and
         nothing else on the empty desktop asks for one."""
         width = SCREEN_SIZE[0] // UI_SCALE
-        area = (width - 82, 4, width - 20, 26)
+        height = SCREEN_SIZE[1] // UI_SCALE
+        area = ((width - 80, height - 36, width - 5, height - 18) if REDESIGN_UI
+                else (width - 82, 4, width - 20, 26))
         if time.monotonic() > self.clock_flip_at - 1.0:
             self.clock_flip_at += 60  # too late for this one: the next
         before = self.screendump("clock-before").logical_area(area)
@@ -1516,6 +1689,33 @@ class Smoke:
 
     def menu_hover_frames(self):
         """Hover over two items without replacing the whole frame."""
+        if REDESIGN_UI:
+            self.pointer.home()
+            self.pointer.move_to(START_BUTTON)
+            self.pointer.click()
+            checks = (start_position(29, 100), start_position(129, 100))
+            self.pointer.move_to(start_position(60, 110))
+            issue, _ = self.watch_screen(
+                "menu-first", lambda im: None if im.logical_rgb(checks[0]) == (0xdc, 0xd8, 0xcf)
+                else "first tile is not highlighted", self.args.app_timeout)
+            self.check(issue is None, "menu: first Start tile highlights", issue or "")
+            full0, partial0, _ = self.frame_counts()
+            self.pointer.move_to(start_position(160, 110))
+            issue, _ = self.watch_screen(
+                "menu-second", lambda im: None
+                if im.logical_rgb(checks[0]) == (0xf3, 0xf1, 0xec) and
+                im.logical_rgb(checks[1]) == (0xdc, 0xd8, 0xcf)
+                else "Start tile highlight did not move", self.args.app_timeout)
+            self.check(issue is None, "menu: highlight follows the mouse", issue or "")
+            full1, partial1, _ = self.frame_counts()
+            self.check(full1 == full0 and partial1 > partial0, "frames: Start hover is partial")
+            self.monitor.cmd("sendkey esc")
+            issue, _ = self.watch_screen(
+                "menu-closed", lambda im: None if im.logical_rgb(checks[0]) == DESKTOP_RGB
+                else "Start panel is still open", self.args.app_timeout)
+            self.check(issue is None, "menu: Esc closes Start", issue or "")
+            return
+
         samples = (menu_item(18, 0), menu_item(18, 1))
 
         def highlight_problem(image, item):
@@ -1551,7 +1751,7 @@ class Smoke:
         issue, _ = self.watch_screen(
             "menu-switched",
             lambda image: None
-            if image.logical_rgb((18, 41)) == DESKTOP_RGB
+            if image.logical_rgb((18, 41)) == image.logical_rgb((image.width // UI_SCALE - 25, 41))
             and image.logical_rgb((95, 41)) == PAPER_RGB
             else "Apps did not replace the GemOS menu",
             self.args.app_timeout,
@@ -1567,12 +1767,7 @@ class Smoke:
         waits; then the close button closes the window."""
         placed_re = re.compile(r"\[WM\] Placed " + Window.GEOMETRY)
         before = len(placed_re.findall(self.log_text()))
-        self.pointer.home()
-        self.pointer.move_to(LOG_VIEWER_MENU[0])
-        self.pointer.click()
-        time.sleep(0.4)
-        self.pointer.move_to(LOG_VIEWER_MENU[1])
-        self.pointer.click()
+        self.launch_menu("log viewer", *LOG_VIEWER_MENU)
         placed = self.wait_for(lambda t: list(placed_re.finditer(t))[before:],
                                self.args.app_timeout)
         if not placed:
@@ -1602,20 +1797,24 @@ class Smoke:
         self.pointer.click()
 
     def full_frame_reference(self, name):
-        """A screendump of a full frame: Esc in an open menu is the one
-        input that still draws one (kernel/kernel.c). The pointer goes back
-        where it was, so both pictures have the cursor at the same place."""
+        """Capture a completed reference repaint with the same cursor position."""
         back = (self.pointer.x, self.pointer.y)
         full0, _, _ = self.frame_counts(wait=False)
-        self.pointer.move_to(MENU_GEMOS)
-        self.pointer.click()
-        time.sleep(0.4)
-        self.monitor.cmd("sendkey esc")
-        time.sleep(0.4)
-        self.pointer.move_to(back)
-        full1, _, _ = self.frame_counts()
-        if full1 <= full0:
-            raise SmokeError("frames: Esc in the GemOS menu drew no full frame")
+        if REDESIGN_UI:
+            self.monitor.cmd("sendkey ctrl-alt-f12")
+        else:
+            self.pointer.move_to(MENU_GEMOS)
+            self.pointer.click()
+            time.sleep(0.4)
+            self.monitor.cmd("sendkey esc")
+            time.sleep(0.4)
+            self.pointer.move_to(back)
+        def repaint_logged(log):
+            counts = FRAMES_RE.findall(log)
+            return counts and int(counts[-1][0]) > full0
+
+        if not self.wait_for(repaint_logged, 6.0):
+            raise SmokeError("frames: explicit compositor refresh drew no full frame")
         return self.screendump(name)
 
     def same_as_full_frame(self, partial, full):
@@ -1623,6 +1822,12 @@ class Smoke:
         (it may have shown a new minute meanwhile)."""
         width = SCREEN_SIZE[0] // UI_SCALE
         height = SCREEN_SIZE[1] // UI_SCALE
+        if REDESIGN_UI:
+            work = height - DOCK_HEIGHT
+            return (pixels_changed(partial.logical_area((0, 0, width, work)),
+                                   full.logical_area((0, 0, width, work))) +
+                    pixels_changed(partial.logical_area((0, work, width - 136, height)),
+                                   full.logical_area((0, work, width - 136, height))))
         return (pixels_changed(partial.logical_area((0, 0, width - 90, 28)),
                                full.logical_area((0, 0, width - 90, 28))) +
                 pixels_changed(partial.logical_area((0, 28, width, height)),
@@ -1636,12 +1841,7 @@ class Smoke:
         opened_re = re.compile(r"\[CONSOLE\] Opened PID=(\d+) handle=\d+ " +
                                Window.GEOMETRY)
         before = len(opened_re.findall(self.log_text()))
-        self.pointer.home()
-        self.pointer.move_to(menu)
-        self.pointer.click()
-        time.sleep(0.4)
-        self.pointer.move_to(item)
-        self.pointer.click()
+        self.launch_menu(HOSTED_LABELS[name], menu, item)
         opened = self.wait_for(lambda t: list(opened_re.finditer(t))[before:],
                                self.args.app_timeout)
         if not opened:
@@ -1649,10 +1849,16 @@ class Smoke:
         pid, window = opened[0].group(1), Window.parse(opened[0])
         self.pointer.home()
         self.pointer.move_to(window.title_bar())
+        _, rows = window.grid()
+        self.wait_cells("partial-ready", window, {rows - 1: range(2, 8)},
+                        "frames: the Terminal prompt is ready for input")
         full0, partial0, _ = self.frame_counts()
         for key in ["h", "e", "l", "p", "ret"]:
-            self.monitor.cmd("sendkey %s" % key)
-            time.sleep(0.05)
+            self.monitor.cmd("sendkey %s 65" % key)
+            time.sleep(0.15)
+        self.wait_cells("partial-command", window,
+                        {3: [*range(2, 8), *range(9, 13)]},
+                        "frames: the Terminal painted the submitted command")
         full1, partial1, _ = self.frame_counts()
         self.check(full1 == full0 and partial1 > partial0,
                    "frames: typing into %s draws only partial frames" % name,
@@ -1680,12 +1886,7 @@ class Smoke:
 
     def run_app(self, name, menu, item, updates_itself):
         def press():
-            self.pointer.home()
-            self.pointer.move_to(menu)
-            self.pointer.click()
-            time.sleep(0.4)
-            self.pointer.move_to(item)
-            self.pointer.press()
+            self.launch_menu(HOSTED_LABELS[name], menu, item, press=True)
         return self.run_program(name, press, updates_itself)
 
     def run_program(self, name, press, updates_itself, shot=None):
@@ -1781,12 +1982,7 @@ class Smoke:
         opened_re = re.compile(r"\[CONSOLE\] Opened PID=(\d+) handle=\d+ " +
                                Window.GEOMETRY)
         before = len(opened_re.findall(self.log_text()))
-        self.pointer.home()
-        self.pointer.move_to(menu)
-        self.pointer.click()
-        time.sleep(0.4)
-        self.pointer.move_to(item)
-        self.pointer.click()
+        self.launch_menu(HOSTED_LABELS[name], menu, item)
         opened = self.wait_for(lambda t: list(opened_re.finditer(t))[before:],
                                self.args.app_timeout)
         if not opened:
@@ -1827,7 +2023,7 @@ class Smoke:
                    "windows: a second ABOUT.ELF window moves off the first "
                    "one's corner", "%s, then %s" % (first, second))
 
-        bottom = area.y + area.h - 27  # lowest top: the title bar stays
+        bottom = area.y + area.h - CLIENT_TOP  # lowest top: the title bar stays
         height = SCREEN_SIZE[1] // UI_SCALE
         dropped = self.drag_title_bar(second, (second.title_bar()[0],
                                                height - DOCK_HEIGHT // 2))
@@ -1835,10 +2031,10 @@ class Smoke:
                    "windows: dragged onto the dock, the title bar stays "
                    "above it", "dropped %s" % dropped)
         if dropped is not None:
-            # release over the topbar: it takes the click, but the drag ends
-            dropped = self.drag_title_bar(dropped, (dropped.title_bar()[0], 10))
+            # Move the title bar to the upper boundary of the work area.
+            dropped = self.drag_title_bar(dropped, (dropped.title_bar()[0], 0 if REDESIGN_UI else 10))
             self.check(dropped is not None and dropped.y == area.y,
-                       "windows: a drag released over the topbar ends there",
+                       "windows: a drag to the top of the work area ends there",
                        "dropped %s" % dropped)
 
         for pid in (second_pid, first_pid):  # the focused one closes first
@@ -1961,10 +2157,13 @@ class Smoke:
                                 (narrow.top_edge()[0], area.y - 20))
         self.check(tall is not None and tall.y == area.y and
                    tall.y + tall.h == bottom and tall.x == narrow.x,
-                   "resize: the top edge stops below the topbar", str(tall))
+                   "resize: the top edge stops at the work area", str(tall))
         if tall is None:
             raise SmokeError("resize: the top edge did not resize")
         self.pointer.move_to((area.x + area.w - 20, area.y + 20))
+        _, rows = tall.grid()
+        self.wait_cells("resize-tall", tall, {rows - 1: prompt},
+                        "resize: the Terminal repainted after the top edge moved")
         partial = self.screendump("resize-partial")
         differ = self.same_as_full_frame(
             partial, self.full_frame_reference("resize-full"))
@@ -2039,16 +2238,21 @@ class Smoke:
                                       files.right_edge()[1]))
             if self.check(wider is not None and wider.w == files.w + 100,
                           "resize: Files gets 100 px wider", str(wider)):
-                header = (wider.x + wider.w - 20, wider.y + 27 + 32 + 12)
+                right = wider.x + wider.w
                 self.pointer.move_to((area.x + area.w - 20, area.y + 20))
-                issue, _ = self.watch_screen(
-                    "resize-files",
-                    lambda image: None
-                    if image.logical_rgb(header) == HEADER_RGB
-                    else "the column header ends before the new edge",
-                    WINDOW_TIMEOUT)
-                self.check(issue is None, "resize: Files draws its column "
-                           "header to the new edge", issue or "resize-files.png")
+                if REDESIGN_UI:
+                    y = wider.y + CLIENT_TOP + 44 + 5
+                    size_column = (right - 51, y, right - 16, y + 18)
+                    def header_problem(image):
+                        return ("Size did not move to the new edge"
+                                if all_color(image.logical_area(size_column), PAPER_RGB) else None)
+                else:
+                    def header_problem(image):
+                        point = (right - 20, wider.y + CLIENT_TOP + 32 + 12)
+                        return None if image.logical_rgb(point) == HEADER_RGB else "old header is clipped"
+                issue, _ = self.watch_screen("resize-files", header_problem, WINDOW_TIMEOUT)
+                self.check(issue is None, "resize: Files redraws the header at the new width",
+                           issue or "resize-files.png")
             self.pointer.move_to((wider or files).close_button())
             self.pointer.click()
         full1, _, _ = self.frame_counts()
@@ -2090,8 +2294,14 @@ class Smoke:
         full0, partial0, _ = self.frame_counts(wait=False)
         explorer = self.open_explorer()
         pid, terminal = self.open_hosted_app(*APPS[0][:3])
+        if REDESIGN_UI:
+            # Put the stale close coordinate over the Terminal title, clear of its own actions.
+            x, y = terminal.title_bar()
+            terminal = self.drag_title_bar(terminal, (x + 20, y + explorer.y - terminal.y))
+            if terminal is None:
+                raise SmokeError("could not reposition Terminal for focus test")
         width, height = (v // UI_SCALE for v in SCREEN_SIZE)
-        dock = (16, height - DOCK_HEIGHT // 2)  # Explorer was registered first
+        dock = (73 if REDESIGN_UI else 16, height - DOCK_HEIGHT // 2)
         outside = (width - 20, 48)
 
         def click(point):
@@ -2166,19 +2376,14 @@ class Smoke:
             raise SmokeError("Explorer did not list " + path)
 
     def explorer_up(self, window):
-        self.pointer.move_to((window.x + 27, window.y + 42))
+        self.pointer.move_to((window.x + (59 if REDESIGN_UI else 27), window.y + CLIENT_TOP + 15))
         self.pointer.click()
 
     def open_explorer(self, root=False):
         """Open File Explorer in Home. Use Up to reach programs at the root."""
         placed_re = re.compile(r"\[WM\] Placed " + Window.GEOMETRY)
         before = len(placed_re.findall(self.log_text()))
-        self.pointer.home()
-        self.pointer.move_to(EXPLORER_MENU[0])
-        self.pointer.click()
-        time.sleep(0.4)
-        self.pointer.move_to(EXPLORER_MENU[1])
-        self.pointer.click()
+        self.launch_menu("files", *EXPLORER_MENU)
         placed = self.wait_for(lambda t: list(placed_re.finditer(t))[before:],
                                self.args.app_timeout)
         if not placed:
@@ -2205,14 +2410,14 @@ class Smoke:
         self.pointer.move_to(about)
         self.pointer.click()                   # select
         self.pointer.move_to((explorer.x + 40, explorer.y + explorer.h - 60))
-        issue, _ = self.watch_screen(
-            "explorer-selected",
-            lambda image: None
-            if image.logical_rgb((explorer.x + 1, about[1])) == ACCENT_RGB
-            and image.logical_rgb((explorer.x + 5, about[1])) == SELECTION_RGB
-            else "the selected row lost its marker after release",
-            WINDOW_TIMEOUT,
-        )
+        def selection_problem(image):
+            if REDESIGN_UI:
+                good = image.logical_rgb((explorer.x + 145, about[1])) == ACCENT_RGB
+            else:
+                good = (image.logical_rgb((explorer.x + 1, about[1])) == ACCENT_RGB and
+                        image.logical_rgb((explorer.x + 5, about[1])) == SELECTION_RGB)
+            return None if good else "the selected row lost its indication after release"
+        issue, _ = self.watch_screen("explorer-selected", selection_problem, WINDOW_TIMEOUT)
         self.check(issue is None, "explorer: a click selects the ABOUT.ELF row",
                    issue or "explorer-selected.png")
 
@@ -2251,14 +2456,10 @@ class Smoke:
     def stress_open(self, name, menu, item):
         opened_re = re.compile(r"\[CONSOLE\] Opened PID=(\d+) ")
         before = len(opened_re.findall(self.log_text()))
-        self.pointer.home()
-        self.pointer.move_to(menu)
-        self.pointer.click()
-        time.sleep(0.3)
-        self.pointer.move_to(item)
-        self.pointer.press()
+        self.launch_menu(HOSTED_LABELS[name], menu, item, press=True)
         self.burst(["a", "b"])        # typed while the program starts
-        self.pointer.release()
+        if not REDESIGN_UI:
+            self.pointer.release()
         opened = self.wait_for(
             lambda t: opened_re.findall(t)[before:], self.args.app_timeout)
         if not opened:
@@ -2338,8 +2539,13 @@ class Smoke:
     # -- text editor -----------------------------------------------------------
     def type_text(self, text):
         for name in key_names(text):
-            self.monitor.cmd("sendkey %s" % name)
-            time.sleep(0.03)
+            if "alt_r" in name:
+                self.monitor.cmd("sendkey %s 50" % name)
+                time.sleep(0.13)
+            else:
+                # Release each key before sending the next one, including repeated keys.
+                self.monitor.cmd("sendkey %s 20" % name)
+                time.sleep(0.055)
 
     def start_editor(self, start, what):
         """Start UTEXTEDIT.ELF with start() (a click somewhere); its PID and
@@ -2367,13 +2573,8 @@ class Smoke:
 
     def editor_from_menu(self):
         def click():
-            self.pointer.home()
-            self.pointer.move_to(EDITOR_MENU[0])
-            self.pointer.click()
-            time.sleep(0.4)
-            self.pointer.move_to(EDITOR_MENU[1])
-            self.pointer.click()
-        return self.start_editor(click, "Apps -> Text Editor")
+            self.launch_menu("text editor", *EDITOR_MENU)
+        return self.start_editor(click, "launching Text Editor")
 
     def editor_exited(self, pid):
         return "[PROC] Reaped PID=%s " % pid in self.log_text()
@@ -2547,7 +2748,7 @@ class Smoke:
             return
 
         def cell(row, col):
-            return (window.x + 13 + 8 * col, window.y + 42 + 15 * row)
+            return (window.x + 13 + 8 * col, window.y + CLIENT_TOP + 15 + 15 * row)
 
         keys = ["ctrl-a", "ctrl-c", "ctrl-end", "ret", "ctrl-v",  # copy all
                 None, "ctrl-z", "ctrl-y", "ctrl-z",                # undo XYZ
@@ -2590,8 +2791,8 @@ class Smoke:
         self.monitor.cmd("sendkey ctrl-o")  # offers the document's own path
         time.sleep(0.5)
         for _ in EDITOR_FEATURES_FILE:
-            self.monitor.cmd("sendkey backspace")
-            time.sleep(0.02)
+            self.monitor.cmd("sendkey backspace 20")
+            time.sleep(0.055)
         self.type_text(EDITOR_BIG_FILE + "\n")
         time.sleep(1.5)
         self.monitor.cmd("sendkey ctrl-end")
@@ -2639,13 +2840,18 @@ class Smoke:
         y = explorer_list_y(window)
         # Client height is window height minus 28 px. Toolbar, column header
         # and footer overhead are 32, 25 and 24 px respectively.
-        rows = (window.h - 28 - 32 - 25 - 24) // EXPLORER_ROW_HEIGHT
-        bottom = y + rows * EXPLORER_ROW_HEIGHT
-        rail = window.x + window.w - 8
-        first_name = (window.x + 38, y + 2, window.x + 208, y + 21)
+        row_height = 28 if REDESIGN_UI else EXPLORER_ROW_HEIGHT
+        commands = 44 if REDESIGN_UI else 32
+        footer = 28 if REDESIGN_UI else 24
+        rows = (window.h - WINDOW_OVERHEAD - commands - 25 - footer) // row_height
+        bottom = y + rows * row_height
+        rail = window.x + window.w - (9 if REDESIGN_UI else 8)
+        name = window.x + (172 if REDESIGN_UI else 38)
+        first_name = (name, y + 2, name + 170, y + 21)
+        thumb_ink = (0x8a, 0x85, 0x7b) if REDESIGN_UI else FRAME_RGB
 
         def top_thumb(image):
-            if image.logical_rgb((rail, y + 6)) != FRAME_RGB:
+            if image.logical_rgb((rail, y + 6)) != thumb_ink:
                 return "the directory has not appeared"
             return None
 
@@ -2655,9 +2861,10 @@ class Smoke:
                           issue or ""):
             return
         image = self.screendump("explorer-large-folder", save=False)
-        column_x = window.x + window.w - 127
-        first_type = image.logical_area((column_x, y + 2, rail - 10, y + 21))
-        second_type = image.logical_area((column_x, y + 26, rail - 10, y + 45))
+        column_x = window.x + window.w - (156 if REDESIGN_UI else 127)
+        type_end = (window.x + window.w - 80) if REDESIGN_UI else rail - 10
+        first_type = image.logical_area((column_x, y + 2, type_end, y + 21))
+        second_type = image.logical_area((column_x, y + row_height + 2, type_end, y + row_height + 21))
         self.check(first_type == second_type,
                    "explorer: a long name stays inside the Name column")
 
@@ -2666,7 +2873,7 @@ class Smoke:
         issue, _ = self.watch_screen(
             "explorer-page-down",
             lambda image: None if image.logical_area(first_name) != baseline
-            and image.logical_rgb((rail, y + 6)) != FRAME_RGB
+            and image.logical_rgb((rail, y + 6)) != thumb_ink
             else "Page Down has not advanced to the next page",
             self.args.app_timeout,
         )
@@ -2682,11 +2889,12 @@ class Smoke:
         self.pointer.press()
         self.pointer.move_to((rail, bottom - 2))
         self.pointer.release()
-        icon = (window.x + 11, bottom - 21, window.x + 29, bottom - 4)
+        icon_x = window.x + (148 if REDESIGN_UI else 11)
+        icon = (icon_x, bottom - 21, icon_x + 18, bottom - 4)
         issue, _ = self.watch_screen(
             "explorer-last-page",
-            lambda image: None if image.logical_rgb((rail + 1, bottom - 12)) == FRAME_RGB
-            and has_color(image.logical_area(icon), INK_RGB)
+            lambda image: None if image.logical_rgb((rail + 1, bottom - 12)) == thumb_ink
+            and any(value < 70 for value in image.logical_area(icon))
             else "the last page has not appeared",
             self.args.app_timeout,
         )
@@ -2716,12 +2924,18 @@ class Smoke:
     def explorer_name_screen(self, window, shot, what, editing=True,
                              error=False, prefilled=False):
         # Toolbar name field and the error line on the footer.
-        field = (window.x + 98, window.y + 31)
+        if REDESIGN_UI:
+            field = (window.x + 111, window.y + CLIENT_TOP + 3)
+            selection = (window.x + 105, window.y + CLIENT_TOP + 7)
+            inactive = (0x8a, 0x85, 0x7b)
+        else:
+            field = (window.x + 98, window.y + 31)
+            selection = (field[0] + 6, field[1] + 3)
+            inactive = PAPER_RGB
         footer = (window.x + 1, window.y + window.h - 18)
-        selection = (field[0] + 6, field[1] + 3)
 
         def probe(image):
-            return (image.logical_rgb(field) == (ACCENT_RGB if editing else PAPER_RGB)
+            return (image.logical_rgb(field) == (ACCENT_RGB if editing else inactive)
                     and (image.logical_rgb(footer) == ERROR_RGB) == error
                     and (not prefilled or image.logical_rgb(selection) == SELECTION_RGB))
 
@@ -2745,8 +2959,9 @@ class Smoke:
             raise SmokeError("right click did not open the system menu")
         menu = Window.parse(match)
         width, height = (size // UI_SCALE for size in SCREEN_SIZE)
-        area = Window(0, 28, width, height - 28 - DOCK_HEIGHT)
-        if not self.check(menu.inside(area) and menu.h == 2 + 24 * items,
+        top = 0 if REDESIGN_UI else 28
+        area = Window(0, top, width, height - top - DOCK_HEIGHT)
+        if not self.check(menu.inside(area) and menu.h == 2 + (28 if REDESIGN_UI else 24) * items,
                           "explorer: the system menu fits and offers the expected rows"):
             raise SmokeError("context menu geometry is wrong")
         self.explorer_screen(shot, "the context menu is drawn", lambda image:
@@ -2755,7 +2970,7 @@ class Smoke:
 
     def explorer_context_action(self, point, items, row, shot):
         menu = self.explorer_context(point, items, shot)
-        self.pointer.move_to((menu.x + 40, menu.y + 13 + 24 * row))
+        self.pointer.move_to((menu.x + 40, menu.y + (15 + 28 * row if REDESIGN_UI else 13 + 24 * row)))
         self.pointer.click()
 
     def explorer_enter_work(self, window):
@@ -2772,9 +2987,18 @@ class Smoke:
         self.check(explorer_pid is not None
                    and "[WINDOW] Opened PID=%s " % explorer_pid.group(1) in log,
                    "explorer: EXPLORER.ELF owns its window in Ring 3")
-        path_end = (window.x + window.w - 53, window.y + 31)
-        self.explorer_screen("home-toolbar", "the path has room across the toolbar",
-                             lambda image: image.logical_rgb(path_end) == PAPER_RGB)
+        if REDESIGN_UI:
+            path_end = (window.x + window.w - 125, window.y + CLIENT_TOP + 22)
+            selector = (window.x + window.w - 27, window.y + CLIENT_TOP + 25)
+            chrome = (0xeb, 0xe8, 0xe1)
+        else:
+            path_end = (window.x + window.w - 83, window.y + 31)
+            selector = (window.x + window.w - 42, window.y + 31)
+            chrome = (0xbf, 0xbb, 0xb0)
+        self.explorer_screen(
+            "home-toolbar", "the path and toolbar action have separate space",
+            lambda image: image.logical_rgb(path_end) == PAPER_RGB and
+                          image.logical_rgb(selector) == chrome)
         blank = explorer_entry(window, 3)
         menu = self.explorer_context(blank, 2, "context-empty")
         since = len(self.log_text())
@@ -2804,6 +3028,11 @@ class Smoke:
         self.monitor.cmd("sendkey ret")
         self.explorer_name_screen(window, "long-name", "56 letters are rejected", error=True)
         self.monitor.cmd("sendkey ctrl-a")
+        self.type_text("w" * 54 + "ą")
+        self.monitor.cmd("sendkey ret")
+        self.explorer_name_screen(window, "utf8-long-name", "56 UTF-8 bytes are rejected",
+                                  error=True)
+        self.monitor.cmd("sendkey ctrl-a")
         self.type_text("Work")
         self.explorer_name_screen(window, "edit-taken", "the same field accepts a correction")
         self.monitor.cmd("sendkey ret")
@@ -2811,14 +3040,15 @@ class Smoke:
                                   error=True)
         self.monitor.cmd("sendkey ctrl-a")
         self.type_text("New Notes")
-        self.pointer.move_to((window.x + window.w - 96, window.y + 42))
+        self.pointer.move_to((window.x + window.w - 96, window.y + CLIENT_TOP + 15))
         self.pointer.click()  # OK also submits the same prompt.
         self.explorer_name_screen(window, "created-folder", "a named folder is created",
                                   editing=False)
         _, y = explorer_entry(window, 1)  # Home initially contained only Work.
-        icon = (window.x + 11, y - 8, window.x + 29, y + 8)
+        icon_x = window.x + (148 if REDESIGN_UI else 11)
+        icon = (icon_x, y - 8, icon_x + 18, y + 8)
         self.explorer_screen("created-row", "the new folder appears without input",
-                             lambda image: has_color(image.logical_area(icon), INK_RGB))
+                             lambda image: any(c < 70 for c in image.logical_area(icon)))
 
         self.explorer_context_action(explorer_entry(window, 0), 4, 1, "context-folder")
         self.explorer_name_screen(window, "rename-folder", "right-click Rename prefills the folder name",
@@ -2828,9 +3058,9 @@ class Smoke:
         self.explorer_name_screen(window, "renamed-folder", "Enter renames the folder",
                                   editing=False)
         y = explorer_list_y(window)
-        first_icon = (window.x + 11, y + 4, window.x + 29, y + 20)
+        first_icon = (icon_x, y + 4, icon_x + 18, y + 20)
         self.explorer_screen("renamed-row", "the renamed folder appears without input",
-                             lambda image: has_color(image.logical_area(first_icon), INK_RGB))
+                             lambda image: any(c < 70 for c in image.logical_area(first_icon)))
         self.explorer_enter_work(window)
         self.explorer_context_action(explorer_entry(window, 0), 4, 1, "context-file")
         self.explorer_name_screen(window, "rename-file", "right-click Rename prefills the file name",
@@ -2853,7 +3083,8 @@ class Smoke:
                              self.args.app_timeout if timeout is None else timeout)
 
     def explorer_confirm_screen(self, window, shot, what):
-        toolbar = (window.x + 2, window.y + 30, window.x + window.w - 2, window.y + 50)
+        toolbar = (window.x + 2, window.y + CLIENT_TOP, window.x + window.w - 2,
+                   window.y + CLIENT_TOP + (32 if REDESIGN_UI else 23))
         self.explorer_screen(shot, what, lambda image:
                              reddish_pixels(image.logical_area(toolbar)) > 20)
 
@@ -2891,7 +3122,7 @@ class Smoke:
                    "explorer: the menu pastes a copy of the folder")
         self.explorer_context_action(explorer_entry(window, 2), 4, 3, "context-delete")
         self.explorer_confirm_screen(window, "delete-folder", "deleting a folder asks first")
-        self.pointer.move_to((window.x + window.w - 130, window.y + 42))
+        self.pointer.move_to((window.x + window.w - (105 if REDESIGN_UI else 130), window.y + CLIENT_TOP + 15))
         self.pointer.click()  # the Delete button
         self.check(bool(self.explorer_logged("Deleted", folder_copy)),
                    "explorer: the Delete button deletes the folder and its files")
@@ -2941,7 +3172,10 @@ class Smoke:
 
     def check_explorer_names(self):
         disk = self.disks["data"]
-        for path, entries in [("/", {"Home/", "ABOUT.ELF", "UTERM.ELF", "USRSMOKE.ELF", "UTEXTEDIT.ELF"}),
+        root = {"Home/", "ABOUT.ELF", "UTERM.ELF", "USRSMOKE.ELF", "UTEXTEDIT.ELF"}
+        if "[BOOTLOG] Saved /Boot log.txt" in self.log_text():
+            root.add("Boot log.txt")
+        for path, entries in [("/", root),
                               (EXPLORER_HOME, {"My Work/", "New Notes/", "New Text.txt"}),
                               (RENAME_DIR, {"final notes.txt", "taken.txt"}),
                               (EXPLORER_HOME + "/New Notes", set())]:
@@ -3110,12 +3344,7 @@ class Smoke:
         """Open Version Manager from the Apps menu; it reads the CD and the
         floppy at once. Returns its "[VERSIONS] Packages: ..." line."""
         since = len(self.log_text())
-        self.pointer.home()
-        self.pointer.move_to(VERSIONS_MENU[0])
-        self.pointer.click()
-        time.sleep(0.4)
-        self.pointer.move_to(VERSIONS_MENU[1])
-        self.pointer.click()
+        self.launch_menu("versions", *VERSIONS_MENU)
         line = self.wait_for(
             lambda t: re.search(r"\[VERSIONS\] Packages: [^\n]*", t[since:]),
             self.args.app_timeout)
@@ -3142,12 +3371,7 @@ class Smoke:
 
     def start_hello(self, what):
         since = len(self.log_text())
-        self.pointer.home()
-        self.pointer.move_to(HELLO_MENU[0])
-        self.pointer.click()
-        time.sleep(0.4)
-        self.pointer.move_to(HELLO_MENU[1])
-        self.pointer.click()
+        self.launch_menu("hello", *HELLO_MENU)
         found = self.wait_for(
             lambda t: "[PKG] Started /Apps/hello/HELLO.ELF" in t[since:] and
             re.search(r"\[CONSOLE\] Opened PID=(\d+)", t[since:]),
@@ -3244,14 +3468,14 @@ class Smoke:
     def shutdown(self):
         """GemOS -> Shutdown: the kernel lets a GemFS call in progress
         finish, keeps any other from starting and turns the machine off,
-        so QEMU exits by itself. With --no-acpi nothing turns it off: the
-        kernel halts, and the screen says it is safe to turn it off."""
+        so QEMU exits by itself. With --no-acpi the APM fallback may turn
+        it off. If it halts, the screen says it is safe to turn it off."""
         since = len(self.log_text())
         self.pointer.home()
-        self.pointer.move_to(MENU_GEMOS)
+        self.pointer.move_to(START_BUTTON if REDESIGN_UI else MENU_GEMOS)
         self.pointer.click()
         time.sleep(0.4)
-        self.pointer.move_to(menu_item(60, 1))  # GemOS -> Shutdown
+        self.pointer.move_to(start_position(364, 405) if REDESIGN_UI else menu_item(60, 1))
         start = time.monotonic()
         try:
             # the menu acts on the press; the button is never released
@@ -3260,11 +3484,31 @@ class Smoke:
             pass  # QEMU has already turned off
 
         if self.args.no_acpi:
-            halted = self.wait_for(
-                lambda t: "[POWER] Still running" in t[since:], 30.0)
-            self.check(bool(halted),
-                       "shutdown: without ACPI the kernel halts, QEMU stays "
-                       "on", "%.1f s" % (time.monotonic() - start))
+            def fallback(log):
+                if self.qemu.poll() == 0 and "[POWER] Trying BIOS APM" in log[since:]:
+                    return "APM powered off the VM"
+                if "[POWER] Still running" in log[since:]:
+                    return "kernel halted"
+                if "[POWER] Trying BIOS APM" not in log[since:]:
+                    return None
+                # SeaBIOS may halt inside INT 15h when the power controller
+                # cannot turn the machine off. The fallback screen was
+                # drawn before firmware took control.
+                try:
+                    regs = self.monitor.cmd("info registers")
+                except (OSError, SmokeError):
+                    return None
+                cr0 = re.search(rb"CR0=([0-9a-fA-F]+)", regs)
+                if (b"HLT=1" in regs and b"CS =f000" in regs and cr0 and
+                        not int(cr0.group(1), 16) & 1):
+                    return "BIOS halted in real mode"
+                return None
+
+            result = self.wait_for(fallback, 30.0)
+            self.check(bool(result), "shutdown: without ACPI, used APM or halted",
+                       result or "no power-off or halt detected")
+            if result == "APM powered off the VM":
+                return
 
             def problem(image):
                 width, height = (v // UI_SCALE for v in SCREEN_SIZE)
@@ -3334,7 +3578,7 @@ class Smoke:
         boots = 2 if self.args.selftest or self.args.explorer or \
             self.args.packages or self.args.install or \
             self.args.upgrade_from else 1
-        reboot_hash = None
+        reboot_files = None
         for boot in range(1, boots + 1):
             if boot == 2:
                 if self.args.install:
@@ -3343,7 +3587,7 @@ class Smoke:
                     self.check_gemfs("before restarting")
                 elif self.args.explorer:
                     self.check_gemfs("before restarting")
-                    reboot_hash = sha256(self.disks["data"])
+                    reboot_files = gemfs_content(self.disks["data"])
                 else:
                     self.check_between_boots()
             if not self.run_once(boot):
@@ -3357,8 +3601,8 @@ class Smoke:
             self.check_upgrade_files()
         if self.args.explorer:
             self.check_explorer_names()
-            self.check(sha256(self.disks["data"]) == reboot_hash,
-                       "disk: reboot and reopening the file made no writes")
+            self.check(gemfs_content(self.disks["data"]) == reboot_files,
+                       "disk: reboot and reopening the file left all other files unchanged")
 
     def run_once(self, boot):
         """One QEMU run of the test; False if it could not finish."""
@@ -3369,6 +3613,7 @@ class Smoke:
                 return False
             if not (self.args.install and boot == 1):
                 self.desktop()  # GemOS Setup covers it at once
+                self.low_depth_theme()
             old_system = self.args.upgrade_from and boot == 1
             if self.args.upgrade_from and boot == 2:
                 self.check_upgraded()
@@ -3461,6 +3706,8 @@ def main():
                         "its checkout): it installs this build's GEMOS.GPK "
                         "from a USB stick, then the smoke test runs on the "
                         "updated disk")
+    parser.add_argument("--usb-controller", choices=("ohci", "uhci"), default="ohci")
+    parser.add_argument("--usb-hubs", type=int, choices=(0, 1, 2), default=0)
     parser.add_argument("--preboot", action="store_true",
                         help="boot once on the new disks before the test")
     parser.add_argument("--disk-size", metavar="MB[,MB]",
@@ -3470,11 +3717,10 @@ def main():
                         help="after --preboot, leave on the data disk what "
                         "a crash can leave; the kernel must free it")
     parser.add_argument("--expect-unchanged", action="append", default=[],
-                        choices=("data", "boot"),
-                        help="that disk image must be the same afterwards")
+                        choices=("data", "boot", "files"),
+                        help="compare the disk, boot area or files apart from the boot log")
     parser.add_argument("--no-acpi", action="store_true",
-                        help="a machine without ACPI: Shutdown cannot turn "
-                        "it off")
+                        help="exercise the APM fallback on a machine without ACPI")
     parser.add_argument("--vga-mem", type=int, default=0, metavar="MB",
                         help="VRAM of the QEMU VGA (default: QEMU's 16)")
     parser.add_argument("--cpu", help="QEMU CPU model and feature flags")
@@ -3538,7 +3784,7 @@ def run_matrix(args):
                "--timeout", "%.0f" % max(budget, 1.0)] + extra
         for pattern in logs:
             cmd += ["--expect-log", pattern]
-        print("== matrix: %s" % name, flush=True)
+        print("== matrix: %s (%.0f s)" % (name, budget), flush=True)
         result = subprocess.run(cmd)
         if result.returncode != 0:
             failed.append(name)

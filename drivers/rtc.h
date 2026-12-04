@@ -1,17 +1,19 @@
-/**
- * CMOS RTC Driver
- *
- * Reads real-time clock from CMOS ports 0x70/0x71.
- * BCD-to-binary conversion included.
- */
-
 #ifndef RTC_H
 #define RTC_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
-/* Read current time from CMOS RTC */
-uint8_t rtc_get_minutes(void);
-uint8_t rtc_get_hours(void);
+typedef struct {
+  uint16_t year;
+  uint8_t month, day, hour, minute, second;
+} rtc_date_t;
 
-#endif /* RTC_H */
+typedef enum { RTC_UNSET, RTC_HARDWARE, RTC_SESSION } rtc_source_t;
+
+void rtc_set_century_register(uint8_t reg);
+rtc_source_t rtc_read(rtc_date_t *date);
+rtc_source_t rtc_set(const rtc_date_t *date);
+unsigned rtc_max_year(void);
+
+#endif

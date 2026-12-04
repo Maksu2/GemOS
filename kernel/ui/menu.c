@@ -2,10 +2,11 @@
 #include "../../drivers/serial.h"
 #include "../gfx/font/font.h"
 #include "../gfx/primitives.h"
-#include "../gui/topbar/topbar.h"
+
 #include "../gui/wm/wm.h"
 #include "../include/gui_loop.h"
 #include "theme.h"
+#include "round.h"
 #include <gemos/console_abi.h>
 #include <string.h>
 #include "ui_scale.h"
@@ -82,12 +83,6 @@ static void menu_damage(const menu_t *menu) {
   kernel_damage(menu->x, menu->y, menu->width, menu->height);
 }
 
-static void menu_damage_title(const menu_t *menu) {
-  if (menu != &context_menu) {
-    topbar_damage();
-  }
-}
-
 void menu_show(menu_t *menu, int x, int y) {
   if (!menu)
     return;
@@ -99,13 +94,11 @@ void menu_show(menu_t *menu, int x, int y) {
   active_menu->hover_index = -1;
 
   menu_damage(menu);
-  menu_damage_title(menu);
 }
 
 void menu_hide(void) {
   if (active_menu) {
     menu_damage(active_menu);
-    menu_damage_title(active_menu);
     active_menu->visible = false;
     active_menu = NULL;
     context_owner = NULL;
@@ -166,18 +159,17 @@ void menu_render(gfx_context_t *ctx) {
   int w = active_menu->width;
   int h = active_menu->height;
 
-  gfx_fill_rect(ctx, x, y, w, h, UI_PAPER);
-  gfx_draw_rect(ctx, x, y, w, h, UI_FRAME);
+  ui_round_fill(ctx, (rect_t){x, y, w, h}, 10, UI_FRAME);
+  ui_round_fill(ctx, (rect_t){x + 1, y + 1, w - 2, h - 2}, 9, UI_PANEL);
   int item_y = y + 1;
 
   for (int i = 0; i < active_menu->item_count; i++) {
     if (i == active_menu->hover_index) {
-      gfx_fill_rect(ctx, x + 1, item_y, w - 2, MENU_ITEM_HEIGHT, UI_SELECTION);
-      gfx_fill_rect(ctx, x + 1, item_y, 2, MENU_ITEM_HEIGHT, UI_ACCENT);
+      ui_round_fill(ctx, (rect_t){x + 5, item_y, w - 10, MENU_ITEM_HEIGHT}, 6, UI_SELECTION);
     }
 
     font_draw_text_fit(ctx, x + 10, item_y + 4, active_menu->items[i].label,
-                       14, UI_INK, w - 18);
+                       14, i == active_menu->hover_index ? UI_SELECTION_INK : UI_INK, w - 18);
 
     item_y += MENU_ITEM_HEIGHT;
   }
@@ -215,7 +207,7 @@ bool menu_handle_event(event_t *event) {
 
   if (event->type == EVENT_KEY_PRESS) {
     int index = active_menu->hover_index;
-    switch ((uint8_t)event->data.key.character) {
+    switch (event->data.key.character) {
     case GEMOS_KEY_UP:
       menu_highlight(index > 0 ? index - 1 : active_menu->item_count - 1);
       break;

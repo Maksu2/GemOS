@@ -3,6 +3,9 @@
 
 #include <stdint.h>
 
+/* Optional high bit of the icon/flags passed to SYS_window_open and SYS_canvas_open. */
+#define GEMOS_WINDOW_UNICODE 0x40000000U
+
 #define GEMOS_DRAW_LIMIT 192U
 #define GEMOS_DRAW_TEXT_BYTES 128U
 #define GEMOS_MENU_LIMIT 8U
@@ -26,6 +29,9 @@ enum {
   GEMOS_DRAW_FRAME = 2,
   GEMOS_DRAW_TEXT = 3,
   GEMOS_DRAW_ICON = 4,
+  GEMOS_DRAW_ROUND = 5,
+  GEMOS_DRAW_CHROME = 6,
+  GEMOS_DRAW_GHOST = 7,
 };
 
 enum {
@@ -41,6 +47,9 @@ enum {
   GEMOS_ICON_DISK = 10,    /* a hard disk */
   GEMOS_ICON_CD = 11,      /* a CD */
   GEMOS_ICON_USB = 12,     /* a USB stick */
+  GEMOS_ICON_PAINT = 13,   /* Paint */
+  GEMOS_ICON_PHOTOS = 14,
+  GEMOS_ICON_RICH_TEXT = 15,
 };
 
 typedef struct {

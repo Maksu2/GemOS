@@ -7,7 +7,7 @@
 #include <stdbool.h>
 
 #define MAX_DOCK_ITEMS 16
-#define DOCK_HEIGHT 32
+#define DOCK_HEIGHT 44
 
 /* Global API */
 void dock_init(void);

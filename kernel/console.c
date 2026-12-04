@@ -1,4 +1,7 @@
 #include "console.h"
+#include "ui/ui_scale.h"
+#include "scheduler.h"
+#include "memory/paging.h"
 
 #include "../drivers/keyboard.h"
 #include "../drivers/serial.h"
@@ -17,6 +20,7 @@
 #include "ui/theme.h"
 #include "../include/gemos/syscall_abi.h"
 
+#include <gemos/utf8.h>
 #include <stddef.h>
 #include <string.h>
 
@@ -64,11 +68,16 @@ typedef struct {
   console_render_mode_t render_mode;
   console_close_reason_t close_reason;
   uint32_t dirty;
-  gemos_draw_command_t *commands; /* non-NULL for a graphical window */
+  gemos_draw_command_t *commands; /* command-list windows */
   uint32_t command_count;
+  gemos_window_menu_t *actions;
+  uint32_t *pixels;
+  uint32_t pixel_width, pixel_height;
   window_t *window;
   char title[GEMOS_CONSOLE_MAX_TITLE + 1];
-  char lines[CONSOLE_SCROLLBACK_LINES][CONSOLE_LEGACY_COLS + 1];
+  uint16_t (*lines)[CONSOLE_LEGACY_COLS]; /* allocated on the first legacy write */
+  char utf8[4];
+  unsigned utf8_count;
   uint16_t line_lengths[CONSOLE_SCROLLBACK_LINES];
   uint16_t line_start;
   uint16_t line_count;
@@ -110,7 +119,7 @@ static void console_reset_legacy_screen(console_session_t *session) {
     return;
   }
 
-  memset(session->lines, 0, sizeof(session->lines));
+  session->utf8_count = 0;
   memset(session->line_lengths, 0, sizeof(session->line_lengths));
   session->line_start = 0;
   session->line_count = 1;
@@ -202,10 +211,9 @@ static void console_advance_line(console_session_t *session) {
   session->cursor_col = 0;
   slot = console_line_slot(session, next_index);
   session->line_lengths[slot] = 0;
-  session->lines[slot][0] = '\0';
 }
 
-static void console_append_char(console_session_t *session, char ch) {
+static void console_append_char(console_session_t *session, uint32_t ch) {
   uint16_t slot;
 
   if (session == NULL) {
@@ -224,11 +232,10 @@ static void console_append_char(console_session_t *session, char ch) {
       slot = console_line_slot(session, session->current_line);
       session->cursor_col--;
       session->line_lengths[slot] = session->cursor_col;
-      session->lines[slot][session->cursor_col] = '\0';
     }
     return;
   }
-  if (ch < 0x20 || ch > 0x7E) {
+  if (!gemos_utf8_printable(ch)) {
     return;
   }
 
@@ -238,10 +245,9 @@ static void console_append_char(console_session_t *session, char ch) {
   }
 
   slot = console_line_slot(session, session->current_line);
-  session->lines[slot][session->cursor_col] = ch;
+  session->lines[slot][session->cursor_col] = ch <= 0xffffU ? ch : GEMOS_REPLACEMENT;
   session->cursor_col++;
   session->line_lengths[slot] = session->cursor_col;
-  session->lines[slot][session->cursor_col] = '\0';
 }
 
 static int console_push_event(console_session_t *session,
@@ -293,12 +299,17 @@ static void console_release_session(console_session_t *session) {
     return;
   }
 
+  if (session->actions) kfree(session->actions);
   if (session->commands) {
     kfree(session->commands);
+  }
+  if (session->pixels) {
+    kfree(session->pixels);
   }
   if (session->surface_cells) {
     kfree(session->surface_cells);
   }
+  if (session->lines) kfree(session->lines);
   memset(session, 0, sizeof(*session));
 }
 
@@ -322,14 +333,10 @@ static uint16_t console_surface_slot(const console_session_t *session,
   return (uint16_t)(row * session->surface_cols + col);
 }
 
-/* One character in its cell of the grid. Programs send any byte, but only
- * printable ASCII is drawn: a control character would draw the font's
- * empty box, and a newline would move the rest of the row down. */
+/* One scalar per cell in the fixed-width grid. */
 static void console_draw_cell(window_t *win, int x, int y, uint32_t col,
-                              char ch, uint32_t color) {
-  if (ch <= ' ' || ch > '~') {
-    return;
-  }
+                              uint32_t ch, uint32_t color) {
+  if (ch == ' ' || !gemos_utf8_printable(ch)) return;
   font_draw_cell(&win->ctx, x + (int)(col * CONSOLE_CHAR_WIDTH), y,
                  CONSOLE_CHAR_WIDTH, ch, CONSOLE_FONT_SIZE, color);
 }
@@ -347,7 +354,7 @@ static void console_render_legacy(window_t *win, const console_session_t *sessio
   if ((uint32_t)(win->client_rect.h / CONSOLE_LINE_HEIGHT) < visible_lines) {
     visible_lines = (uint32_t)(win->client_rect.h / CONSOLE_LINE_HEIGHT);
   }
-  if (visible_lines == 0) {
+  if (visible_lines == 0 || !session->lines) {
     return;
   }
 
@@ -360,10 +367,14 @@ static void console_render_legacy(window_t *win, const console_session_t *sessio
   y = win->client_rect.y + CONSOLE_PADDING;
   for (uint32_t i = 0; i < visible_lines && first_logical + i < session->line_count;
        ++i) {
+    if (!font_line_visible(&win->ctx, y, CONSOLE_FONT_SIZE)) {
+      y += CONSOLE_LINE_HEIGHT;
+      continue;
+    }
     uint16_t slot = console_line_slot(session, (uint16_t)(first_logical + i));
-    const char *line = session->lines[slot];
+    const uint16_t *line = session->lines[slot];
 
-    for (uint32_t col = 0; col < session->cols && line[col] != '\0'; ++col) {
+    for (uint32_t col = 0; col < session->cols && col < session->line_lengths[slot]; ++col) {
       console_draw_cell(win, x, y, col, line[col], CONSOLE_TEXT_COLOR);
     }
     y += CONSOLE_LINE_HEIGHT;
@@ -400,7 +411,15 @@ static void console_render_surface(window_t *win,
   x = win->client_rect.x + CONSOLE_PADDING;
   y = win->client_rect.y + CONSOLE_PADDING;
 
+  rect_t clip = win->ctx.clip_rect;
   for (uint32_t row = 0; row < visible_rows; ++row) {
+    bool text_visible = font_line_visible(&win->ctx, y, CONSOLE_FONT_SIZE);
+    bool row_visible = y * ui_scale < clip.y + clip.h &&
+                       (y + CONSOLE_LINE_HEIGHT) * ui_scale > clip.y;
+    if (!text_visible && !row_visible) {
+      y += CONSOLE_LINE_HEIGHT;
+      continue;
+    }
     for (uint32_t col = 0; col < visible_cols; ++col) {
       const gemos_console_cell_t *cell =
           &session->surface_cells[console_surface_slot(session, row, col)];
@@ -410,8 +429,11 @@ static void console_render_surface(window_t *win,
                       CONSOLE_CHAR_WIDTH, CONSOLE_LINE_HEIGHT,
                       CONSOLE_SELECTED_BG);
       }
-      console_draw_cell(win, x, y, col, (char)cell->ch,
-                        console_style_color(cell->style));
+      uint32_t cp = (session->flags & GEMOS_CONSOLE_FLAG_UNICODE) && cell->flags
+                    ? cell->flags : (uint8_t)cell->ch;
+      if (text_visible) {
+        console_draw_cell(win, x, y, col, cp, console_style_color(cell->style));
+      }
     }
 
     if (session->surface_cursor_visible &&
@@ -426,6 +448,35 @@ static void console_render_surface(window_t *win,
   }
 }
 
+static void console_render_canvas(window_t *win, const console_session_t *session) {
+  gfx_context_t *ctx = &win->ctx;
+  rect_t client = win->client_rect;
+  int width = (int)session->pixel_width;
+  int height = (int)session->pixel_height;
+
+  if (client.w > width)
+    gfx_fill_rect(ctx, client.x + width, client.y, client.w - width, client.h, UI_PAPER);
+  if (client.h > height)
+    gfx_fill_rect(ctx, client.x, client.y + height, client.w, client.h - height, UI_PAPER);
+
+  int scale = (int)ui_scale;
+  rect_t image = {client.x * scale, client.y * scale, width * scale, height * scale};
+  rect_t clip;
+  if (!rect_intersect(&image, &ctx->clip_rect, &clip)) return;
+
+  for (int y = clip.y; y < clip.y + clip.h; ++y) {
+    const uint32_t *src = session->pixels +
+        ((y - image.y) / scale) * width;
+    uint32_t *dst = ctx->framebuffer + y * (ctx->pitch / 4U) + clip.x;
+    if (scale == 1) {
+      memcpy(dst, src + clip.x - image.x, (size_t)clip.w * 4U);
+    } else {
+      for (int x = 0; x < clip.w; ++x)
+        dst[x] = src[(clip.x + x - image.x) / scale];
+    }
+  }
+}
+
 static void console_render(window_t *win) {
   console_session_t *session = (console_session_t *)win->user_data;
 
@@ -433,7 +484,9 @@ static void console_render(window_t *win) {
     return;
   }
 
-  if (session->commands) {
+  if (session->pixels) {
+    console_render_canvas(win, session);
+  } else if (session->commands) {
     user_draw_render(win, session->commands, session->command_count);
   } else if (session->render_mode == CONSOLE_RENDER_SURFACE) {
     console_render_surface(win, session);
@@ -460,7 +513,7 @@ static void console_window_resized(console_session_t *session) {
   uint32_t cols;
   uint32_t rows;
 
-  if (session->commands) {
+  if (session->commands || session->pixels) {
     console_push_event(session, (gemos_console_event_t){
         GEMOS_WINDOW_RESIZE, (uint32_t)client.w, (uint32_t)client.h, 0});
     return;
@@ -528,17 +581,27 @@ static void console_handle_event(window_t *win, event_t *event) {
   if (session == NULL || event == NULL) {
     return;
   }
-  if (event->type == EVENT_KEY_PRESS) {
-    console_push_event(session, (gemos_console_event_t){
-        GEMOS_CONSOLE_EVENT_KEY, event->data.key.key_code,
-        (uint32_t)(uint8_t)event->data.key.character, event->data.key.modifiers});
+  if (event->type == EVENT_KEY_PRESS || event->type == EVENT_KEY_RELEASE) {
+    bool release = event->type == EVENT_KEY_RELEASE;
+    uint32_t character = event->data.key.character;
+    bool unicode = session->commands || session->pixels
+        ? (session->flags & GEMOS_WINDOW_UNICODE) != 0
+        : (session->flags & GEMOS_CONSOLE_FLAG_UNICODE) != 0;
+    if (!unicode && character >= 0xa0U) character = 0;
+    if (session->pixels || (!release && character != 0)) {
+      uint32_t code = event->data.key.key_code;
+      if (!session->pixels) code &= 0xffU;
+      console_push_event(session, (gemos_console_event_t){
+          release ? GEMOS_CANVAS_KEY_UP : GEMOS_CONSOLE_EVENT_KEY, code,
+          character, event->data.key.modifiers});
+    }
     return;
   }
   if (event->type == EVENT_WINDOW_RESIZE) {
     console_window_resized(session);
     return;
   }
-  if (!session->commands) {
+  if (!session->commands && !session->pixels) {
     console_text_pointer(session, win, event);
     return;
   }
@@ -600,7 +663,7 @@ static void console_window_close(window_t *win) {
 static void console_fs_changed(void) {
   for (int i = 0; i < CONSOLE_MAX_SESSIONS; ++i) {
     console_session_t *session = &console_sessions[i];
-    if (session->in_use && session->commands) {
+    if (session->in_use && (session->commands || session->pixels)) {
       console_push_event(session, (gemos_console_event_t){GEMOS_WINDOW_FS_CHANGED, 0, 0, 0});
     }
   }
@@ -620,9 +683,14 @@ void console_init(void) {
   gemfs_set_change_hook(console_fs_changed);
 }
 
+static rect_t console_client_hover(window_t *win, int x, int y) {
+  const console_session_t *session = win->user_data;
+  return user_draw_hover(win, session->commands, session->command_count, x, y);
+}
+
 static int console_create_window(uint32_t owner_pid, const char *title,
                                  uint32_t cols, uint32_t rows, uint32_t flags,
-                                 bool graphics) {
+                                 bool graphics, bool canvas) {
   console_session_t *session;
   window_t *win;
   int width;
@@ -650,7 +718,18 @@ static int console_create_window(uint32_t owner_pid, const char *title,
   session->rows = console_clamp(rows, CONSOLE_MIN_ROWS, CONSOLE_MAX_ROWS);
   session->capacity_cols = session->cols;
   session->capacity_rows = session->rows;
-  if (graphics) {
+  if (canvas) {
+    size_t count = (size_t)cols * rows;
+    session->pixels = kalloc(count * sizeof(*session->pixels));
+    if (!session->pixels) {
+      kfree(win);
+      return GEMOS_ERR_NOMEM;
+    }
+    session->pixel_width = cols;
+    session->pixel_height = rows;
+    for (size_t i = 0; i < count; ++i)
+      session->pixels[i] = UI_PAPER;
+  } else if (graphics) {
     session->commands = kalloc(GEMOS_DRAW_LIMIT * sizeof(*session->commands));
     if (!session->commands) {
       kfree(win);
@@ -713,7 +792,8 @@ static int console_create_window(uint32_t owner_pid, const char *title,
   window_init(win, graphics ? 100 : 120, 100, width, height);
   window_set_title(win, session->title);
   if (graphics) {
-    win->flags = WINDOW_FLAG_NONE;
+    win->flags = canvas && (flags & GEMOS_CANVAS_FIXED_WINDOW)
+                     ? WINDOW_FLAG_NO_RESIZE : WINDOW_FLAG_NONE;
     win->min_width = CONSOLE_WINDOW_MIN_WIDTH;
     win->min_height = CONSOLE_WINDOW_MIN_HEIGHT;
   } else if (flags & GEMOS_CONSOLE_FLAG_RESIZABLE) {
@@ -727,8 +807,9 @@ static int console_create_window(uint32_t owner_pid, const char *title,
     win->flags = WINDOW_FLAG_NO_RESIZE;
   }
   win->app = &console_window_app;
+  if (session->commands) win->client_hover = console_client_hover;
   if (graphics) {
-    win->icon = user_draw_icon(flags);
+    win->icon = user_draw_icon(flags & ~(GEMOS_CANVAS_FIXED_WINDOW | GEMOS_WINDOW_UNICODE));
   } else if (strcmp(session->title, "About GemOS") == 0) {
     win->icon = &icon_about;
   } else if (strcmp(session->title, "Text Editor") == 0) {
@@ -758,7 +839,7 @@ static int console_create_window(uint32_t owner_pid, const char *title,
 
 int console_open(uint32_t owner_pid, const char *title, uint32_t cols,
                  uint32_t rows, uint32_t flags) {
-  return console_create_window(owner_pid, title, cols, rows, flags, false);
+  return console_create_window(owner_pid, title, cols, rows, flags, false, false);
 }
 
 int console_open_window(uint32_t owner_pid, const char *title,
@@ -766,7 +847,48 @@ int console_open_window(uint32_t owner_pid, const char *title,
   if (!width || !height || width > GEMOS_WINDOW_LIMIT || height > GEMOS_WINDOW_LIMIT) {
     return GEMOS_ERR_INVAL;
   }
-  return console_create_window(owner_pid, title, width, height, icon, true);
+  return console_create_window(owner_pid, title, width, height, icon, true, false);
+}
+
+int console_open_canvas(uint32_t owner_pid, const char *title, uint32_t width,
+                        uint32_t height, uint32_t flags) {
+  if (!width || !height || width > GEMOS_CANVAS_MAX_WIDTH ||
+      height > GEMOS_CANVAS_MAX_HEIGHT) return GEMOS_ERR_INVAL;
+  return console_create_window(owner_pid, title, width, height, flags, true, true);
+}
+
+int console_present_canvas(uint32_t owner_pid, int handle,
+                           const gemos_canvas_update_t *update) {
+  console_session_t *session = console_find_owned(owner_pid, handle);
+  gemos_canvas_rect_t r = update->rect;
+  if (!session || !session->pixels || r.x < 0 || r.y < 0 || r.w <= 0 ||
+      r.h <= 0 || (uint32_t)r.x >= session->pixel_width ||
+      (uint32_t)r.y >= session->pixel_height ||
+      (uint32_t)r.w > session->pixel_width - (uint32_t)r.x ||
+      (uint32_t)r.h > session->pixel_height - (uint32_t)r.y ||
+      update->stride < (uint32_t)r.w || update->stride > GEMOS_CANVAS_MAX_WIDTH)
+    return GEMOS_ERR_INVAL;
+
+  /* Check the complete source first so a bad final page cannot publish
+   * part of an update. Ring 0 cannot be preempted before the copy ends. */
+  process_t *process = scheduler_get_current_process();
+  size_t span = ((uint32_t)(r.h - 1) * update->stride + (uint32_t)r.w) * 4U;
+  if (!process || !update->pixels ||
+      !paging_is_user_range_mapped(process->as.page_directory,
+                                   (uintptr_t)update->pixels, span, 0))
+    return GEMOS_ERR_FAULT;
+  for (int y = 0; y < r.h; ++y) {
+    uint32_t *dst = session->pixels + (r.y + y) * session->pixel_width + r.x;
+    memcpy(dst, update->pixels + y * update->stride, (size_t)r.w * 4U);
+  }
+  if (session->window->visible && !session->window->minimized) {
+    rect_t client = session->window->client_rect;
+    rect_t dirty = {client.x + r.x, client.y + r.y, r.w, r.h};
+    rect_t clipped;
+    if (rect_intersect(&dirty, &client, &clipped))
+      kernel_damage(clipped.x, clipped.y, clipped.w, clipped.h);
+  }
+  return GEMOS_OK;
 }
 
 int console_present_window(uint32_t owner_pid, int handle,
@@ -787,9 +909,42 @@ static void console_menu_action(window_t *owner, uint32_t action) {
                      (gemos_console_event_t){GEMOS_WINDOW_MENU_ACTION, action, 0, 0});
 }
 
+static bool console_action_labels_valid(const gemos_window_menu_t *menu) {
+  if (menu->count > GEMOS_MENU_LIMIT) return false;
+  for (uint32_t i = 0; i < menu->count; ++i) {
+    if (!menu->items[i].action || !menu->items[i].label[0] ||
+        menu->items[i].label[GEMOS_MENU_LABEL_BYTES - 1] != '\0') return false;
+  }
+  return true;
+}
+
+static void console_show_actions(window_t *owner, int x, int y) {
+  console_session_t *session = owner->user_data;
+  const gemos_window_menu_t *menu = session->actions;
+  menu_context_item_t items[GEMOS_MENU_LIMIT];
+  for (uint32_t i = 0; i < menu->count; ++i)
+    items[i] = (menu_context_item_t){menu->items[i].label, menu->items[i].action};
+  menu_show_context(owner, x, y, items, (int)menu->count, console_menu_action);
+}
+
+int console_window_actions(uint32_t owner_pid, int handle, const gemos_window_menu_t *menu) {
+  console_session_t *session = console_find_owned(owner_pid, handle);
+  if (!session || !session->window || !console_action_labels_valid(menu)) return GEMOS_ERR_INVAL;
+  if (menu->count && !session->actions) {
+    session->actions = kalloc(sizeof(*menu));
+    if (!session->actions) return GEMOS_ERR_NOMEM;
+  }
+  menu_close_for_window(session->window);
+  if (menu->count) *session->actions = *menu;
+  window_t *win = session->window;
+  win->show_actions = menu->count ? console_show_actions : NULL;
+  kernel_damage(win->x, win->y, win->width, WINDOW_TITLE_BAR_H + WINDOW_BORDER_W);
+  return GEMOS_OK;
+}
+
 int console_window_menu(uint32_t owner_pid, int handle, const gemos_window_menu_t *menu) {
   console_session_t *session = console_find_owned(owner_pid, handle);
-  if (!session || !session->commands || menu->count > GEMOS_MENU_LIMIT) {
+  if (!session || (!session->commands && !session->pixels) || menu->count > GEMOS_MENU_LIMIT) {
     return GEMOS_ERR_INVAL;
   }
   if (menu->count == 0) {
@@ -835,21 +990,45 @@ int console_test_event(uint32_t owner_pid, gemos_console_event_t event) {
 }
 #endif
 
+/* A write can be split by syscall chunking or by the caller. Keep up to
+ * three pending bytes and resume decoding with the next write. */
+static void console_utf8_byte(console_session_t *session, uint8_t byte) {
+  if (session->utf8_count && (byte & 0xc0U) != 0x80U) {
+    session->utf8_count = 0;
+    console_append_char(session, GEMOS_REPLACEMENT);
+  }
+  if (!session->utf8_count && byte < 0x80U) {
+    console_append_char(session, byte);
+    return;
+  }
+  session->utf8[session->utf8_count++] = (char)byte;
+  unsigned length = gemos_utf8_length((uint8_t)session->utf8[0]);
+  if (session->utf8_count < length) return;
+  uint32_t cp;
+  if (!gemos_utf8_decode(session->utf8, session->utf8_count, &cp)) cp = GEMOS_REPLACEMENT;
+  session->utf8_count = 0;
+  console_append_char(session, cp);
+}
+
 int console_write(uint32_t owner_pid, int handle, const char *buffer,
                   size_t length) {
   console_session_t *session = console_find_owned(owner_pid, handle);
 
-  if (session == NULL || session->commands || buffer == NULL) {
+  if (session == NULL || session->commands || session->pixels || buffer == NULL) {
     return GEMOS_ERR_INVAL;
   }
   if (length == 0) {
     return 0;
   }
 
+  if (!session->lines) {
+    session->lines = kalloc(CONSOLE_SCROLLBACK_LINES * sizeof(*session->lines));
+    if (!session->lines) return GEMOS_ERR_NOMEM;
+  }
   session->render_mode = CONSOLE_RENDER_LEGACY;
 
   for (size_t i = 0; i < length; ++i) {
-    console_append_char(session, buffer[i]);
+    console_utf8_byte(session, (uint8_t)buffer[i]);
   }
 
   session->dirty = 1;
@@ -876,7 +1055,7 @@ int console_poll_event(uint32_t owner_pid, int handle,
 int console_clear(uint32_t owner_pid, int handle) {
   console_session_t *session = console_find_owned(owner_pid, handle);
 
-  if (session == NULL || session->commands) {
+  if (session == NULL || session->commands || session->pixels) {
     return GEMOS_ERR_INVAL;
   }
 
@@ -893,7 +1072,7 @@ int console_present(uint32_t owner_pid, int handle,
   console_session_t *session = console_find_owned(owner_pid, handle);
   size_t cell_count;
 
-  if (session == NULL || session->commands || frame == NULL || cells == NULL) {
+  if (session == NULL || session->commands || session->pixels || frame == NULL || cells == NULL) {
     return GEMOS_ERR_INVAL;
   }
   if (frame->cols == 0 || frame->rows == 0 ||

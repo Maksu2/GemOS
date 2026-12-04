@@ -26,6 +26,8 @@ typedef struct {
 int pmm_plan(uintptr_t kernel_end, size_t heap_min, memory_layout_t *layout);
 
 /* Non-zero if the whole 4 KB page at addr is usable RAM. */
+uint32_t pmm_usable_kib(void);
+
 int pmm_page_usable(uintptr_t addr);
 
 #endif /* PMM_H */

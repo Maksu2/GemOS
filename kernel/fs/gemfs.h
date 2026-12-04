@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <gemos/fs_abi.h>
 
 /*
  * GemFS v3 (docs/GEMFS.md): files and directories on a whole ATA disk.
@@ -91,6 +92,10 @@ void gemfs_init(void);
 int gemfs_available(void);
 /* The ATA device GemFS is mounted on, -1 for none. */
 int gemfs_device(void);
+/* A mounted volume completed its startup consistency check. */
+int gemfs_boot_verified(void);
+/* In-memory estimate, including metadata. Does not wait on disk I/O. */
+int gemfs_space(uint32_t *total_kib, uint32_t *free_kib);
 
 /* A fresh GemFS on sectors base.. of an ATA disk (the installer; the
  * caller allows writes to it). GEMFS_ERR_EXIST while a file system is
@@ -167,10 +172,28 @@ int gemfs_delete_user(const char *path);
  * dst; GEMFS_ERR_NAME for a directory into itself. */
 int gemfs_copy_user(const char *src, const char *dst);
 
+/* An external tree is supplied in preorder. Its first item has an empty
+ * relative path. next returns 1 at end, 0 for an entry, or a GemFS error.
+ * The destination must be absent. An interrupted import rolls back its tree. */
+typedef struct {
+  char relative[GEMFS_PATH_MAX];
+  uint32_t size;
+  int directory;
+} gemfs_import_entry_t;
+typedef int (*gemfs_import_next_t)(void *ctx, gemfs_import_entry_t *entry);
+int gemfs_import_tree(const char *path, gemfs_import_next_t next,
+                      gemfs_source_t source, void *ctx);
+
 /* Call fn for every entry of a directory; returns the number of entries.
  * If requested, capture the generation while still holding the lock. */
 int gemfs_list(const char *path, gemfs_list_fn_t fn, void *ctx,
                uint32_t *listed_generation);
+
+/* Read the size and protection bits only for the requested page. The
+ * listing and metadata are collected under the same GemFS lock. */
+int gemfs_list_sized(const char *path, gemfs_list_fn_t fn, void *ctx,
+                     uint32_t *generation, uint32_t first,
+                     gemos_directory_info_t *info);
 
 int gemfs_usage(gemfs_usage_t *usage);
 

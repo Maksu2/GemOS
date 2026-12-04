@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Make the GemOS install CD: an ISO 9660 image that BIOSes start as a floppy.
+"""Make a GemOS ISO 9660 CD, with optional El Torito boot.
 
-  mkiso OUTPUT [--boot INSTALL.IMG] [FILE | NAME=FILE ...] [--label GEMOS]
+  mkiso OUTPUT [--boot INSTALL.IMG | --boot-no-emulation BOOTCD.BIN]
+               [FILE | NAME=FILE ...] [--label GEMOS]
   mkiso ls IMAGE
   mkiso cat IMAGE NAME > FILE
 
-The boot image (the 1.44 MB install floppy, make: build/install.img) goes
-on the CD twice in one: El Torito floppy emulation starts it as drive A
-(the way Windows 98 CDs start, which old BIOSes handle best), and it is
-also the file INSTALL.IMG, where GemOS Setup reads the boot area from
-(kernel/setup/setup.c). The other files (GEMOS.GPK for Version Manager,
+The no-emulation image starts from one 2048-byte BIOS boot block. The
+loader finds its extent through the Boot Information Table and reads its
+own remaining code and kernel. Put the HDD boot area in INSTALL.IMG for
+GemOS Setup. --boot retains legacy 1.44 MB floppy emulation and uses the
+same image for boot and INSTALL.IMG. The other files (GEMOS.GPK for Version Manager,
 README.TXT, ...) go into the root directory, under their own names or
 the NAME given before "=". Without --boot the CD only holds the files
 (packages for Version Manager).
@@ -88,15 +89,25 @@ def sectors(size):
     return (size + SECTOR - 1) // SECTOR
 
 
-def build(output, boot, files, label):
+def build(output, boot, files, label, no_emulation=None):
     entries = {}
-    paths = [boot] if boot else []
+    paths = []
+    boot_name = None
     if boot:
+        paths.append(boot)
         boot_data = boot.read_bytes()
         if len(boot_data) != FLOPPY_BYTES or boot_data[510:512] != b"\x55\xaa":
             raise ValueError("%s: the boot image must be a 1.44 MB floppy "
                              "with a boot sector" % boot)
         entries["INSTALL.IMG"] = boot_data
+        boot_name = "INSTALL.IMG"
+    if no_emulation:
+        paths.append(no_emulation)
+        boot_data = no_emulation.read_bytes()
+        if len(boot_data) < SECTOR or any(boot_data[8:64]):
+            raise ValueError("the no-emulation image needs a blank Boot Information Table")
+        boot_name = "BOOTCD.BIN"
+        entries[boot_name] = boot_data
     for spec in files:
         name, _, source = str(spec).rpartition("=")
         path = Path(source)
@@ -123,12 +134,18 @@ def build(output, boot, files, label):
         [directory_record((n + ";1").encode(), 0, 0, 0, 0) for n in names])))
     catalog_lba = root_lba + root_size // SECTOR
     lba = catalog_lba + 1
-    order = sorted(names, key=lambda n: n != "INSTALL.IMG")
+    order = sorted(names, key=lambda n: n != boot_name)
     places = {}
     for name in order:
         places[name] = lba
         lba += max(1, sectors(len(entries[name])))
     total = lba + PAD_SECTORS
+    if no_emulation:
+        image = bytearray(entries[boot_name])
+        checksummed = bytes(image[64:]) + bytes(-len(image) % 4)
+        checksum = sum(v[0] for v in struct.iter_unpack("<I", checksummed)) & 0xffffffff
+        struct.pack_into("<IIII", image, 8, 16, places[boot_name], len(image), checksum)
+        entries[boot_name] = image
 
     root = directory(
         [directory_record(b"\0", root_lba, root_size, 0x02, stamp),
@@ -173,7 +190,7 @@ def build(output, boot, files, label):
     boot_record[6] = 1
     boot_record[7:39] = b"EL TORITO SPECIFICATION".ljust(32, b"\0")
     boot_record[71:75] = struct.pack("<I", catalog_lba)
-    if not boot:
+    if not boot_name:
         boot_record, terminator = terminator, bytearray(SECTOR)
 
     def path_table(pack):
@@ -185,7 +202,7 @@ def build(output, boot, files, label):
     big.order = ">H"
 
     # boot catalog: the validation entry (its words add up to 0), then the
-    # initial entry: bootable, 1.44 MB floppy emulation, one sector loaded
+    # initial entry: bootable; count is in virtual 512-byte sectors
     validation = bytearray(32)
     validation[0] = 1
     validation[4:28] = b"GEMOS".ljust(24, b"\0")
@@ -195,11 +212,11 @@ def build(output, boot, files, label):
     validation[28:30] = struct.pack("<H", checksum)
     initial = bytearray(32)
     initial[0] = 0x88
-    initial[1] = 0x02
-    initial[6:8] = struct.pack("<H", 1)
-    initial[8:12] = struct.pack("<I", places.get("INSTALL.IMG", 0))
+    initial[1] = 0x00 if no_emulation else 0x02
+    initial[6:8] = struct.pack("<H", 4 if no_emulation else 1)
+    initial[8:12] = struct.pack("<I", places.get(boot_name, 0))
     catalog = (bytes(validation) + bytes(initial)).ljust(SECTOR, b"\0") \
-        if boot else bytes(SECTOR)
+        if boot_name else bytes(SECTOR)
 
     with open(output, "wb") as out:
         out.write(bytes(16 * SECTOR))
@@ -267,8 +284,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("output", type=Path)
     parser.add_argument("files", nargs="*")
-    parser.add_argument("--boot", type=Path,
+    boot_mode = parser.add_mutually_exclusive_group()
+    boot_mode.add_argument("--boot", type=Path,
                         help="the 1.44 MB install floppy, started by the BIOS")
+    boot_mode.add_argument("--boot-no-emulation", type=Path,
+                           help="a raw boot image with room for a Boot Information Table")
     parser.add_argument("--label", default="GEMOS")
     # files may come before and after the options (Python 3.12's
     # parse_args leaves the ones after an option unrecognized)
@@ -276,7 +296,7 @@ def main():
     if not re.fullmatch(r"[A-Z0-9_]{1,32}", args.label):
         parser.error("the label is up to 32 capitals, digits and _")
     try:
-        build(args.output, args.boot, args.files, args.label)
+        build(args.output, args.boot, args.files, args.label, args.boot_no_emulation)
     except (OSError, ValueError) as error:
         print("mkiso: %s" % error, file=sys.stderr)
         return 1

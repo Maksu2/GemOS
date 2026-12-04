@@ -43,5 +43,6 @@ void cursor_frame_end(void);
  * is drawn where the cursor is now. Needs the backbuffer to hold the
  * frame on the screen, i.e. no full frame drawn but not yet shown. */
 void cursor_move_on(uint32_t *screen);
+bool cursor_overlaps(rect_t *physical);
 
 #endif

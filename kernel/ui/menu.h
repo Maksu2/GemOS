@@ -7,8 +7,8 @@
 #include <stdint.h>
 
 #define MAX_MENU_ITEMS 16
-#define MENU_ITEM_HEIGHT 24
-#define MENU_WIDTH 160
+#define MENU_ITEM_HEIGHT 28
+#define MENU_WIDTH 200
 
 typedef void (*menu_action_t)(void);
 

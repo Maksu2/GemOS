@@ -14,19 +14,13 @@ use gemos::{Result, debug_write};
 const FIRST_WIDTH: i32 = 540;
 const FIRST_HEIGHT: i32 = 400;
 const FONT: u32 = 13;
-const TOOLBAR: i32 = 36;
+const TOOLBAR: i32 = COMMAND_HEIGHT as i32;
 const HEADER: i32 = 25;
 const ROW: i32 = 26;
-const FOOTER: i32 = 24;
+const FOOTER: i32 = STATUS_HEIGHT as i32;
 
-const PAPER_SHADED: u32 = 0xe7e4dc;
-const HEADER_PAPER: u32 = 0xedeae3;
-const INK: u32 = 0x191a1b;
-const MUTED: u32 = 0x595751;
-const RULE: u32 = 0xbfbbb0;
-const ACCENT: u32 = 0xb45436;
-const SELECTION: u32 = 0xeaded3;
-const ERROR: u32 = 0x953f32;
+use gemos::theme::{ACCENT, COMMAND_HEIGHT, ERROR, GHOST_HEIGHT, GHOST_RADIUS,
+                   HOVER, INK, MUTED, PAPER_SHADED, RULE, SELECTION, SELECTION_INK, STATUS_HEIGHT};
 const GOOD: u32 = 0x3f6b3a;
 
 /// Short text built in place (no heap in GemOS programs).
@@ -390,6 +384,7 @@ impl Manager {
         let frame = &mut self.frame;
         frame.clear();
 
+        frame.chrome(Rect::new(0, 0, layout.width, TOOLBAR));
         // toolbar: GemOS and its version, Check drives
         let mut heading = Text::EMPTY;
         if let Some(system) = self.installed[..self.installed_count].first() {
@@ -398,7 +393,6 @@ impl Manager {
         frame.icon(12, 10, Icon::System, ACCENT);
         frame.text(36, 10, layout.check.x - 44, 14, INK, heading.get());
         icon_button(frame, layout.check, Icon::Usb, b"Check drives", INK);
-        frame.fill(Rect::new(0, TOOLBAR - 1, layout.width, 1), RULE);
 
         section(frame, &layout, layout.installed_header, None, b"Installed", b"Version");
         for (i, info) in self.installed[..self.installed_count].iter().enumerate() {
@@ -412,7 +406,7 @@ impl Manager {
             frame.text(layout.version_x - 140, row.y + 5, 132, FONT, MUTED, kind);
             frame.text(layout.version_x, row.y + 5, layout.width - layout.version_x - 8, FONT,
                        INK, info.version());
-            frame.fill(Rect::new(10, row.y + ROW - 1, layout.width - 20, 1), HEADER_PAPER);
+            frame.fill(Rect::new(10, row.y + ROW - 1, layout.width - 20, 1), PAPER_SHADED);
         }
 
         section(frame, &layout, layout.found_header, Some(Icon::Usb),
@@ -440,35 +434,34 @@ impl Manager {
                 break;
             }
             let info = &self.found[i];
-            if self.selected == Some(i) {
-                frame.fill(row, SELECTION);
-                frame.fill(Rect::new(row.x, row.y, 2, row.h), ACCENT);
-            }
+            let selected = self.selected == Some(i);
+            let ink = if selected { SELECTION_INK } else { INK };
+            let muted = if selected { SELECTION_INK } else { MUTED };
+            if selected { frame.round(row, 6, SELECTION); }
             let name = if info.valid != 0 { info.title() } else { info.file() };
-            frame.icon(12, row.y + 5, kind_icon(info), if info.valid != 0 { INK } else { MUTED });
-            frame.text(38, row.y + 5, layout.version_x - 72, FONT, INK, name);
+            frame.icon(12, row.y + 5, kind_icon(info), if info.valid != 0 { ink } else { muted });
+            frame.text(38, row.y + 5, layout.version_x - 72, FONT, ink, name);
             let medium = match source_of(info) {
                 Source::Usb => Icon::Usb,
                 Source::Cd => Icon::Cd,
                 _ => Icon::Floppy,
             };
-            frame.icon(layout.version_x - 26, row.y + 5, medium, MUTED);
+            frame.icon(layout.version_x - 26, row.y + 5, medium, muted);
             frame.text(layout.version_x, row.y + 5, layout.action_x - layout.version_x - 8,
-                       FONT, INK, if info.valid != 0 { info.version() } else { b"" });
+                       FONT, ink, if info.valid != 0 { info.version() } else { b"" });
             let action = layout.action(i);
             match offers[i] {
                 Offer::Install => button(frame, action, b"Install", ACCENT),
                 Offer::Update => button(frame, action, b"Update", ACCENT),
-                Offer::Installed => note(frame, action, b"Installed", GOOD),
-                Offer::Older => note(frame, action, b"Older", MUTED),
-                Offer::AfterRestart => note(frame, action, b"Restart", ACCENT),
-                Offer::Broken => note(frame, action, b"Not a package", ERROR),
+                Offer::Installed => note(frame, action, b"Installed", if selected { ink } else { GOOD }),
+                Offer::Older => note(frame, action, b"Older", muted),
+                Offer::AfterRestart => note(frame, action, b"Restart", if selected { ink } else { ACCENT }),
+                Offer::Broken => note(frame, action, b"Not a package", if selected { ink } else { ERROR }),
             }
-            frame.fill(Rect::new(10, row.y + ROW - 1, layout.width - 20, 1), HEADER_PAPER);
+            frame.fill(Rect::new(10, row.y + ROW - 1, layout.width - 20, 1), PAPER_SHADED);
         }
 
-        frame.fill(layout.footer, PAPER_SHADED);
-        frame.fill(Rect::new(0, layout.footer.y, layout.width, 1), RULE);
+        frame.chrome(layout.footer);
         if self.status_error {
             frame.fill(Rect::new(0, layout.footer.y + 1, 2, FOOTER - 1), ERROR);
         }
@@ -532,7 +525,7 @@ impl Layout {
         let found_y = (TOOLBAR + HEADER + rows * ROW + 8).min(height - FOOTER - HEADER);
         Self {
             width,
-            check: Rect::new(width - 132, 6, 124, 24),
+            check: Rect::new(width - 132, 3, 124, GHOST_HEIGHT as i32),
             installed_header,
             found_header: Rect::new(0, found_y, width, HEADER),
             footer: Rect::new(0, height - FOOTER, width, FOOTER),
@@ -575,7 +568,7 @@ fn kind_icon(info: &PackageInfo) -> Icon {
 
 fn section(frame: &mut Frame, layout: &Layout, area: Rect, icon: Option<Icon>, title: &[u8],
            column: &[u8]) {
-    frame.fill(area, HEADER_PAPER);
+    frame.fill(area, PAPER_SHADED);
     let x = match icon {
         Some(icon) => {
             frame.icon(12, area.y + 4, icon, MUTED);
@@ -589,8 +582,7 @@ fn section(frame: &mut Frame, layout: &Layout, area: Rect, icon: Option<Icon>, t
 }
 
 fn button(frame: &mut Frame, area: Rect, label: &[u8], color: u32) {
-    frame.fill(Rect::new(area.x + 1, area.y + 1, area.w - 2, area.h - 2), HEADER_PAPER);
-    frame.outline(area, RULE);
+    frame.round(area, GHOST_RADIUS, HOVER);
     let width = text_width(label, FONT);
     frame.text(area.x + (area.w - width) / 2, area.y + (area.h - 15) / 2, area.w - 8, FONT,
                color, label);
@@ -598,8 +590,7 @@ fn button(frame: &mut Frame, area: Rect, label: &[u8], color: u32) {
 
 /// A button with an icon to the left of its label.
 fn icon_button(frame: &mut Frame, area: Rect, icon: Icon, label: &[u8], color: u32) {
-    frame.fill(Rect::new(area.x + 1, area.y + 1, area.w - 2, area.h - 2), HEADER_PAPER);
-    frame.outline(area, RULE);
+    frame.ghost(area);
     let width = 16 + 6 + text_width(label, FONT);
     let x = area.x + (area.w - width) / 2;
     frame.icon(x, area.y + (area.h - 16) / 2, icon, color);

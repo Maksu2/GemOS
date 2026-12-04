@@ -26,6 +26,9 @@ void pci_write32(const pci_device_t *dev, uint8_t offset, uint32_t value);
 uint16_t pci_read16(const pci_device_t *dev, uint8_t offset);
 void pci_write16(const pci_device_t *dev, uint8_t offset, uint16_t value);
 
+/* Visit functions on buses 0-7. A nonzero visitor result stops the walk. */
+int pci_walk(int (*visit)(const pci_device_t *device, void *), void *context);
+
 /* The first device (bus 0-7) of that class, subclass and programming
  * interface: 1 and *out filled in, or 0. */
 int pci_find_class(uint8_t class_code, uint8_t subclass, uint8_t prog_if,

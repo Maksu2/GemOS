@@ -1,37 +1,29 @@
-#ifndef TOPBAR_H
-#define TOPBAR_H
+#ifndef GEMOS_SHELL_H
+#define GEMOS_SHELL_H
 
-#include "../../gfx/context.h"
+#include "../../gfx/icons.h"
 #include "../../include/event.h"
 #include "../../ui/menu.h"
-#include <stdbool.h>
 
-#define TOPBAR_HEIGHT 28
+#define SHELL_PIN_COUNT 7
+#define SHELL_TASKS_LEFT 52
+#define SHELL_TRAY_WIDTH 116
 
-/* Initialize Top Bar state */
-void topbar_init(void);
+void shell_init(void);
+void shell_render(gfx_context_t *ctx);
+void shell_tick(void);
+bool shell_event(event_t *event);
+void shell_close(void);
 
-/* Render Top Bar to the given context */
-void topbar_render(gfx_context_t *ctx);
+int shell_add_app(const char *id, const char *label, menu_action_t action);
+void shell_rename_app(int index, const char *label);
+void shell_add_system_item(const char *label, menu_action_t action);
+void shell_note_recent(const char *path);
+void shell_open_window_menu(menu_t *menu, int x, int title_bottom);
+void shell_clock_damage(void);
+const icon_t *shell_pin_icon(unsigned pin);
+const char *shell_pin_label(unsigned pin);
+bool shell_pin_available(unsigned pin);
+void shell_open_pin(unsigned pin);
 
-/* The clock shows another minute than in the last frame drawn */
-bool topbar_clock_changed(void);
-/* An installed app at the end of the Apps menu (kernel/pkg/package.c):
- * returns its item index, -1 when the menu is full. */
-int topbar_add_app(const char *label, menu_action_t action);
-void topbar_rename_app(int index, const char *label);
-
-/* An item at the end of the GemOS menu (the installer in setup mode). */
-void topbar_add_system_item(const char *label, menu_action_t action);
-
-/* Draw the topbar again in the next frame (kernel_damage) */
-void topbar_damage(void);
-
-/*
- * Handle input event.
- * Returns true if the event was consumed by the Top Bar.
- * Returns false if the event should act on the Desktop/Window Manager.
- */
-bool topbar_handle_event(event_t *event);
-
-#endif /* TOPBAR_H */
+#endif

@@ -6,10 +6,11 @@
 
 /*
  * The parts of an IDE channel that the ATA disk driver (ata.c) and the
- * ATAPI CD driver (atapi.c) share. Both only ever run one command at a
- * time and never give the CPU away in the middle of one, so a disk and a
- * CD drive on the same channel never see each other's commands.
+ * ATAPI CD driver (atapi.c) share. Keep the channel exclusively owned
+ * across a command and any error recovery, including cooperative waits.
  */
+void ata_bus_lock(const ata_device_t *dev);
+void ata_bus_unlock(const ata_device_t *dev);
 
 uint8_t ata_alt_status(const ata_device_t *dev);
 

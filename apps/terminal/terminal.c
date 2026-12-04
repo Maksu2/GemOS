@@ -25,14 +25,14 @@ static app_t terminal_app;
 static menu_t *terminal_menu = NULL;
 
 /* Display configuration */
-#define TERM_BG_COLOR UI_DESKTOP
-#define TERM_TEXT_COLOR UI_PAPER
-#define TERM_FONT_SIZE 11
-#define TERM_LINE_HEIGHT 14
+#define TERM_BG_COLOR UI_PAPER
+#define TERM_TEXT_COLOR UI_INK
+#define TERM_FONT_SIZE 13
+#define TERM_LINE_HEIGHT 17
 #define TERM_PADDING 8
 
 /* Render state: avoid re-rendering when nothing changed */
-static int last_rendered_line_count = -1;
+
 
 /* The log as the last frame showed it, and how many windows show it */
 static uint32_t rendered_lines_written;
@@ -43,7 +43,6 @@ static void action_close_terminal(void) {
   window_t *win = wm_get_focused_window();
   if (win && win->app == &terminal_app) {
     wm_remove_window(win);
-    last_rendered_line_count = -1; /* Reset on close */
   }
 }
 
@@ -57,17 +56,6 @@ static void terminal_render(window_t *win) {
   int total_lines = klog_get_line_count();
 
   rendered_lines_written = klog_get_lines_written();
-
-  /* Skip if content unchanged and window hasn't moved */
-  if (total_lines == last_rendered_line_count) {
-    /* Still need to draw background since screen is redrawn each frame */
-    gfx_fill_rect(&win->ctx, x, y, w, h, TERM_BG_COLOR);
-
-    /* Re-render text since the framebuffer was cleared */
-    /* (with page flipping, we render to a new page each frame) */
-  } else {
-    last_rendered_line_count = total_lines;
-  }
 
   /* Background */
   gfx_fill_rect(&win->ctx, x, y, w, h, TERM_BG_COLOR);
@@ -120,7 +108,6 @@ static void terminal_open(void) {
   window_init(win, 80, 80, 500, 350);
   window_set_title(win, "Log Viewer");
   win->app = &terminal_app;
-  last_rendered_line_count = -1; /* Force initial render */
   open_windows++;
 
   wm_add_window(win);
@@ -130,7 +117,7 @@ static void terminal_open(void) {
 /* Init callback */
 static void terminal_init(void) {
   terminal_app.name = "Log Viewer";
-  terminal_app.icon = &icon_terminal;
+  terminal_app.icon = &icon_log;
   terminal_app.init = NULL;
   terminal_app.open = terminal_open;
   terminal_app.render = terminal_render;
