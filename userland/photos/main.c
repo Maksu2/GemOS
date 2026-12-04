@@ -311,7 +311,7 @@ int main(int argc, char **argv) {
   viewer.screen = (gemos_surface_t){malloc((size_t)WIDTH * HEIGHT * 4), WIDTH, HEIGHT, WIDTH};
   if (!viewer.screen.pixels) return 1;
   viewer.window = gemos_canvas_open("Photos", WIDTH, HEIGHT,
-                                   GEMOS_CANVAS_FIXED_WINDOW | GEMOS_ICON_PAINT | GEMOS_WINDOW_UNICODE);
+                                   GEMOS_CANVAS_FIXED_WINDOW | GEMOS_ICON_PHOTOS | GEMOS_WINDOW_UNICODE);
   if (viewer.window < 0) return 1;
   gemos_canvas_rect_t all = {0, 0, WIDTH, HEIGHT};
   gemos_draw_fill(&viewer.screen, all, PAPER);

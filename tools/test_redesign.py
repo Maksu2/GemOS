@@ -36,13 +36,48 @@ class ShellTest(UsbTest):
         self.require(record, f"{executable} opened a window")
         return smoke.Window.parse(record)
 
+    def crowded_taskbar(self, first):
+        def bright_pixels(image, area):
+            data = image.logical_area(area)
+            return sum(min(data[p:p + 3]) >= 130 for p in range(0, len(data), 3))
+
+        self.pointer.move_to((782, 480))
+        normal = self.screendump("taskbar-with-title")
+        self.require(bright_pixels(normal, (86, 567, 145, 585)) > 12,
+                     "the wide Files button has a title")
+
+        extras = []
+        for _ in range(7):
+            since = len(self.log_text())
+            self.click_at(START)
+            self.click_at((65, 217))
+            self.wait_line("[APP] Opening: Files", since)
+            extras.append(self.app_window("Files", since))
+        self.pointer.move_to((782, 480))
+        crowded = self.screendump("taskbar-icons-only")
+        self.require(bright_pixels(crowded, (68, 567, 86, 585)) >= 8 and
+                     bright_pixels(crowded, (90, 567, 98, 585)) == 0,
+                     "the narrow Files button centers its icon and hides the title")
+        since = len(self.log_text())
+        self.click_at(FILES_PIN)
+        self.screen_color("taskbar-selected-window", (first.x + 14, first.y + 3),
+                          (0xeb, 0xe8, 0xe1), "the first narrow button focuses its own window")
+        self.require("[WM] Minimize (Hide)" not in self.log_text()[since:],
+                     "different windows have separate taskbar targets")
+
     def files_actions(self, files):
         client = (files.x + 1, files.y + 35)
 
         def at(x, y):
             return client[0] + x, client[1] + y
 
-        self.click_at(at(files.w - 52, 18))
+        full0, partial0, _ = self.frame_counts()
+        self.pointer.move_to(at(files.w - 52, 18))
+        self.screen_color("files-hover", at(files.w - 24, 27), (0xdc, 0xd8, 0xcf),
+                          "the Files toolbar shows the hover control")
+        full1, partial1, _ = self.frame_counts()
+        self.require(full1 == full0 and partial1 > partial0, "Files hover is a partial frame")
+        self.pointer.click()
         for letter in "album":
             self.key(letter)
         self.key("ret")
@@ -101,7 +136,7 @@ class ShellTest(UsbTest):
         self.click_at((row[0] + 30, row[1] + 42))
         self.wait_line("[PAINT] Opened BMP", since)
 
-    def run_shell(self, files):
+    def run_shell(self, files, crowded):
         self.prepare_disks()
         if files:
             stick = Path(self.out) / "stick.img"
@@ -154,6 +189,8 @@ class ShellTest(UsbTest):
 
             if files:
                 self.files_actions(files_window)
+            if crowded:
+                self.crowded_taskbar(files_window)
 
             self.click_at(START)
             self.start_panel()
@@ -177,6 +214,7 @@ def main():
     parser.add_argument("--image", default="build/gemos.img")
     parser.add_argument("--out", required=True)
     parser.add_argument("--files", action="store_true")
+    parser.add_argument("--crowded", action="store_true")
     parser.add_argument("--bpp", type=int, choices=(16, 32), default=32)
     args = parser.parse_args()
     smoke.set_resolution(800, 600)
@@ -184,7 +222,7 @@ def main():
         smoke.COLOR_BITS = (5, 6, 5)
     test = ShellTest(options(args.out, args.image, args.bpp))
     try:
-        test.run_shell(args.files)
+        test.run_shell(args.files, args.crowded)
     except (OSError, smoke.SmokeError) as err:
         print(f"REDESIGN: FAIL ({err})", flush=True)
         return 1

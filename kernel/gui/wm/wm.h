@@ -36,6 +36,7 @@ void wm_handle_event(event_t *event);
 
 /* The cursor for the pointer at (x, y): a double arrow over an edge or a
  * corner that resizes a window and while one is resized, else the arrow. */
+bool wm_client_hovered(const window_t *win, rect_t area);
 void wm_update_hover(int x, int y);
 cursor_shape_t wm_pointer_shape(int x, int y);
 

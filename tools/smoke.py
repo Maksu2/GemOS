@@ -716,6 +716,17 @@ def disk_kernel(path):
         return f.read(size)
 
 
+def copy_disk(source, target):
+    """Preserve raw bytes and logical size without allocating runs of zeroes."""
+    with open(source, "rb") as src, open(target, "wb") as dst:
+        while chunk := src.read(65536):
+            if chunk.count(0) == len(chunk):
+                dst.seek(len(chunk), os.SEEK_CUR)
+            else:
+                dst.write(chunk)
+        dst.truncate()
+
+
 def sha256(path):
     digest = hashlib.sha256()
     with open(path, "rb") as f:
@@ -975,8 +986,7 @@ class Smoke:
         os.makedirs(self.out)
         self.disks["boot"] = os.path.join(self.out,
                                           os.path.basename(self.args.image))
-        shutil.copyfile(self.args.upgrade_from or self.args.image,
-                        self.disks["boot"])
+        copy_disk(self.args.upgrade_from or self.args.image, self.disks["boot"])
         if getattr(self.args, "install", False):
             # the image is the install floppy; the disk starts empty
             self.disks["data"] = os.path.join(self.out, "target.img")
@@ -1583,6 +1593,31 @@ class Smoke:
             self.pointer.press()
         else:
             self.pointer.click()
+
+    def low_depth_theme(self):
+        if not REDESIGN_UI or self.args.bpp != 16:
+            return
+        tokens = {"desk": "DESKTOP", "edge": "FRAME", "hover": "HOVER",
+                  "chrome-off": "CHROME_OFF", "chrome": "CHROME", "win": "PAPER",
+                  "bar": "BAR", "bar-btn": "BAR_BUTTON", "bar-hi": "BAR_HI", "accent": "ACCENT"}
+        with open(os.path.join(ROOT_DIR, "kernel", "ui", "theme.h")) as source:
+            values = dict(re.findall(r"^#define UI_(\w+) 0x([0-9A-Fa-f]{6})$", source.read(), re.M))
+        colors = {display: tuple(bytes.fromhex(values[token])) for display, token in tokens.items()}
+        def quantize(color):
+            return tuple(c & mask for c, mask in zip(color, (248, 252, 248)))
+
+        expected_exceptions = {("hover", "chrome-off"), ("edge", "desk")}
+        pairs = (("hover", "chrome"), ("chrome", "win"), ("chrome", "chrome-off"),
+                 ("bar", "bar-btn"), ("bar-btn", "bar-hi"), ("accent", "win"),
+                 *sorted(expected_exceptions))
+        for pair in pairs:
+            a, b = (quantize(colors[name]) for name in pair)
+            delta = tuple(abs(x - y) for x, y in zip(a, b))
+            message = "%s / %s: %s vs %s, delta %s" % (*pair, a, b, delta)
+            if min(delta) < 8 and pair in expected_exceptions:
+                print("NOTE  RGB565 approved HTML exception: " + message, flush=True)
+            else:
+                self.check(min(delta) >= 8, "RGB565 adjacent UI colours", message)
 
     def frame_counts(self, wait=True):
         """Full, partial and cursor frames so far, from the last "[GFX]
@@ -2202,16 +2237,21 @@ class Smoke:
                                       files.right_edge()[1]))
             if self.check(wider is not None and wider.w == files.w + 100,
                           "resize: Files gets 100 px wider", str(wider)):
-                header = (wider.x + wider.w - 20, wider.y + 27 + 32 + 12)
+                right = wider.x + wider.w
                 self.pointer.move_to((area.x + area.w - 20, area.y + 20))
-                issue, _ = self.watch_screen(
-                    "resize-files",
-                    lambda image: None
-                    if image.logical_rgb(header) == HEADER_RGB
-                    else "the column header ends before the new edge",
-                    WINDOW_TIMEOUT)
-                self.check(issue is None, "resize: Files draws its column "
-                           "header to the new edge", issue or "resize-files.png")
+                if REDESIGN_UI:
+                    y = wider.y + CLIENT_TOP + 44 + 5
+                    size_column = (right - 51, y, right - 16, y + 18)
+                    def header_problem(image):
+                        return ("Size did not move to the new edge"
+                                if all_color(image.logical_area(size_column), PAPER_RGB) else None)
+                else:
+                    def header_problem(image):
+                        point = (right - 20, wider.y + CLIENT_TOP + 32 + 12)
+                        return None if image.logical_rgb(point) == HEADER_RGB else "old header is clipped"
+                issue, _ = self.watch_screen("resize-files", header_problem, WINDOW_TIMEOUT)
+                self.check(issue is None, "resize: Files redraws the header at the new width",
+                           issue or "resize-files.png")
             self.pointer.move_to((wider or files).close_button())
             self.pointer.click()
         full1, _, _ = self.frame_counts()
@@ -2253,6 +2293,12 @@ class Smoke:
         full0, partial0, _ = self.frame_counts(wait=False)
         explorer = self.open_explorer()
         pid, terminal = self.open_hosted_app(*APPS[0][:3])
+        if REDESIGN_UI:
+            # Put the stale close coordinate over the Terminal title, clear of its own actions.
+            x, y = terminal.title_bar()
+            terminal = self.drag_title_bar(terminal, (x + 20, y + explorer.y - terminal.y))
+            if terminal is None:
+                raise SmokeError("could not reposition Terminal for focus test")
         width, height = (v // UI_SCALE for v in SCREEN_SIZE)
         dock = (73 if REDESIGN_UI else 16, height - DOCK_HEIGHT // 2)
         outside = (width - 20, 48)
@@ -2363,14 +2409,14 @@ class Smoke:
         self.pointer.move_to(about)
         self.pointer.click()                   # select
         self.pointer.move_to((explorer.x + 40, explorer.y + explorer.h - 60))
-        issue, _ = self.watch_screen(
-            "explorer-selected",
-            lambda image: None
-            if image.logical_rgb((explorer.x + 1, about[1])) == ACCENT_RGB
-            and image.logical_rgb((explorer.x + 5, about[1])) == SELECTION_RGB
-            else "the selected row lost its marker after release",
-            WINDOW_TIMEOUT,
-        )
+        def selection_problem(image):
+            if REDESIGN_UI:
+                good = image.logical_rgb((explorer.x + 145, about[1])) == ACCENT_RGB
+            else:
+                good = (image.logical_rgb((explorer.x + 1, about[1])) == ACCENT_RGB and
+                        image.logical_rgb((explorer.x + 5, about[1])) == SELECTION_RGB)
+            return None if good else "the selected row lost its indication after release"
+        issue, _ = self.watch_screen("explorer-selected", selection_problem, WINDOW_TIMEOUT)
         self.check(issue is None, "explorer: a click selects the ABOUT.ELF row",
                    issue or "explorer-selected.png")
 
@@ -2409,14 +2455,10 @@ class Smoke:
     def stress_open(self, name, menu, item):
         opened_re = re.compile(r"\[CONSOLE\] Opened PID=(\d+) ")
         before = len(opened_re.findall(self.log_text()))
-        self.pointer.home()
-        self.pointer.move_to(menu)
-        self.pointer.click()
-        time.sleep(0.3)
-        self.pointer.move_to(item)
-        self.pointer.press()
+        self.launch_menu(HOSTED_LABELS[name], menu, item, press=True)
         self.burst(["a", "b"])        # typed while the program starts
-        self.pointer.release()
+        if not REDESIGN_UI:
+            self.pointer.release()
         opened = self.wait_for(
             lambda t: opened_re.findall(t)[before:], self.args.app_timeout)
         if not opened:
@@ -2529,13 +2571,8 @@ class Smoke:
 
     def editor_from_menu(self):
         def click():
-            self.pointer.home()
-            self.pointer.move_to(EDITOR_MENU[0])
-            self.pointer.click()
-            time.sleep(0.4)
-            self.pointer.move_to(EDITOR_MENU[1])
-            self.pointer.click()
-        return self.start_editor(click, "Apps -> Text Editor")
+            self.launch_menu("text editor", *EDITOR_MENU)
+        return self.start_editor(click, "launching Text Editor")
 
     def editor_exited(self, pid):
         return "[PROC] Reaped PID=%s " % pid in self.log_text()
@@ -2801,13 +2838,18 @@ class Smoke:
         y = explorer_list_y(window)
         # Client height is window height minus 28 px. Toolbar, column header
         # and footer overhead are 32, 25 and 24 px respectively.
-        rows = (window.h - 28 - 32 - 25 - 24) // EXPLORER_ROW_HEIGHT
-        bottom = y + rows * EXPLORER_ROW_HEIGHT
-        rail = window.x + window.w - 8
-        first_name = (window.x + 38, y + 2, window.x + 208, y + 21)
+        row_height = 28 if REDESIGN_UI else EXPLORER_ROW_HEIGHT
+        commands = 44 if REDESIGN_UI else 32
+        footer = 28 if REDESIGN_UI else 24
+        rows = (window.h - WINDOW_OVERHEAD - commands - 25 - footer) // row_height
+        bottom = y + rows * row_height
+        rail = window.x + window.w - (9 if REDESIGN_UI else 8)
+        name = window.x + (172 if REDESIGN_UI else 38)
+        first_name = (name, y + 2, name + 170, y + 21)
+        thumb_ink = (0x8a, 0x85, 0x7b) if REDESIGN_UI else FRAME_RGB
 
         def top_thumb(image):
-            if image.logical_rgb((rail, y + 6)) != FRAME_RGB:
+            if image.logical_rgb((rail, y + 6)) != thumb_ink:
                 return "the directory has not appeared"
             return None
 
@@ -2817,9 +2859,10 @@ class Smoke:
                           issue or ""):
             return
         image = self.screendump("explorer-large-folder", save=False)
-        column_x = window.x + window.w - 127
-        first_type = image.logical_area((column_x, y + 2, rail - 10, y + 21))
-        second_type = image.logical_area((column_x, y + 26, rail - 10, y + 45))
+        column_x = window.x + window.w - (156 if REDESIGN_UI else 127)
+        type_end = (window.x + window.w - 80) if REDESIGN_UI else rail - 10
+        first_type = image.logical_area((column_x, y + 2, type_end, y + 21))
+        second_type = image.logical_area((column_x, y + row_height + 2, type_end, y + row_height + 21))
         self.check(first_type == second_type,
                    "explorer: a long name stays inside the Name column")
 
@@ -2828,7 +2871,7 @@ class Smoke:
         issue, _ = self.watch_screen(
             "explorer-page-down",
             lambda image: None if image.logical_area(first_name) != baseline
-            and image.logical_rgb((rail, y + 6)) != FRAME_RGB
+            and image.logical_rgb((rail, y + 6)) != thumb_ink
             else "Page Down has not advanced to the next page",
             self.args.app_timeout,
         )
@@ -2844,10 +2887,11 @@ class Smoke:
         self.pointer.press()
         self.pointer.move_to((rail, bottom - 2))
         self.pointer.release()
-        icon = (window.x + 11, bottom - 21, window.x + 29, bottom - 4)
+        icon_x = window.x + (148 if REDESIGN_UI else 11)
+        icon = (icon_x, bottom - 21, icon_x + 18, bottom - 4)
         issue, _ = self.watch_screen(
             "explorer-last-page",
-            lambda image: None if image.logical_rgb((rail + 1, bottom - 12)) == FRAME_RGB
+            lambda image: None if image.logical_rgb((rail + 1, bottom - 12)) == thumb_ink
             and has_color(image.logical_area(icon), INK_RGB)
             else "the last page has not appeared",
             self.args.app_timeout,
@@ -2878,12 +2922,18 @@ class Smoke:
     def explorer_name_screen(self, window, shot, what, editing=True,
                              error=False, prefilled=False):
         # Toolbar name field and the error line on the footer.
-        field = (window.x + 98, window.y + 31)
+        if REDESIGN_UI:
+            field = (window.x + 111, window.y + CLIENT_TOP + 3)
+            selection = (window.x + 105, window.y + CLIENT_TOP + 7)
+            inactive = (0x8a, 0x85, 0x7b)
+        else:
+            field = (window.x + 98, window.y + 31)
+            selection = (field[0] + 6, field[1] + 3)
+            inactive = PAPER_RGB
         footer = (window.x + 1, window.y + window.h - 18)
-        selection = (field[0] + 6, field[1] + 3)
 
         def probe(image):
-            return (image.logical_rgb(field) == (ACCENT_RGB if editing else PAPER_RGB)
+            return (image.logical_rgb(field) == (ACCENT_RGB if editing else inactive)
                     and (image.logical_rgb(footer) == ERROR_RGB) == error
                     and (not prefilled or image.logical_rgb(selection) == SELECTION_RGB))
 
@@ -2909,7 +2959,7 @@ class Smoke:
         width, height = (size // UI_SCALE for size in SCREEN_SIZE)
         top = 0 if REDESIGN_UI else 28
         area = Window(0, top, width, height - top - DOCK_HEIGHT)
-        if not self.check(menu.inside(area) and menu.h == 2 + 24 * items,
+        if not self.check(menu.inside(area) and menu.h == 2 + (28 if REDESIGN_UI else 24) * items,
                           "explorer: the system menu fits and offers the expected rows"):
             raise SmokeError("context menu geometry is wrong")
         self.explorer_screen(shot, "the context menu is drawn", lambda image:
@@ -2918,7 +2968,7 @@ class Smoke:
 
     def explorer_context_action(self, point, items, row, shot):
         menu = self.explorer_context(point, items, shot)
-        self.pointer.move_to((menu.x + 40, menu.y + 13 + 24 * row))
+        self.pointer.move_to((menu.x + 40, menu.y + (15 + 28 * row if REDESIGN_UI else 13 + 24 * row)))
         self.pointer.click()
 
     def explorer_enter_work(self, window):
@@ -2935,14 +2985,18 @@ class Smoke:
         self.check(explorer_pid is not None
                    and "[WINDOW] Opened PID=%s " % explorer_pid.group(1) in log,
                    "explorer: EXPLORER.ELF owns its window in Ring 3")
-        # The new source selector occupies the right end of the toolbar.
-        # Leave room for the path between it and the Up button.
-        path_end = (window.x + window.w - 83, window.y + 31)
-        selector = (window.x + window.w - 42, window.y + 31)
+        if REDESIGN_UI:
+            path_end = (window.x + window.w - 125, window.y + CLIENT_TOP + 22)
+            selector = (window.x + window.w - 27, window.y + CLIENT_TOP + 25)
+            chrome = (0xeb, 0xe8, 0xe1)
+        else:
+            path_end = (window.x + window.w - 83, window.y + 31)
+            selector = (window.x + window.w - 42, window.y + 31)
+            chrome = (0xbf, 0xbb, 0xb0)
         self.explorer_screen(
-            "home-toolbar", "the path and USB selector have separate space",
+            "home-toolbar", "the path and toolbar action have separate space",
             lambda image: image.logical_rgb(path_end) == PAPER_RGB and
-                          image.logical_rgb(selector) == (0xbf, 0xbb, 0xb0))
+                          image.logical_rgb(selector) == chrome)
         blank = explorer_entry(window, 3)
         menu = self.explorer_context(blank, 2, "context-empty")
         since = len(self.log_text())
@@ -2979,12 +3033,13 @@ class Smoke:
                                   error=True)
         self.monitor.cmd("sendkey ctrl-a")
         self.type_text("New Notes")
-        self.pointer.move_to((window.x + window.w - 96, window.y + 42))
+        self.pointer.move_to((window.x + window.w - 96, window.y + CLIENT_TOP + 15))
         self.pointer.click()  # OK also submits the same prompt.
         self.explorer_name_screen(window, "created-folder", "a named folder is created",
                                   editing=False)
         _, y = explorer_entry(window, 1)  # Home initially contained only Work.
-        icon = (window.x + 11, y - 8, window.x + 29, y + 8)
+        icon_x = window.x + (148 if REDESIGN_UI else 11)
+        icon = (icon_x, y - 8, icon_x + 18, y + 8)
         self.explorer_screen("created-row", "the new folder appears without input",
                              lambda image: has_color(image.logical_area(icon), INK_RGB))
 
@@ -2996,7 +3051,7 @@ class Smoke:
         self.explorer_name_screen(window, "renamed-folder", "Enter renames the folder",
                                   editing=False)
         y = explorer_list_y(window)
-        first_icon = (window.x + 11, y + 4, window.x + 29, y + 20)
+        first_icon = (icon_x, y + 4, icon_x + 18, y + 20)
         self.explorer_screen("renamed-row", "the renamed folder appears without input",
                              lambda image: has_color(image.logical_area(first_icon), INK_RGB))
         self.explorer_enter_work(window)
@@ -3021,7 +3076,8 @@ class Smoke:
                              self.args.app_timeout if timeout is None else timeout)
 
     def explorer_confirm_screen(self, window, shot, what):
-        toolbar = (window.x + 2, window.y + 30, window.x + window.w - 2, window.y + 50)
+        toolbar = (window.x + 2, window.y + CLIENT_TOP, window.x + window.w - 2,
+                   window.y + CLIENT_TOP + (32 if REDESIGN_UI else 23))
         self.explorer_screen(shot, what, lambda image:
                              reddish_pixels(image.logical_area(toolbar)) > 20)
 
@@ -3308,12 +3364,7 @@ class Smoke:
 
     def start_hello(self, what):
         since = len(self.log_text())
-        self.pointer.home()
-        self.pointer.move_to(HELLO_MENU[0])
-        self.pointer.click()
-        time.sleep(0.4)
-        self.pointer.move_to(HELLO_MENU[1])
-        self.pointer.click()
+        self.launch_menu("hello", *HELLO_MENU)
         found = self.wait_for(
             lambda t: "[PKG] Started /Apps/hello/HELLO.ELF" in t[since:] and
             re.search(r"\[CONSOLE\] Opened PID=(\d+)", t[since:]),
@@ -3555,6 +3606,7 @@ class Smoke:
                 return False
             if not (self.args.install and boot == 1):
                 self.desktop()  # GemOS Setup covers it at once
+                self.low_depth_theme()
             old_system = self.args.upgrade_from and boot == 1
             if self.args.upgrade_from and boot == 2:
                 self.check_upgraded()

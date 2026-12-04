@@ -326,14 +326,16 @@ impl Editor {
         true
     }
 
-    pub fn hit(&mut self, x: i32, y: i32, faces: &[Face], extend: bool) {
-        if extend && !self.dragging { return; }
+    pub fn hit(&mut self, x: i32, y: i32, faces: &[Face], extend: bool) -> bool {
+        if extend && !self.dragging { return false; }
         let virtual_y = (y - PAGE_Y + self.scroll).max(0);
         let row = self.lines.partition_point(|line| line.top + line.height <= virtual_y)
             .min(self.lines.len() - 1);
         let index = self.lines[row].nearest(faces, &self.cells, x - PAGE_X);
+        let changed = index != self.cursor || !extend;
         self.move_to(index, extend);
         self.dragging = true;
+        changed
     }
 
     pub fn release(&mut self) { self.dragging = false; }

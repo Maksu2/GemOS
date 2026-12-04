@@ -35,14 +35,14 @@ static const builtin_t builtins[] = {
     {"Files", "Files", &icon_folder},
     {"Terminal", "User Terminal", &icon_terminal},
     {"Text Editor", "Text Editor", &icon_textedit},
-    {"Rich Text", NULL, &icon_textfile},
+    {"Rich Text", NULL, &icon_richtext},
     {"Paint", "Paint", &icon_paint},
-    {"Photos", "Photos", &icon_generic_file},
-    {"Task Manager", "Task Manager", &icon_system},
+    {"Photos", "Photos", &icon_photos},
+    {"Task Manager", "Task Manager", &icon_task},
     {"Versions", "Version Manager", &icon_versions},
-    {"Settings", NULL, &icon_system},
-    {"Hardware", "Hardware Info", &icon_disk},
-    {"Log Viewer", "Log Viewer", &icon_generic_file},
+    {"Settings", NULL, &icon_settings},
+    {"Hardware", "Hardware Info", &icon_hardware},
+    {"Log Viewer", "Log Viewer", &icon_log},
     {"About", "About GemOS", &icon_about},
 };
 
@@ -82,19 +82,6 @@ static rect_t panel(void) {
 }
 
 static void invalidate(rect_t r) { kernel_damage(r.x, r.y, r.w, r.h); }
-
-static void gem(gfx_context_t *ctx, int x, int y, uint32_t color) {
-  gfx_draw_line(ctx, x + 5, y + 3, x + 15, y + 3, color);
-  gfx_draw_line(ctx, x + 5, y + 3, x + 1, y + 8, color);
-  gfx_draw_line(ctx, x + 15, y + 3, x + 19, y + 8, color);
-  gfx_draw_line(ctx, x + 1, y + 8, x + 19, y + 8, color);
-  gfx_draw_line(ctx, x + 1, y + 8, x + 10, y + 18, color);
-  gfx_draw_line(ctx, x + 19, y + 8, x + 10, y + 18, color);
-  gfx_draw_line(ctx, x + 8, y + 3, x + 6, y + 8, color);
-  gfx_draw_line(ctx, x + 12, y + 3, x + 14, y + 8, color);
-  gfx_draw_line(ctx, x + 6, y + 8, x + 10, y + 18, color);
-  gfx_draw_line(ctx, x + 14, y + 8, x + 10, y + 18, color);
-}
 
 static const char *name_of_path(const char *path) {
   const char *leaf = strrchr(path, '/');
@@ -205,7 +192,7 @@ static void draw_panel(gfx_context_t *ctx) {
     rect_t r = tile(p, slot);
     if (hover == id || focused == id) ui_round_fill(ctx, r, 8, UI_HOVER);
     uint32_t color = enabled(id) ? UI_INK : UI_MUTED;
-    icon_draw_outline(ctx, r.x + 41, r.y + 14, choice_icon(id), color);
+    icon_draw_ui(ctx, r.x + 37, r.y + 8, choice_icon(id), color, 24);
     const char *name = label(id);
     int w = font_text_width(name, 13);
     int left = w < r.w - 8 ? (r.w - w) / 2 : 4;
@@ -228,7 +215,7 @@ static void draw_panel(gfx_context_t *ctx) {
   /* Flat footer, clipped by the panel's own curved lower outline. */
   ui_round_fill(ctx, (rect_t){p.x + 1, p.y + 394, p.w - 2, 49}, 11, 0xE3DFD7);
   gfx_fill_rect(ctx, p.x + 1, p.y + 394, p.w - 2, 14, 0xE3DFD7);
-  gem(ctx, p.x + 17, p.y + 407, UI_ACCENT);
+  icon_draw_ui(ctx, p.x + 17, p.y + 407, &icon_system, UI_ACCENT, 20);
   font_draw_text(ctx, p.x + 43, p.y + 409, "GemOS 1.1", 14, UI_INK);
   ghost(ctx, option_rect(p, CHOICE_RESTART), CHOICE_RESTART, "Restart", 14);
   ghost(ctx, option_rect(p, CHOICE_SHUTDOWN), CHOICE_SHUTDOWN, "Shut down", 14);
@@ -253,7 +240,7 @@ static void draw_tray(gfx_context_t *ctx) {
     digits(date + 6, clock_value.year / 100U);
     digits(date + 8, clock_value.year);
   }
-  if (usb_attached) icon_draw_outline(ctx, r.x + 5, r.y + 14, &icon_usb, UI_BAR_INK);
+  if (usb_attached) icon_draw_ui(ctx, r.x + 4, r.y + 12, &icon_usb, UI_BAR_INK, 20);
   int right = r.x + r.w - 12;
   font_draw_text(ctx, right - font_text_width(time, 15), r.y + 4, time, 15, UI_BAR_INK);
   font_draw_text(ctx, right - font_text_width(date, 12), r.y + 23, date, 12, UI_BAR_MUTED);
@@ -263,7 +250,7 @@ void shell_render(gfx_context_t *ctx) {
   rect_t button = start_button();
   if (ctx->clip_rect.y + ctx->clip_rect.h > bar_top() * ui_scale) {
     if (open || hover == CHOICE_CAPACITY) ui_round_fill(ctx, button, 8, UI_BAR_HI);
-    gem(ctx, button.x + 12, button.y + 8, UI_ACCENT_DARK);
+    icon_draw_ui(ctx, button.x + 11, button.y + 6, &icon_system, UI_ACCENT_DARK, 24);
     draw_tray(ctx);
   }
   if (open) draw_panel(ctx);

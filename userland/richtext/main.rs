@@ -79,7 +79,7 @@ fn click(editor: &mut Editor, faces: &[Face], x: i32, y: i32) -> bool {
 }
 
 fn run(path: Option<PathName>) -> Result<()> {
-    let window = Canvas::open_unicode(c"Rich Text", W as u32, H as u32, Icon::Text, true)?;
+    let window = Canvas::open_unicode(c"Rich Text", W as u32, H as u32, Icon::RichText, true)?;
     let mut pixels = vec![0u32; (W * H) as usize];
     let entire = Rect { x: 0, y: 0, w: W, h: H };
     let Some(faces) = faces() else {
@@ -121,7 +121,7 @@ fn run(path: Option<PathName>) -> Result<()> {
             Some(Event::LeftPress(point)) => click(&mut editor, &faces, point.x, point.y),
             Some(Event::Move(point)) if editor.prompt.is_none() && editor.confirmation.is_none()
                                         && !editor.font_menu && !editor.size_menu => {
-                editor.hit(point.x, point.y, &faces, true);
+                changed = editor.hit(point.x, point.y, &faces, true);
                 true
             }
             Some(Event::LeftRelease(_)) => { editor.release(); changed = false; true }

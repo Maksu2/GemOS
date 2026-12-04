@@ -87,6 +87,7 @@ impl Layout {
 }
 
 fn button(frame: &mut Frame, area: Rect, label: &[u8], color: u32) {
+    if color != MUTED { frame.ghost(area); }
     let width = text_width(label, FONT).min(area.w - 8);
     frame.text(area.x + (area.w - width) / 2, area.y + 7, width, FONT, color, label);
 }
@@ -160,9 +161,9 @@ fn draw_entry(frame: &mut Frame, row: Rect, type_x: i32, size_x: i32,
     let (icon, label): (_, &[u8]) = match Kind::of(entry) {
         Kind::Directory => (Icon::Folder, b"Folder"),
         Kind::Text => (Icon::Text, b"Text file"),
-        Kind::RichText => (Icon::Text, b"RTF document"),
+        Kind::RichText => (Icon::RichText, b"RTF document"),
         Kind::Bitmap => (Icon::Paint, b"BMP image"),
-        Kind::Photo => (Icon::Paint, b"Photo"),
+        Kind::Photo => (Icon::Photos, b"Photo"),
         Kind::Program => (Icon::Program, b"Program"),
         Kind::File => (Icon::File, b"File"),
     };

@@ -17,18 +17,24 @@ READ = (296, (0x29, 0x5D, 0x83))
 WRITE = (296, (0xA0, 0x4B, 0x32))
 
 
-def latest(image, window, series):
+def chart(window, series):
     top, color = series
-    x, y = window.x + window.w - 18, window.y + 27 + top
-    return next((67 - row for row in range(68)
-                 if image.logical_rgb((x, y + row)) == color), None)
+    if smoke.REDESIGN_UI:
+        resource = {72: 0, 184: 1, 296: 2}[top]
+        return (window.x + 136, window.y + smoke.CLIENT_TOP + 66 + resource * 66,
+                window.x + 198, 33, (0xb4, 0x44, 0x1a) if series == CPU else color)
+    return window.x + 291, window.y + smoke.CLIENT_TOP + top, window.x + window.w - 17, 68, color
+
+
+def latest(image, window, series):
+    _, y, right, rows, color = chart(window, series)
+    return next((round((rows - 1 - row) * 67 / (rows - 1)) for row in range(rows)
+                 if image.logical_rgb((right - 1, y + row)) == color), None)
 
 
 def max_height(image, window, series):
-    top, color = series
-    x, y = window.x + 291, window.y + 27 + top
-    right = window.x + window.w - 17
-    return next((67 - row for row in range(68)
+    x, y, right, rows, color = chart(window, series)
+    return next((round((rows - 1 - row) * 67 / (rows - 1)) for row in range(rows)
                  if smoke.has_color(image.logical_area((x, y + row, right, y + row + 1)), color)),
                 None)
 
@@ -95,12 +101,14 @@ class TaskManagerTest(LaptopTest):
                                      and level(i, WRITE) == 0,
                                      'idle CPU is at most 9% and idle ATA write rate is zero')
             idle_ram = level(idle, RAM)
-            capacity = (tasks.x + 21, tasks.y + 377, tasks.x + 277, tasks.y + 402)
+            capacity = ((tasks.x + 21, tasks.y + 309, tasks.x + 140, tasks.y + 335)
+                        if smoke.REDESIGN_UI else
+                        (tasks.x + 21, tasks.y + 377, tasks.x + 277, tasks.y + 402))
             idle_capacity = idle.logical_area(capacity)
 
             # The test console can be under the Task Manager: selecting its
             # dock icon brings it forward, without changing the test program.
-            self.pointer.move_to((41, 584))
+            self.pointer.move_to((449, 578) if smoke.REDESIGN_UI else (41, 584))
             self.pointer.click()
             self.monitor.cmd('sendkey ret')
             self.phase('100% CPU and 8 MiB allocated')

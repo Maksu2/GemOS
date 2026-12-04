@@ -168,11 +168,11 @@ Fonty leżą jako pliki na GemFS, a nie w jądrze, więc dawny limit dyskietki g
 
 ### 1.1 — redesign interfejsu
 
-**Status:** plan do akceptacji. Punktem wyjścia jest 1.0.0-rc1 (`27e1a69`).
+**Status:** wdrożenie na gałęzi `codex/1.1-redesign`, build testowy. Bazą jest 1.0.0-rc1 (`27e1a69`). Stan i sposób weryfikacji są w [REDESIGN.md](REDESIGN.md).
 
 **Cel:** ujednolicić interfejs GemOS wokół dolnego paska zadań i czytelnych, płaskich okien na DSTN 800×600, z tym samym układem w pozostałych trybach.
 
-**Wzorzec wyglądu:** załączona makieta HTML „GemOS 1.1 Redesign”. Przy rozbieżności z opisem albo planem pierwszeństwo ma wygląd ekranów GemOS wynikający z HTML i CSS w widoku 1:1, w tym wymiary, kolory, typografia, odstępy, ikony i stany kontrolek. Otoczenie prezentacji, symulacja DSTN oraz przykładowe dane nie są częścią interfejsu systemu. Funkcje korzystają z rzeczywistych danych GemOS.
+**Wzorzec wyglądu:** załączona makieta HTML „GemOS 1.1 Redesign”. Przy rozbieżności z opisem albo planem pierwszeństwo ma wygląd ekranów GemOS wynikający z HTML i CSS w widoku 1:1, w tym wymiary, kolory, typografia, odstępy i stany kontrolek. Ikony aplikacji tworzą autorski, odrębny zestaw spójny z tym układem. Otoczenie prezentacji, symulacja DSTN oraz przykładowe dane nie są częścią interfejsu systemu. Funkcje korzystają z rzeczywistych danych GemOS.
 
 #### Kolejność wdrożenia
 
@@ -184,7 +184,7 @@ Fonty leżą jako pliki na GemFS, a nie w jądrze, więc dawny limit dyskietki g
 #### Decyzje techniczne do akceptacji
 
 - **Paleta RGB565.** Obowiązują kolory z HTML, w tym `hover #DCD8CF`, `chrome-off #D5D1C8` i `edge #2F2D29`. Sprawdzać stykające się powierzchnie po kwantyzacji sterownika. Dla par `hover / chrome-off` i `edge / desk` różnica spada poniżej 8 w co najmniej jednym kanale. Wynik należy udokumentować wraz ze zrzutem 16 bpp. Ewentualna korekta makiety wymaga osobnego uzgodnienia.
-- **Okna tekstowe i ABI.** Najpierw przenieść istniejące menu obsługiwane przez jądro do okna. Jeżeli Terminal lub Text Editor potrzebuje własnych poleceń pod tytułem, proponowane jest rozszerzenie opt-in: nowa opcjonalna rejestracja paska i nowe zdarzenie z ID akcji. Dotychczasowe numery syscalli, struktury zdarzeń i zachowanie aplikacji bez paska pozostają zgodne. Nowa belka zmniejsza siatkę tekstową, a aplikacja otrzymuje istniejące zdarzenie zmiany rozmiaru. W Files dane rozmiarów będą miały osobny zgodny odczyt, jeśli stary rekord katalogu nie wystarczy. Format GemFS, GPK i bootloader pozostają dotychczasowe.
+- **Okna tekstowe i ABI.** Najpierw przenieść istniejące menu obsługiwane przez jądro do okna. Terminal i Text Editor używają opcjonalnie syscalla `SYS_window_actions` do rejestrowania poleceń w menu „⋯”. Akcje używają istniejącego zdarzenia menu, a aplikacje spoza tego etapu zachowują dotychczasowe ABI. Siatka tekstowa zachowuje geometrię klienta właściwą dla wysokości nowej ramki. W Files dane rozmiarów będą miały osobny zgodny odczyt, jeśli stary rekord katalogu nie wystarczy. Format GemFS, GPK i bootloader pozostają dotychczasowe.
 - **Koszt odświeżania.** Zmiana aktywnego obszaru hover odświeża co najwyżej poprzedni i nowy prostokąt. Szerokość tytułu jest buforowana i zmienia się przy otwarciu, zamknięciu, zmianie tytułu lub układu paska. Zachować pasy renderowania i istniejące oczekiwanie na dysk w tle z RC. Propozycja: tryb automatycznego przeciągania obrysem przenieść do poczekalni do czasu pomiaru na fizycznej Toshibie. W pierwszym przebiegu zachować obecne przeciąganie i zmianę rozmiaru.
 
 #### Weryfikacja

@@ -179,8 +179,8 @@ void dock_render(gfx_context_t *ctx) {
     if (win || i == hover) ui_round_fill(ctx, r, 8, i == hover || (win && win->focused) ?
                                         UI_BAR_HI : UI_BAR_BUTTON);
     int middle = r.x + r.w / 2;
-    int x = button->label[0] ? r.x + 10 : middle - 8;
-    icon_draw_outline(ctx, x, r.y + 9, button->icon, UI_BAR_INK);
+    int x = button->label[0] ? r.x + 8 : middle - 10;
+    icon_draw_ui(ctx, x, r.y + 7, button->icon, UI_BAR_INK, 20);
     if (button->label[0]) font_draw_text(ctx, r.x + 34, r.y + 9, button->label, 13, UI_BAR_INK);
     if (win && !win->minimized) {
       int width = win->focused ? 20 : 8;

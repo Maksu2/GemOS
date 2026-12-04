@@ -31,6 +31,7 @@ enum {
   GEMOS_DRAW_ICON = 4,
   GEMOS_DRAW_ROUND = 5,
   GEMOS_DRAW_CHROME = 6,
+  GEMOS_DRAW_GHOST = 7,
 };
 
 enum {
@@ -46,7 +47,9 @@ enum {
   GEMOS_ICON_DISK = 10,    /* a hard disk */
   GEMOS_ICON_CD = 11,      /* a CD */
   GEMOS_ICON_USB = 12,     /* a USB stick */
-  GEMOS_ICON_PAINT = 13,   /* Paint and BMP images */
+  GEMOS_ICON_PAINT = 13,   /* Paint */
+  GEMOS_ICON_PHOTOS = 14,
+  GEMOS_ICON_RICH_TEXT = 15,
 };
 
 typedef struct {

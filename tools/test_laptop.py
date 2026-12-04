@@ -29,7 +29,10 @@ class LaptopTest(smoke.Smoke):
 
     def system_window(self, title, item):
         since = len(self.log_text())
-        self.choose(smoke.MENU_GEMOS, item)
+        if smoke.REDESIGN_UI and title in ("Task Manager", "Hardware Info"):
+            self.launch_menu("hardware" if title == "Hardware Info" else "task manager", None, None)
+        else:
+            self.choose(smoke.MENU_GEMOS, item)
         self.wait_line('[APP] Opening: ' + title, since)
         pattern = r'\[WM\] Placed ' + smoke.Window.GEOMETRY
         placed = self.require(self.wait_for(lambda log: re.search(pattern, log[since:]), 10),
@@ -40,7 +43,7 @@ class LaptopTest(smoke.Smoke):
         return window
 
     def click_client(self, window, x, y):
-        self.pointer.move_to((window.x + 1 + x, window.y + 27 + y))
+        self.pointer.move_to((window.x + 1 + x, window.y + smoke.CLIENT_TOP + y))
         self.pointer.click()
 
     def test_clock(self):
@@ -67,7 +70,10 @@ class LaptopTest(smoke.Smoke):
 
     def start_terminal(self):
         since = len(self.log_text())
-        self.choose(smoke.MENU_APPS, 1)
+        if smoke.REDESIGN_UI:
+            self.launch_menu("terminal", None, None)
+        else:
+            self.choose(smoke.MENU_APPS, 1)
         pattern = r"\[CONSOLE\] Opened PID=(\d+)"
         opened = self.require(self.wait_for(lambda log: re.search(pattern, log[since:]), 10),
                               'Terminal starts from Apps')
@@ -84,7 +90,7 @@ class LaptopTest(smoke.Smoke):
         since = len(self.log_text())
         self.click_client(tasks, 58, 385)
         self.wait_line(f'[TASKS] Confirmation requested for PID={original}', since)
-        self.pointer.move_to((41, 584))  # first dock item: Terminal
+        self.pointer.move_to((115, 578) if smoke.REDESIGN_UI else (41, 584))
         self.pointer.click()
         self.monitor.cmd('sendkey esc')
         self.wait_line(f'[PROC] Reaped PID={original} exit=0', since)

@@ -683,6 +683,11 @@ void console_init(void) {
   gemfs_set_change_hook(console_fs_changed);
 }
 
+static rect_t console_client_hover(window_t *win, int x, int y) {
+  const console_session_t *session = win->user_data;
+  return user_draw_hover(win, session->commands, session->command_count, x, y);
+}
+
 static int console_create_window(uint32_t owner_pid, const char *title,
                                  uint32_t cols, uint32_t rows, uint32_t flags,
                                  bool graphics, bool canvas) {
@@ -802,6 +807,7 @@ static int console_create_window(uint32_t owner_pid, const char *title,
     win->flags = WINDOW_FLAG_NO_RESIZE;
   }
   win->app = &console_window_app;
+  if (session->commands) win->client_hover = console_client_hover;
   if (graphics) {
     win->icon = user_draw_icon(flags & ~(GEMOS_CANVAS_FIXED_WINDOW | GEMOS_WINDOW_UNICODE));
   } else if (strcmp(session->title, "About GemOS") == 0) {

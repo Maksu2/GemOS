@@ -32,6 +32,7 @@ static int wm_drag_offset_y = 0;
 static window_t *wm_press_window = NULL;
 static window_t *hover_window;
 static int hover_control = -1;
+static rect_t hover_client;
 
 /* Resizing: a press on an edge or corner of the focused, resizable window
  * moves those edges with the pointer until the button is released. */
@@ -312,6 +313,7 @@ void wm_remove_window(window_t *win) {
     if (hover_window == win) {
       hover_window = NULL;
       hover_control = -1;
+      hover_client = (rect_t){0};
     }
     dock_unregister_window(win);
   }
@@ -645,20 +647,34 @@ static window_t *wm_window_at(int x, int y) {
   return NULL;
 }
 
+static bool same_rect(rect_t a, rect_t b) {
+  return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+}
+
+bool wm_client_hovered(const window_t *win, rect_t area) {
+  return win == hover_window && same_rect(area, hover_client);
+}
+
 void wm_update_hover(int x, int y) {
   window_t *win = wm_window_at(x, y);
   int index = -1;
+  rect_t client = {0};
   if (win) {
     for (int i = 0; i < wm_control_count(win); ++i) {
       rect_t r = wm_button(win, i);
       if (rect_contains(&r, x, y)) { index = i; break; }
     }
+    if (win->client_hover && rect_contains(&win->client_rect, x, y))
+      client = win->client_hover(win, x, y);
   }
-  if (win == hover_window && index == hover_control) return;
+  if (win == hover_window && index == hover_control && same_rect(client, hover_client)) return;
   damage_control(hover_window, hover_control);
+  if (hover_client.w) kernel_damage(hover_client.x, hover_client.y, hover_client.w, hover_client.h);
   hover_window = win;
   hover_control = index;
+  hover_client = client;
   damage_control(hover_window, hover_control);
+  if (hover_client.w) kernel_damage(hover_client.x, hover_client.y, hover_client.w, hover_client.h);
 }
 
 /* A maximized window fills the work area; it cannot be dragged or resized

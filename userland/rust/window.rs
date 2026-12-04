@@ -97,6 +97,8 @@ pub enum Icon {
     Cd = 11,
     Usb = 12,
     Paint = 13,
+    Photos = 14,
+    RichText = 15,
 }
 
 #[repr(C)]
@@ -187,6 +189,12 @@ impl Frame {
     pub fn chrome(&mut self, rect: Rect) {
         if rect.w > 0 && rect.h > 0 {
             self.push(6, rect, 0, 0, b"");
+        }
+    }
+
+    pub fn ghost(&mut self, rect: Rect) {
+        if rect.w > 0 && rect.h > 0 {
+            self.push(7, rect, 0, 0, b"");
         }
     }
 

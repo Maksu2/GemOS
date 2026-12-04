@@ -590,7 +590,7 @@ fn button(frame: &mut Frame, area: Rect, label: &[u8], color: u32) {
 
 /// A button with an icon to the left of its label.
 fn icon_button(frame: &mut Frame, area: Rect, icon: Icon, label: &[u8], color: u32) {
-
+    frame.ghost(area);
     let width = 16 + 6 + text_width(label, FONT);
     let x = area.x + (area.w - width) / 2;
     frame.icon(x, area.y + (area.h - 16) / 2, icon, color);

@@ -28,7 +28,7 @@ static const file_button_t file_actions[] = {FILE_NEW, FILE_OPEN, FILE_SAVE, FIL
 static const char *const file_names[] = {"New", "Open", "Save", "Undo"};
 static const char *const tool_names[] = {"Brush", "Eraser", "Line", "Rectangle", "Ellipse", "Fill"};
 static const uint32_t palette[] = {
-  0x121212, 0xffffff, 0x8e262a, 0xe0703f, 0xe8b23a, 0x38834e, 0x285fb1, 0xc5598f,
+  0x121212, 0xffffff, 0x9c2b23, 0xe0703f, 0xe8b23a, 0x2f8a4a, 0x2b5c9a, 0xc5598f,
 };
 static const int32_t widths[] = {1, 3, 6, 12};
 static const char *const width_labels[] = {"1 px", "3 px", "6 px", "12 px"};

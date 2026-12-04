@@ -493,7 +493,7 @@ static void open(void) {
 
 static void close(window_t *w) { window = NULL; kfree(w); }
 
-static app_t manager = {.name = "Task Manager", .icon = &icon_system, .open = open,
+static app_t manager = {.name = "Task Manager", .icon = &icon_task, .open = open,
                         .render = render, .handle_event = handle,
                         .close = close, .changed = changed};
 

@@ -21,6 +21,6 @@ int photos_set_wallpaper(const char *path) { return launch(GEMOS_WALLPAPER_SETTE
 static void photos_open(void) { (void)photos_launch(NULL); }
 
 void photos_init(void) {
-  static app_t photos = {.name = "Photos", .icon = &icon_paint, .open = photos_open};
+  static app_t photos = {.name = "Photos", .icon = &icon_photos, .open = photos_open};
   app_register(&photos);
 }

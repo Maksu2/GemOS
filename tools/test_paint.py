@@ -165,7 +165,7 @@ class PaintTest(smoke.Smoke):
         self.color(paint, 5)
         self.stroke(paint, (80, 30))                # bucket
         self.tool(paint, 4)
-        self.color(paint, 7)
+        self.color(paint, 6 if smoke.REDESIGN_UI else 7)
         self.stroke(paint, (120, 20), (160, 50))    # ellipse
         self.click_client(paint, *(721, 19) if smoke.REDESIGN_UI else (310, 85))
         self.type_text("66aacc")
@@ -191,9 +191,11 @@ class PaintTest(smoke.Smoke):
     @staticmethod
     def sample_pixels():
         black = (0x12, 0x12, 0x12) if smoke.REDESIGN_UI else BLACK
-        return {(10, 10): black, (20, 10): WHITE, (29, 10): black, (47, 27): RED,
-                (70, 30): black, (80, 30): GREEN, (69, 30): WHITE,
-                (140, 20): BLUE, (120, 35): BLUE, (140, 35): WHITE,
+        red, green, blue = ((0x9c, 0x2b, 0x23), (0x2f, 0x8a, 0x4a), (0x2b, 0x5c, 0x9a)) \
+            if smoke.REDESIGN_UI else (RED, GREEN, BLUE)
+        return {(10, 10): black, (20, 10): WHITE, (29, 10): black, (47, 27): red,
+                (70, 30): black, (80, 30): green, (69, 30): WHITE,
+                (140, 20): blue, (120, 35): blue, (140, 35): WHITE,
                 (40, 69): CUSTOM, (40, 71): CUSTOM, (40, 72): WHITE, (175, 65): WHITE}
 
     def check_canvas_pixels(self, window, shot):
@@ -277,7 +279,8 @@ class PaintTest(smoke.Smoke):
         saved = self.disk_tool("cat", disk, PAINTED)
         rows = read_bitmap(saved)
         width, height = (706, 358) if smoke.REDESIGN_UI else (596, 322)
-        black = (0x12, 0x12, 0x12) if smoke.REDESIGN_UI else BLACK
+        samples = self.sample_pixels()
+        black, red, green, blue = (samples[point] for point in ((10, 10), (47, 27), (80, 30), (140, 20)))
         self.require((len(rows[0]), len(rows)) == (width, height), "saved BMP has document dimensions")
         self.require(all(rows[y][x] == rgb for (x, y), rgb in self.sample_pixels().items()),
                      "saved BMP matches all brush, eraser, shape, bucket and undo sample pixels")
@@ -286,18 +289,18 @@ class PaintTest(smoke.Smoke):
             if x != 20:
                 expected[10][x] = black
         for step in range(15):
-            expected[20 + step][40 + step] = RED
+            expected[20 + step][40 + step] = red
         for y in range(20, 49):
             for x in range(70, 109):
-                expected[y][x] = black if y in (20, 48) or x in (70, 108) else GREEN
+                expected[y][x] = black if y in (20, 48) or x in (70, 108) else green
         for y in range(69, 72):
             expected[y][29:52] = [CUSTOM] * 23
         no_ellipse = all(rgb == expected[y][x] for y, row in enumerate(rows)
                          for x, rgb in enumerate(row) if not (120 <= x <= 160 and 20 <= y <= 50))
         ellipse = {(x, y) for y in range(20, 51) for x in range(120, 161)
-                   if rows[y][x] == BLUE}
+                   if rows[y][x] == blue}
         self.require(no_ellipse and 85 < len(ellipse) < 125 and
-                     all(rgb in (WHITE, BLUE) for row in rows[20:51] for rgb in row[120:161]) and
+                     all(rgb in (WHITE, blue) for row in rows[20:51] for rgb in row[120:161]) and
                      all((280 - x, y) in ellipse and (x, 70 - y) in ellipse for x, y in ellipse),
                      "whole BMP matches expected pixels outside the ellipse and its symmetric outline")
         copied = self.disk_tool("cat", disk, ROUND_TRIP)

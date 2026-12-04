@@ -17,6 +17,7 @@
 #include "boot_log.h"
 #include "console.h"
 #include "gui/wallpaper.h"
+#include "gfx/icons.h"
 #include "fpu.h"
 #include "gdt.h"
 #include "idt.h"
@@ -549,6 +550,7 @@ void kernel_main(const boot_info_t *loader_info) {
   /* Initialize Subsystems */
   wm_init(&screen_ctx);
   ui_round_init();
+  icons_init();
   shell_init();
   dock_init();
   app_manager_init();

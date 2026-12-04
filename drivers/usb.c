@@ -506,18 +506,23 @@ static int open_disk(int port) {
   if (result != USB_OK) {
     return result == CHECK_CONDITION ? USB_ERR_IO : result;
   }
-  serial_print("[USB] Port ");
-  serial_print_dec((uint32_t)port + 1U);
-  serial_print(": ");
-  log_text(buffer + 8, 8);   /* vendor */
-  serial_print(" ");
-  log_text(buffer + 16, 16); /* product */
-  serial_print(", ");
+  uint8_t identification[24];
+  memcpy(identification, buffer + 8, sizeof(identification));
   result = wait_until_ready();
   if (result == USB_OK) {
     result = scsi(capacity, 10, buffer, 8);
     result = result == CHECK_CONDITION ? USB_ERR_IO : result;
   }
+
+  /* Finish both transfers before starting the line. USB can yield while
+   * waiting, allowing the GUI or another process to log in the meantime. */
+  serial_print("[USB] Port ");
+  serial_print_dec((uint32_t)port + 1U);
+  serial_print(": ");
+  log_text(identification, 8);
+  serial_print(" ");
+  log_text(identification + 8, 16);
+  serial_print(", ");
   if (result == USB_OK && be32(buffer + 4) != USB_SECTOR_SIZE) {
     serial_print("sectors of ");
     serial_print_dec(be32(buffer + 4));
