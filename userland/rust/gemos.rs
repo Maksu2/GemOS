@@ -12,6 +12,10 @@ pub mod package;
 pub mod setup;
 pub mod window;
 
+pub mod theme {
+    include!(env!("GEMOS_UI_THEME"));
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Error(pub i32);
 

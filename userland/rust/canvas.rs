@@ -37,6 +37,7 @@ unsafe extern "C" {
     fn gemos_canvas_present(handle: i32, s: &RawSurface, rect: Rect) -> i32;
     fn gemos_draw_text(s: &RawSurface, at: Point, text: *const c_char, size: u32, color: u32) -> i32;
     fn gemos_draw_fill(s: &RawSurface, rect: Rect, color: u32);
+    fn gemos_draw_round(s: &RawSurface, rect: Rect, radius: i32, color: u32);
     fn gemos_draw_line(s: &RawSurface, a: Point, b: Point, thickness: i32, color: u32);
     fn gemos_draw_rect(s: &RawSurface, rect: Rect, thickness: i32, color: u32);
     fn gemos_draw_ellipse(s: &RawSurface, a: Point, b: Point, thickness: i32, color: u32);
@@ -72,6 +73,10 @@ impl<'a> Surface<'a> {
     }
 
     pub fn pixels_mut(&mut self) -> &mut [u32] { self.pixels }
+
+    pub fn round(&mut self, rect: Rect, radius: i32, color: u32) {
+        unsafe { gemos_draw_round(&self.raw(), rect, radius, color) }
+    }
 
     pub fn fill(&mut self, rect: Rect, color: u32) {
         unsafe { gemos_draw_fill(&self.raw(), rect, color) }

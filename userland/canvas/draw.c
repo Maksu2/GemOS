@@ -57,6 +57,26 @@ void gemos_draw_fill(const gemos_surface_t *s, gemos_canvas_rect_t rect, uint32_
   if (valid(s)) fill(s, rect, color & 0xffffffU);
 }
 
+void gemos_draw_round(const gemos_surface_t *s, gemos_canvas_rect_t rect,
+                       int32_t radius, uint32_t color) {
+  if (!valid(s) || rect.w <= 0 || rect.h <= 0 || radius < 0 || radius > 19) return;
+  if (radius > rect.w / 2) radius = rect.w / 2;
+  if (radius > rect.h / 2) radius = rect.h / 2;
+  color &= 0xffffffU;
+  for (int32_t y = 0, inset = radius; y < radius; ++y) {
+    int32_t dy = 2 * (radius - y) - 1;
+    while (inset > 0) {
+      int32_t dx = 2 * (radius - inset + 1) - 1;
+      if (dx * dx + dy * dy > 4 * radius * radius) break;
+      --inset;
+    }
+    int32_t width = rect.w - 2 * inset;
+    fill(s, (gemos_canvas_rect_t){rect.x + inset, rect.y + y, width, 1}, color);
+    fill(s, (gemos_canvas_rect_t){rect.x + inset, rect.y + rect.h - 1 - y, width, 1}, color);
+  }
+  fill(s, (gemos_canvas_rect_t){rect.x, rect.y + radius, rect.w, rect.h - 2 * radius}, color);
+}
+
 static bool point_in_range(gemos_point_t p) {
   return p.x >= -4096 && p.x <= 4096 && p.y >= -4096 && p.y <= 4096;
 }

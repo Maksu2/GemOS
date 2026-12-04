@@ -29,6 +29,7 @@ int console_present_canvas(uint32_t owner_pid, int handle,
                            const gemos_canvas_update_t *update);
 int console_present_window(uint32_t owner_pid, int handle,
                            const gemos_draw_command_t *commands, uint32_t count);
+int console_window_actions(uint32_t owner_pid, int handle, const gemos_window_menu_t *menu);
 int console_window_menu(uint32_t owner_pid, int handle, const gemos_window_menu_t *menu);
 
 #ifdef GEMOS_SELFTEST

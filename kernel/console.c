@@ -70,6 +70,7 @@ typedef struct {
   uint32_t dirty;
   gemos_draw_command_t *commands; /* command-list windows */
   uint32_t command_count;
+  gemos_window_menu_t *actions;
   uint32_t *pixels;
   uint32_t pixel_width, pixel_height;
   window_t *window;
@@ -298,6 +299,7 @@ static void console_release_session(console_session_t *session) {
     return;
   }
 
+  if (session->actions) kfree(session->actions);
   if (session->commands) {
     kfree(session->commands);
   }
@@ -899,6 +901,39 @@ int console_present_window(uint32_t owner_pid, int handle,
 static void console_menu_action(window_t *owner, uint32_t action) {
   console_push_event(owner->user_data,
                      (gemos_console_event_t){GEMOS_WINDOW_MENU_ACTION, action, 0, 0});
+}
+
+static bool console_action_labels_valid(const gemos_window_menu_t *menu) {
+  if (menu->count > GEMOS_MENU_LIMIT) return false;
+  for (uint32_t i = 0; i < menu->count; ++i) {
+    if (!menu->items[i].action || !menu->items[i].label[0] ||
+        menu->items[i].label[GEMOS_MENU_LABEL_BYTES - 1] != '\0') return false;
+  }
+  return true;
+}
+
+static void console_show_actions(window_t *owner, int x, int y) {
+  console_session_t *session = owner->user_data;
+  const gemos_window_menu_t *menu = session->actions;
+  menu_context_item_t items[GEMOS_MENU_LIMIT];
+  for (uint32_t i = 0; i < menu->count; ++i)
+    items[i] = (menu_context_item_t){menu->items[i].label, menu->items[i].action};
+  menu_show_context(owner, x, y, items, (int)menu->count, console_menu_action);
+}
+
+int console_window_actions(uint32_t owner_pid, int handle, const gemos_window_menu_t *menu) {
+  console_session_t *session = console_find_owned(owner_pid, handle);
+  if (!session || !session->window || !console_action_labels_valid(menu)) return GEMOS_ERR_INVAL;
+  if (menu->count && !session->actions) {
+    session->actions = kalloc(sizeof(*menu));
+    if (!session->actions) return GEMOS_ERR_NOMEM;
+  }
+  menu_close_for_window(session->window);
+  if (menu->count) *session->actions = *menu;
+  window_t *win = session->window;
+  win->show_actions = menu->count ? console_show_actions : NULL;
+  kernel_damage(win->x, win->y, win->width, WINDOW_TITLE_BAR_H + WINDOW_BORDER_W);
+  return GEMOS_OK;
 }
 
 int console_window_menu(uint32_t owner_pid, int handle, const gemos_window_menu_t *menu) {

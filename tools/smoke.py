@@ -139,6 +139,31 @@ FRAME_RGB = (0x8D, 0x89, 0x81)
 HEADER_RGB = (0xED, 0xEA, 0xE3)  # Files' column header (userland/explorer)
 ERROR_RGB = (0x95, 0x3F, 0x32)
 DOCK_HEIGHT = 32
+REDESIGN_UI = False
+CLIENT_TOP = 27
+WINDOW_OVERHEAD = 28
+START_BUTTON = None
+LEGACY_THEME = (DESKTOP_RGB, BAR_RGB, PAPER_RGB, INK_RGB, ACCENT_RGB, SELECTION_RGB,
+                FRAME_RGB, HEADER_RGB)
+
+def set_shell_layout(redesign):
+    global REDESIGN_UI, CLIENT_TOP, WINDOW_OVERHEAD, START_BUTTON, DOCK_HEIGHT
+    global DESKTOP_RGB, BAR_RGB, PAPER_RGB, INK_RGB, ACCENT_RGB, SELECTION_RGB, FRAME_RGB, HEADER_RGB
+    REDESIGN_UI = redesign
+    CLIENT_TOP = 35 if redesign else 27
+    WINDOW_OVERHEAD = CLIENT_TOP + 1
+    DOCK_HEIGHT = 44 if redesign else 32
+    START_BUTTON = (26, SCREEN_SIZE[1] // UI_SCALE - 22)
+    theme = ((0x24, 0x31, 0x3f), (0x16, 0x17, 0x1a), (0xfb, 0xfa, 0xf7),
+             (0x12, 0x12, 0x12), (0xb4, 0x44, 0x1a), (0xb4, 0x44, 0x1a),
+             (0x2f, 0x2d, 0x29), (0xfb, 0xfa, 0xf7)) if redesign else LEGACY_THEME
+    (DESKTOP_RGB, BAR_RGB, PAPER_RGB, INK_RGB, ACCENT_RGB, SELECTION_RGB,
+     FRAME_RGB, HEADER_RGB) = theme
+
+def start_position(x, y):
+    """Point relative to the bottom-anchored 420×444 Start panel."""
+    return x + 6, y + SCREEN_SIZE[1] // UI_SCALE - DOCK_HEIGHT - 452
+
 
 
 def set_resolution(width, height):
@@ -236,6 +261,10 @@ APPS = [
 ]
 
 
+HOSTED_LABELS = {"UTERM.ELF": "terminal", "UTEXTEDIT.ELF": "text editor",
+                 "ABOUT.ELF": "about", "HELLO.ELF": "hello"}
+
+
 class Window:
     """A window as the kernel logs it: "[WM] Placed x= y= w= h=" for every
     window, "[CONSOLE] Opened PID= handle= x= y= w= h=" for a hosted app
@@ -262,16 +291,16 @@ class Window:
     # bar and 20 px controls with a 2 px gap).
     def title_bar(self):
         """On the title bar, away from the title text and the buttons."""
-        return (self.x + self.w - 100, self.y + 3)
+        return (self.x + (105 if REDESIGN_UI else self.w - 100), self.y + 3)
 
     def close_button(self):
-        return (self.x + self.w - 15, self.y + 14)
+        return (self.x + self.w - (20 if REDESIGN_UI else 15), self.y + (17 if REDESIGN_UI else 14))
 
     def minimize_button(self):
-        return (self.x + self.w - 59, self.y + 14)
+        return (self.x + self.w - (100 if REDESIGN_UI else 59), self.y + (17 if REDESIGN_UI else 14))
 
     def maximize_button(self):
-        return (self.x + self.w - 37, self.y + 14)
+        return (self.x + self.w - (60 if REDESIGN_UI else 37), self.y + (17 if REDESIGN_UI else 14))
 
     # Edges and corners that resize the window: the 3 px of the frame along
     # each edge and 4 px outside it (kernel/gui/wm/wm.c)
@@ -289,13 +318,13 @@ class Window:
 
     def grid(self):
         """The console cells that fit the window (kernel/console.c)."""
-        return (self.w - 2 - 16) // 8, (self.h - 28 - 16) // 15
+        return (self.w - 2 - 16) // 8, (self.h - WINDOW_OVERHEAD - 16) // 15
 
     def focus_rule(self):
-        return (self.x + self.w - 100, self.y + 25)
+        return (self.x + self.w - (150 if REDESIGN_UI else 100), self.y + (3 if REDESIGN_UI else 25))
 
     def client(self):
-        return (self.x + 4, self.y + 28, self.x + self.w - 4,
+        return (self.x + 4, self.y + WINDOW_OVERHEAD, self.x + self.w - 4,
                 self.y + self.h - 4)
 
     def console_cell(self, row, col):
@@ -303,7 +332,7 @@ class Window:
         cells after 8 px of padding), clear of a glyph that sticks out of
         its neighbour and of the cursor line at the bottom."""
         x = self.x + 9 + 8 * col
-        y = self.y + 35 + 15 * row
+        y = self.y + CLIENT_TOP + 8 + 15 * row
         return (x + 2, y + 1, x + 6, y + 12)
 
     def inked_cells(self, image, row, cols):
@@ -316,8 +345,8 @@ class Window:
     def console_rows(self, first, last):
         """Rows of a hosted console (kernel/console.c: 8 px padding, 15 px
         lines), x0, y0, x1, y1 a pixel inside the cells."""
-        return (self.x + 4, self.y + 36 + 15 * first, self.x + 680,
-                self.y + 36 + 15 * (last + 1))
+        return (self.x + 4, self.y + CLIENT_TOP + 9 + 15 * first, self.x + 680,
+                self.y + CLIENT_TOP + 9 + 15 * (last + 1))
 
 
 # The mouse moved over the empty desktop (logical points between the
@@ -383,12 +412,13 @@ CD_DRIVE = "file=%s,if=ide,index=2,media=cdrom,format=raw"  # secondary master
 
 def explorer_list_y(window):
     # 27 px of window chrome, 32 px toolbar, 25 px column header.
-    return window.y + 27 + 32 + 25
+    return window.y + CLIENT_TOP + (44 if REDESIGN_UI else 32) + 25
 
 
 def explorer_entry(window, row):
     """Click inside a visible row of the Explorer."""
-    return (window.x + 65, explorer_list_y(window) + row * EXPLORER_ROW_HEIGHT + 12)
+    return (window.x + (180 if REDESIGN_UI else 65),
+            explorer_list_y(window) + row * (28 if REDESIGN_UI else EXPLORER_ROW_HEIGHT) + 12)
 
 
 EXPLORER_HOME = "/Home"
@@ -696,7 +726,7 @@ def sha256(path):
 
 def title_bar_problem(image, window):
     color = image.logical_rgb(window.focus_rule())
-    if color == ACCENT_RGB:
+    if color == ((0xeb, 0xe8, 0xe1) if REDESIGN_UI else ACCENT_RGB):
         return None
     return "active title rule is #%02x%02x%02x" % color
 
@@ -879,6 +909,8 @@ class Pointer:
         self.x, self.y = 0, 0
 
     def move_to(self, point):
+        point = tuple(max(0, min(p, extent // UI_SCALE - 1))
+                      for p, extent in zip(point, SCREEN_SIZE))
         dx, dy = point[0] - self.x, point[1] - self.y
         while dx or dy:
             sx = max(-self.STEP, min(self.STEP, dx))
@@ -1502,37 +1534,55 @@ class Smoke:
         start = time.monotonic()
         found = self.wait_for(
             lambda t: "[BOOT] Window Manager Active" in t, self.args.boot_timeout)
+        set_shell_layout(bool(found and re.search(r"\[WM\] Work area x=0 y=0 ", self.log_text())))
         return self.check(bool(found), "boot: [BOOT] Window Manager Active",
                           "%.1f s" % (time.monotonic() - start))
 
     def desktop(self):
-        # logical points: topbar, dock (bottom of the screen), wallpaper
         width, height = (v // UI_SCALE for v in SCREEN_SIZE)
-        topbar = (300, 5)
-        dock = (width - 60, height - 10)
+        bar_point = (width - 2, height - 10)
         wallpaper = (width - 25, height // 2)
         built_in = "[GFX] Built-in wallpaper prepared" in self.log_text()
         background = (wallpaper_sky(wallpaper[1] * UI_SCALE, SCREEN_SIZE[1])
-                      if built_in else DESKTOP_RGB)
+                      if built_in and not REDESIGN_UI else DESKTOP_RGB)
 
         def problem(image):
-            bar = image.logical_rgb(topbar)
-            wall = image.logical_rgb(wallpaper)
             if (image.width, image.height) != SCREEN_SIZE:
                 return "screen is %dx%d" % (image.width, image.height)
+            pane = image.logical_rgb((300, 5))
+            expected = background if REDESIGN_UI else BAR_RGB
+            if pane != expected:
+                return "top edge pixel is #%02x%02x%02x" % pane
+            bar = image.logical_rgb(bar_point)
             if bar != BAR_RGB:
-                return "topbar pixel is #%02x%02x%02x" % bar
-            if image.logical_rgb(dock) != BAR_RGB:
-                return "dock pixel is #%02x%02x%02x" % image.logical_rgb(dock)
+                return "bottom bar pixel is #%02x%02x%02x" % bar
+            wall = image.logical_rgb(wallpaper)
             if wall != background:
                 return "wallpaper pixel is #%02x%02x%02x" % wall
             return None
 
-        issue, seconds = self.watch_screen("desktop", problem,
-                                           DESKTOP_TIMEOUT)
-        return self.check(issue is None, "desktop: screendump shows topbar, "
-                          "wallpaper and dock",
+        issue, seconds = self.watch_screen("desktop", problem, DESKTOP_TIMEOUT)
+        return self.check(issue is None, "desktop: screendump shows wallpaper and taskbar",
                           issue or "desktop.png, %.1f s" % seconds)
+
+    def launch_menu(self, label, menu, item, press=False):
+        self.pointer.home()
+        if REDESIGN_UI:
+            self.pointer.move_to(START_BUTTON)
+            self.pointer.click()
+            for key in key_names(label):
+                self.monitor.cmd("sendkey %s 60" % key)
+                time.sleep(0.10)
+            self.monitor.cmd("sendkey ret")
+            return
+        self.pointer.move_to(menu)
+        self.pointer.click()
+        time.sleep(0.4)
+        self.pointer.move_to(item)
+        if press:
+            self.pointer.press()
+        else:
+            self.pointer.click()
 
     def frame_counts(self, wait=True):
         """Full, partial and cursor frames so far, from the last "[GFX]
@@ -1569,7 +1619,7 @@ class Smoke:
         y1 = (py + CURSOR_SIZE[1] + 2) * s
         stride = image.width * 3
         bad = []
-        for y in range(30 * s, (SCREEN_SIZE[1] // s - DOCK_HEIGHT - 2) * s):
+        for y in range((20 if REDESIGN_UI else 30) * s, (SCREEN_SIZE[1] // s - DOCK_HEIGHT - 2) * s):
             row = image.pixels[y * stride:(y + 1) * stride]
             original = before.pixels[y * stride:(y + 1) * stride]
             if y0 <= y < y1:
@@ -1587,7 +1637,9 @@ class Smoke:
         loop asks for a frame when it changes. No input is sent, and
         nothing else on the empty desktop asks for one."""
         width = SCREEN_SIZE[0] // UI_SCALE
-        area = (width - 82, 4, width - 20, 26)
+        height = SCREEN_SIZE[1] // UI_SCALE
+        area = ((width - 80, height - 36, width - 5, height - 18) if REDESIGN_UI
+                else (width - 82, 4, width - 20, 26))
         if time.monotonic() > self.clock_flip_at - 1.0:
             self.clock_flip_at += 60  # too late for this one: the next
         before = self.screendump("clock-before").logical_area(area)
@@ -1602,6 +1654,33 @@ class Smoke:
 
     def menu_hover_frames(self):
         """Hover over two items without replacing the whole frame."""
+        if REDESIGN_UI:
+            self.pointer.home()
+            self.pointer.move_to(START_BUTTON)
+            self.pointer.click()
+            checks = (start_position(29, 100), start_position(129, 100))
+            self.pointer.move_to(start_position(60, 110))
+            issue, _ = self.watch_screen(
+                "menu-first", lambda im: None if im.logical_rgb(checks[0]) == (0xdc, 0xd8, 0xcf)
+                else "first tile is not highlighted", self.args.app_timeout)
+            self.check(issue is None, "menu: first Start tile highlights", issue or "")
+            full0, partial0, _ = self.frame_counts()
+            self.pointer.move_to(start_position(160, 110))
+            issue, _ = self.watch_screen(
+                "menu-second", lambda im: None
+                if im.logical_rgb(checks[0]) == (0xf3, 0xf1, 0xec) and
+                im.logical_rgb(checks[1]) == (0xdc, 0xd8, 0xcf)
+                else "Start tile highlight did not move", self.args.app_timeout)
+            self.check(issue is None, "menu: highlight follows the mouse", issue or "")
+            full1, partial1, _ = self.frame_counts()
+            self.check(full1 == full0 and partial1 > partial0, "frames: Start hover is partial")
+            self.monitor.cmd("sendkey esc")
+            issue, _ = self.watch_screen(
+                "menu-closed", lambda im: None if im.logical_rgb(checks[0]) == DESKTOP_RGB
+                else "Start panel is still open", self.args.app_timeout)
+            self.check(issue is None, "menu: Esc closes Start", issue or "")
+            return
+
         samples = (menu_item(18, 0), menu_item(18, 1))
 
         def highlight_problem(image, item):
@@ -1653,12 +1732,7 @@ class Smoke:
         waits; then the close button closes the window."""
         placed_re = re.compile(r"\[WM\] Placed " + Window.GEOMETRY)
         before = len(placed_re.findall(self.log_text()))
-        self.pointer.home()
-        self.pointer.move_to(LOG_VIEWER_MENU[0])
-        self.pointer.click()
-        time.sleep(0.4)
-        self.pointer.move_to(LOG_VIEWER_MENU[1])
-        self.pointer.click()
+        self.launch_menu("log viewer", *LOG_VIEWER_MENU)
         placed = self.wait_for(lambda t: list(placed_re.finditer(t))[before:],
                                self.args.app_timeout)
         if not placed:
@@ -1693,15 +1767,18 @@ class Smoke:
         where it was, so both pictures have the cursor at the same place."""
         back = (self.pointer.x, self.pointer.y)
         full0, _, _ = self.frame_counts(wait=False)
-        self.pointer.move_to(MENU_GEMOS)
-        self.pointer.click()
-        time.sleep(0.4)
-        self.monitor.cmd("sendkey esc")
-        time.sleep(0.4)
-        self.pointer.move_to(back)
+        if REDESIGN_UI:
+            self.monitor.cmd("sendkey ctrl-alt-f12")
+        else:
+            self.pointer.move_to(MENU_GEMOS)
+            self.pointer.click()
+            time.sleep(0.4)
+            self.monitor.cmd("sendkey esc")
+            time.sleep(0.4)
+            self.pointer.move_to(back)
         full1, _, _ = self.frame_counts()
         if full1 <= full0:
-            raise SmokeError("frames: Esc in the GemOS menu drew no full frame")
+            raise SmokeError("frames: explicit compositor refresh drew no full frame")
         return self.screendump(name)
 
     def same_as_full_frame(self, partial, full):
@@ -1709,6 +1786,12 @@ class Smoke:
         (it may have shown a new minute meanwhile)."""
         width = SCREEN_SIZE[0] // UI_SCALE
         height = SCREEN_SIZE[1] // UI_SCALE
+        if REDESIGN_UI:
+            work = height - DOCK_HEIGHT
+            return (pixels_changed(partial.logical_area((0, 0, width, work)),
+                                   full.logical_area((0, 0, width, work))) +
+                    pixels_changed(partial.logical_area((0, work, width - 136, height)),
+                                   full.logical_area((0, work, width - 136, height))))
         return (pixels_changed(partial.logical_area((0, 0, width - 90, 28)),
                                full.logical_area((0, 0, width - 90, 28))) +
                 pixels_changed(partial.logical_area((0, 28, width, height)),
@@ -1722,12 +1805,7 @@ class Smoke:
         opened_re = re.compile(r"\[CONSOLE\] Opened PID=(\d+) handle=\d+ " +
                                Window.GEOMETRY)
         before = len(opened_re.findall(self.log_text()))
-        self.pointer.home()
-        self.pointer.move_to(menu)
-        self.pointer.click()
-        time.sleep(0.4)
-        self.pointer.move_to(item)
-        self.pointer.click()
+        self.launch_menu(HOSTED_LABELS[name], menu, item)
         opened = self.wait_for(lambda t: list(opened_re.finditer(t))[before:],
                                self.args.app_timeout)
         if not opened:
@@ -1772,12 +1850,7 @@ class Smoke:
 
     def run_app(self, name, menu, item, updates_itself):
         def press():
-            self.pointer.home()
-            self.pointer.move_to(menu)
-            self.pointer.click()
-            time.sleep(0.4)
-            self.pointer.move_to(item)
-            self.pointer.press()
+            self.launch_menu(HOSTED_LABELS[name], menu, item, press=True)
         return self.run_program(name, press, updates_itself)
 
     def run_program(self, name, press, updates_itself, shot=None):
@@ -1873,12 +1946,7 @@ class Smoke:
         opened_re = re.compile(r"\[CONSOLE\] Opened PID=(\d+) handle=\d+ " +
                                Window.GEOMETRY)
         before = len(opened_re.findall(self.log_text()))
-        self.pointer.home()
-        self.pointer.move_to(menu)
-        self.pointer.click()
-        time.sleep(0.4)
-        self.pointer.move_to(item)
-        self.pointer.click()
+        self.launch_menu(HOSTED_LABELS[name], menu, item)
         opened = self.wait_for(lambda t: list(opened_re.finditer(t))[before:],
                                self.args.app_timeout)
         if not opened:
@@ -1919,7 +1987,7 @@ class Smoke:
                    "windows: a second ABOUT.ELF window moves off the first "
                    "one's corner", "%s, then %s" % (first, second))
 
-        bottom = area.y + area.h - 27  # lowest top: the title bar stays
+        bottom = area.y + area.h - CLIENT_TOP  # lowest top: the title bar stays
         height = SCREEN_SIZE[1] // UI_SCALE
         dropped = self.drag_title_bar(second, (second.title_bar()[0],
                                                height - DOCK_HEIGHT // 2))
@@ -1927,10 +1995,10 @@ class Smoke:
                    "windows: dragged onto the dock, the title bar stays "
                    "above it", "dropped %s" % dropped)
         if dropped is not None:
-            # release over the topbar: it takes the click, but the drag ends
-            dropped = self.drag_title_bar(dropped, (dropped.title_bar()[0], 10))
+            # Move the title bar to the upper boundary of the work area.
+            dropped = self.drag_title_bar(dropped, (dropped.title_bar()[0], 0 if REDESIGN_UI else 10))
             self.check(dropped is not None and dropped.y == area.y,
-                       "windows: a drag released over the topbar ends there",
+                       "windows: a drag to the top of the work area ends there",
                        "dropped %s" % dropped)
 
         for pid in (second_pid, first_pid):  # the focused one closes first
@@ -2053,7 +2121,7 @@ class Smoke:
                                 (narrow.top_edge()[0], area.y - 20))
         self.check(tall is not None and tall.y == area.y and
                    tall.y + tall.h == bottom and tall.x == narrow.x,
-                   "resize: the top edge stops below the topbar", str(tall))
+                   "resize: the top edge stops at the work area", str(tall))
         if tall is None:
             raise SmokeError("resize: the top edge did not resize")
         self.pointer.move_to((area.x + area.w - 20, area.y + 20))
@@ -2186,7 +2254,7 @@ class Smoke:
         explorer = self.open_explorer()
         pid, terminal = self.open_hosted_app(*APPS[0][:3])
         width, height = (v // UI_SCALE for v in SCREEN_SIZE)
-        dock = (16, height - DOCK_HEIGHT // 2)  # Explorer was registered first
+        dock = (73 if REDESIGN_UI else 16, height - DOCK_HEIGHT // 2)
         outside = (width - 20, 48)
 
         def click(point):
@@ -2261,19 +2329,14 @@ class Smoke:
             raise SmokeError("Explorer did not list " + path)
 
     def explorer_up(self, window):
-        self.pointer.move_to((window.x + 27, window.y + 42))
+        self.pointer.move_to((window.x + (59 if REDESIGN_UI else 27), window.y + CLIENT_TOP + 15))
         self.pointer.click()
 
     def open_explorer(self, root=False):
         """Open File Explorer in Home. Use Up to reach programs at the root."""
         placed_re = re.compile(r"\[WM\] Placed " + Window.GEOMETRY)
         before = len(placed_re.findall(self.log_text()))
-        self.pointer.home()
-        self.pointer.move_to(EXPLORER_MENU[0])
-        self.pointer.click()
-        time.sleep(0.4)
-        self.pointer.move_to(EXPLORER_MENU[1])
-        self.pointer.click()
+        self.launch_menu("files", *EXPLORER_MENU)
         placed = self.wait_for(lambda t: list(placed_re.finditer(t))[before:],
                                self.args.app_timeout)
         if not placed:
@@ -2844,7 +2907,8 @@ class Smoke:
             raise SmokeError("right click did not open the system menu")
         menu = Window.parse(match)
         width, height = (size // UI_SCALE for size in SCREEN_SIZE)
-        area = Window(0, 28, width, height - 28 - DOCK_HEIGHT)
+        top = 0 if REDESIGN_UI else 28
+        area = Window(0, top, width, height - top - DOCK_HEIGHT)
         if not self.check(menu.inside(area) and menu.h == 2 + 24 * items,
                           "explorer: the system menu fits and offers the expected rows"):
             raise SmokeError("context menu geometry is wrong")
@@ -3217,12 +3281,7 @@ class Smoke:
         """Open Version Manager from the Apps menu; it reads the CD and the
         floppy at once. Returns its "[VERSIONS] Packages: ..." line."""
         since = len(self.log_text())
-        self.pointer.home()
-        self.pointer.move_to(VERSIONS_MENU[0])
-        self.pointer.click()
-        time.sleep(0.4)
-        self.pointer.move_to(VERSIONS_MENU[1])
-        self.pointer.click()
+        self.launch_menu("versions", *VERSIONS_MENU)
         line = self.wait_for(
             lambda t: re.search(r"\[VERSIONS\] Packages: [^\n]*", t[since:]),
             self.args.app_timeout)
@@ -3355,10 +3414,10 @@ class Smoke:
         it off. If it halts, the screen says it is safe to turn it off."""
         since = len(self.log_text())
         self.pointer.home()
-        self.pointer.move_to(MENU_GEMOS)
+        self.pointer.move_to(START_BUTTON if REDESIGN_UI else MENU_GEMOS)
         self.pointer.click()
         time.sleep(0.4)
-        self.pointer.move_to(menu_item(60, 1))  # GemOS -> Shutdown
+        self.pointer.move_to(start_position(364, 405) if REDESIGN_UI else menu_item(60, 1))
         start = time.monotonic()
         try:
             # the menu acts on the press; the button is never released

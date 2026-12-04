@@ -78,12 +78,16 @@ class PaintTest(smoke.Smoke):
         self.require(line, label)
 
     def click_client(self, window, x, y):
-        self.pointer.move_to((window.x + 1 + x, window.y + 27 + y))
+        self.pointer.move_to((window.x + 1 + x, window.y + smoke.CLIENT_TOP + y))
         self.pointer.click()
 
+    def view_origin(self, window):
+        x, y = (20, 61) if smoke.REDESIGN_UI else VIEW
+        return window.x + 1 + x, window.y + smoke.CLIENT_TOP + y
+
     def drag(self, window, a, b):
-        point = lambda p: (window.x + 1 + VIEW[0] + p[0],
-                           window.y + 27 + VIEW[1] + p[1])
+        x, y = self.view_origin(window)
+        point = lambda p: (x + p[0], y + p[1])
         self.pointer.move_to(point(a))
         self.pointer.press()
         self.pointer.move_to(point(b))
@@ -93,10 +97,12 @@ class PaintTest(smoke.Smoke):
         self.drag(window, a, a if b is None else b)
 
     def tool(self, window, index):
-        self.click_client(window, 25 + 95 * index, 53)
+        self.click_client(window, *(207 + 34 * index, 19) if smoke.REDESIGN_UI
+                          else (25 + 95 * index, 53))
 
     def color(self, window, index):
-        self.click_client(window, 20 + 22 * index, 87)
+        self.click_client(window, *(510 + 25 * index, 19) if smoke.REDESIGN_UI
+                          else (20 + 22 * index, 87))
 
     def wait_window(self, start, label):
         pattern = r"\[WINDOW\] Opened PID=\d+ handle=\d+ " + smoke.Window.GEOMETRY
@@ -109,12 +115,7 @@ class PaintTest(smoke.Smoke):
 
     def open_paint(self):
         start = len(self.log_text())
-        self.pointer.home()
-        self.pointer.move_to(PAINT_MENU[0])
-        self.pointer.click()
-        time.sleep(0.4)
-        self.pointer.move_to(PAINT_MENU[1])
-        self.pointer.click()
+        self.launch_menu("paint", *PAINT_MENU)
         self.wait_line("[PAINT] Ready", start)
         return self.wait_window(start, "Paint")
 
@@ -166,10 +167,14 @@ class PaintTest(smoke.Smoke):
         self.tool(paint, 4)
         self.color(paint, 7)
         self.stroke(paint, (120, 20), (160, 50))    # ellipse
-        self.click_client(paint, 310, 85)
+        self.click_client(paint, *(721, 19) if smoke.REDESIGN_UI else (310, 85))
         self.type_text("66aacc")
         self.monitor.cmd("sendkey ret")
-        self.click_client(paint, 504, 87)          # 3 px
+        if smoke.REDESIGN_UI:
+            self.click_client(paint, 449, 19)
+            self.click_client(paint, 449, 78)
+        else:
+            self.click_client(paint, 504, 87)      # 3 px
         self.tool(paint, 2)
         self.stroke(paint, (30, 70), (50, 70))
         self.tool(paint, 0)
@@ -179,21 +184,21 @@ class PaintTest(smoke.Smoke):
         self.wait_line("[PAINT] Undo", start)
         self.check_canvas_pixels(paint, "paint-drawn")
 
-        self.click_client(paint, 183, 19)           # Save
+        self.click_client(paint, 114 if smoke.REDESIGN_UI else 183, 19)           # Save
         self.confirm_path("paint-test.bmp", "[PAINT] Saved BMP")
         self.close(paint)
 
     @staticmethod
     def sample_pixels():
-        return {(10, 10): BLACK, (20, 10): WHITE, (29, 10): BLACK, (47, 27): RED,
-                (70, 30): BLACK, (80, 30): GREEN, (69, 30): WHITE,
+        black = (0x12, 0x12, 0x12) if smoke.REDESIGN_UI else BLACK
+        return {(10, 10): black, (20, 10): WHITE, (29, 10): black, (47, 27): RED,
+                (70, 30): black, (80, 30): GREEN, (69, 30): WHITE,
                 (140, 20): BLUE, (120, 35): BLUE, (140, 35): WHITE,
                 (40, 69): CUSTOM, (40, 71): CUSTOM, (40, 72): WHITE, (175, 65): WHITE}
 
     def check_canvas_pixels(self, window, shot):
         self.pointer.move_to(window.title_bar())
-        x0 = window.x + 1 + VIEW[0]
-        y0 = window.y + 27 + VIEW[1]
+        x0, y0 = self.view_origin(window)
 
         def problem(image):
             for (x, y), rgb in self.sample_pixels().items():
@@ -207,12 +212,15 @@ class PaintTest(smoke.Smoke):
 
     def round_trip_host_fixture(self):
         paint = self.open_paint()
-        self.click_client(paint, 100, 19)           # Open
+        self.click_client(paint, 73 if smoke.REDESIGN_UI else 100, 19)           # Open
         self.confirm_path("fixture.bmp", "[PAINT] Opened BMP")
-        self.click_client(paint, 263, 19)           # Save As
+        if smoke.REDESIGN_UI:
+            self.monitor.cmd("sendkey ctrl-shift-s")
+        else:
+            self.click_client(paint, 263, 19)       # Save As
         self.confirm_path("host-copy.bmp", "[PAINT] Saved BMP")
         self.click_client(paint, 30, 19)            # New
-        corner = (paint.x + 1 + VIEW[0], paint.y + 27 + VIEW[1])
+        corner = self.view_origin(paint)
         issue, _ = self.watch_screen(
             "paint-new", lambda image: None if image.logical_rgb(corner) == WHITE
             else "the host BMP is still visible", smoke.WINDOW_TIMEOUT)
@@ -230,7 +238,7 @@ class PaintTest(smoke.Smoke):
                                    self.args.app_timeout),
                      "Rust SDK receives pointer motion")
         self.wait_line("[CANVAS] Key down and up share the extended scan code", start)
-        x, y = window.x + 1, window.y + 27
+        x, y = window.x + 1, window.y + smoke.CLIENT_TOP
 
         def screen(image):
             if image.logical_rgb((x + 25, y + 26)) != (0xE0, 0x20, 0x30):
@@ -268,18 +276,20 @@ class PaintTest(smoke.Smoke):
             self.stop_qemu()
         saved = self.disk_tool("cat", disk, PAINTED)
         rows = read_bitmap(saved)
-        self.require((len(rows[0]), len(rows)) == (596, 322), "saved BMP has document dimensions")
+        width, height = (706, 358) if smoke.REDESIGN_UI else (596, 322)
+        black = (0x12, 0x12, 0x12) if smoke.REDESIGN_UI else BLACK
+        self.require((len(rows[0]), len(rows)) == (width, height), "saved BMP has document dimensions")
         self.require(all(rows[y][x] == rgb for (x, y), rgb in self.sample_pixels().items()),
                      "saved BMP matches all brush, eraser, shape, bucket and undo sample pixels")
-        expected = [[WHITE] * 596 for _ in range(322)]
+        expected = [[WHITE] * width for _ in range(height)]
         for x in range(10, 31):
             if x != 20:
-                expected[10][x] = BLACK
+                expected[10][x] = black
         for step in range(15):
             expected[20 + step][40 + step] = RED
         for y in range(20, 49):
             for x in range(70, 109):
-                expected[y][x] = BLACK if y in (20, 48) or x in (70, 108) else GREEN
+                expected[y][x] = black if y in (20, 48) or x in (70, 108) else GREEN
         for y in range(69, 72):
             expected[y][29:52] = [CUSTOM] * 23
         no_ellipse = all(rgb == expected[y][x] for y, row in enumerate(rows)

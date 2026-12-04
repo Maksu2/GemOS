@@ -663,6 +663,14 @@ void kernel_main(const boot_info_t *loader_info) {
           wm_handle_event(&ev);
         }
       } else if (ev.type == EVENT_KEY_PRESS) {
+        /* Compositor diagnostics: reproduce a complete repaint without
+         * changing focus, z-order or any app state (Ctrl+Alt+F12). */
+        if (ev.data.key.key_code == 0x58 &&
+            (ev.data.key.modifiers & (GEMOS_KEYMOD_CTRL | GEMOS_KEYMOD_ALT)) ==
+                (GEMOS_KEYMOD_CTRL | GEMOS_KEYMOD_ALT)) {
+          kernel_request_redraw();
+          continue;
+        }
         if (!shell_event(&ev) && !menu_handle_event(&ev) && !dock_handle_event(&ev))
           wm_handle_event(&ev);
       } else if (ev.type == EVENT_KEY_RELEASE) {

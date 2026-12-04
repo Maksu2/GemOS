@@ -54,12 +54,20 @@ fn click(editor: &mut Editor, faces: &[Face], x: i32, y: i32) -> bool {
         }
         return true;
     }
+    if editor.size_menu {
+        editor.size_menu = false;
+        if let Some(i) = (0..=view::POINT_SIZES.len()).find(|&i| contains(view::size_choice(i), x, y)) {
+            if let Some(&size) = view::POINT_SIZES.get(i) { editor.size(size); }
+            else { editor.size_prompt(); }
+        }
+        return true;
+    }
     if contains(view::NEW, x, y) { return editor.request(Action::New); }
     if contains(view::OPEN, x, y) { return editor.request(Action::Open); }
     if contains(view::SAVE, x, y) { editor.save_as(false); }
     else if contains(view::SAVE_AS, x, y) { editor.save_as(true); }
     else if contains(view::FONT, x, y) { editor.font_menu = true; }
-    else if contains(view::SIZE, x, y) { editor.size_prompt(); }
+    else if contains(view::SIZE, x, y) { editor.size_menu = true; }
     else if let Some((_, _, flag)) = view::STYLES.iter().find(|(r, _, _)| contains(*r, x, y)) {
         editor.toggle(*flag);
     } else if contains(view::PAGE, x, y) {
@@ -112,7 +120,7 @@ fn run(path: Option<PathName>) -> Result<()> {
                 editor.key(&faces, key, modifiers),
             Some(Event::LeftPress(point)) => click(&mut editor, &faces, point.x, point.y),
             Some(Event::Move(point)) if editor.prompt.is_none() && editor.confirmation.is_none()
-                                        && !editor.font_menu => {
+                                        && !editor.font_menu && !editor.size_menu => {
                 editor.hit(point.x, point.y, &faces, true);
                 true
             }

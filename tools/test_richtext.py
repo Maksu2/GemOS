@@ -83,7 +83,7 @@ class RichTextTest(PhotoTest):
             time.sleep(0.35 if 'alt_r' in name else 0.19)
 
     def click_client(self, window, x, y):
-        self.pointer.move_to((window.x + x + 1, window.y + y + 27))
+        self.pointer.move_to((window.x + x + 1, window.y + y + smoke.CLIENT_TOP))
         self.pointer.click()
         time.sleep(0.27)
 
@@ -101,7 +101,8 @@ class RichTextTest(PhotoTest):
         paper = (0xff, 0xfd, 0xf8)
         issue, _ = self.watch_screen('richtext-ready-' + pid,
                                      lambda im: None if im.logical_rgb((window.x + 20, window.y + 125))
-                                     == paper else 'document has not drawn', 12)
+                                     in (paper, (0xfb, 0xfa, 0xf7))
+                                     else 'document has not drawn', 12)
         self.require(issue is None, 'Rich Text painted the document canvas')
         return pid, window
 
@@ -127,7 +128,8 @@ class RichTextTest(PhotoTest):
         self.gemfs_row(files, '/Home', name)
 
     def region(self, window):
-        return (window.x + 32, window.y + 130, window.x + 660, window.y + 451)
+        y = window.y + smoke.CLIENT_TOP + 103
+        return (window.x + 32, y, window.x + 660, y + 321)
 
     def capture_page(self, window, name):
         self.pointer.move_to(window.title_bar())

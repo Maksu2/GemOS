@@ -64,6 +64,7 @@ enum {
   SYS_usb_directory_sized = 43,
   SYS_files_media = 44,
   SYS_open_path_as = 45,
+  SYS_window_actions = 46, /* gemos_window_menu_t, position supplied by WM */
 };
 
 /* timeout_ms for SYS_console_wait_event: no timeout */

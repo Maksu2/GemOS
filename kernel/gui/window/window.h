@@ -44,6 +44,7 @@ typedef struct window {
   struct app *app; // Forward declared implicitly or explicit
   const icon_t *icon; /* Optional override for a hosted window */
   void *user_data;
+  void (*show_actions)(struct window *owner, int x, int y);
 
   // Graphics Context
   gfx_context_t ctx;

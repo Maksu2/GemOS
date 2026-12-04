@@ -100,6 +100,7 @@ pub struct Editor {
     pub status: &'static str,
     pub modified: bool,
     pub font_menu: bool,
+    pub size_menu: bool,
     pub prompt: Option<Prompt>,
     pub confirmation: Option<Action>,
     dragging: bool,
@@ -111,7 +112,7 @@ impl Editor {
         Self {
             cells: Vec::new(), lines: Vec::new(), cursor: 0, anchor: 0,
             style: Style::default(), scroll: 0, path: None, status: "",
-            modified: false, font_menu: false, prompt: None, confirmation: None,
+            modified: false, font_menu: false, size_menu: false, prompt: None, confirmation: None,
             dragging: false, relayout: true,
         }
     }
@@ -188,6 +189,8 @@ impl Editor {
             self.relayout = true;
         }
     }
+
+    pub fn size(&mut self, size: u8) { self.apply(|style| style.size = size); }
 
     pub fn face(&mut self, face: u8) { self.apply(|style| style.face = face); }
 
@@ -304,6 +307,7 @@ impl Editor {
     /// Return false only when the caller may safely leave the application.
     pub fn request(&mut self, action: Action) -> bool {
         self.font_menu = false;
+        self.size_menu = false;
         if self.modified {
             self.confirmation = Some(action);
             true
@@ -367,8 +371,8 @@ impl Editor {
             }
             return true;
         }
-        if self.font_menu {
-            if key == Key::Escape { self.font_menu = false; }
+        if self.font_menu || self.size_menu {
+            if key == Key::Escape { self.font_menu = false; self.size_menu = false; }
             return true;
         }
         if control {

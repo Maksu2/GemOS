@@ -518,8 +518,12 @@ static void wm_resize_to(window_t *win, int mx, int my) {
  * Rendering
  * =========================================================================*/
 
+static bool wm_has_actions(const window_t *win) {
+  return win->show_actions || (win->app && win->app->menu);
+}
+
 static int wm_control_count(const window_t *win) {
-  return ((win->flags & WINDOW_FLAG_NO_RESIZE) ? 2 : 3) + (win->app && win->app->menu ? 1 : 0);
+  return ((win->flags & WINDOW_FLAG_NO_RESIZE) ? 2 : 3) + (wm_has_actions(win) ? 1 : 0);
 }
 
 static void wm_render_decorations(window_t *win) {
@@ -716,10 +720,11 @@ static void wm_handle_click(event_t *event) {
     wm_minimize_window(win);
     return;
   }
-  if (win->app && win->app->menu) {
+  if (wm_has_actions(win)) {
     rect_t more = wm_button(win, wm_control_count(win) - 1);
     if (rect_contains(&more, x, y)) {
-      shell_open_window_menu(win->app->menu, more.x, more.y + more.h);
+      if (win->show_actions) win->show_actions(win, more.x, more.y + more.h);
+      else shell_open_window_menu(win->app->menu, more.x, more.y + more.h);
       return;
     }
   }

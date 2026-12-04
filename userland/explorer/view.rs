@@ -1,27 +1,19 @@
 use gemos::fs::{DirectoryEntry, DirectoryPage};
 use gemos::window::{Frame, Icon, Rect, Window, text_width};
 use gemos::Result;
+use gemos::theme::{ACCENT, COMMAND_HEIGHT, ERROR, HOVER, INK, MUTED, PAPER, PAPER_SHADED, RULE,
+                   SELECTION_INK, STATUS_HEIGHT};
 
 use super::{Confirm, Explorer, Kind, NameAction, NamePrompt, PATH_BYTES};
 
-const TOOLBAR: i32 = 44;
+const TOOLBAR: i32 = COMMAND_HEIGHT as i32;
 const HEADER: i32 = 25;
 const ROW: i32 = 28;
-const FOOTER: i32 = 28;
+const FOOTER: i32 = STATUS_HEIGHT as i32;
 const SCROLLBAR: i32 = 14;
 const TYPE_WIDTH: i32 = 88;
 const SIZE_WIDTH: i32 = 62;
 pub(super) const FONT: u32 = 13;
-
-const PAPER: u32 = 0xfbfaf7;
-const PAPER_SHADED: u32 = 0xf1efea;
-const INK: u32 = 0x121212;
-const MUTED: u32 = 0x4a463f;
-const RULE: u32 = 0x8a857b;
-const HOVER: u32 = 0xdcd8cf;
-const ACCENT: u32 = 0xb4441a;
-const SELECTION_INK: u32 = 0xffffff;
-const ERROR: u32 = 0x953f32;
 
 pub(super) struct Layout {
     pub width: i32,

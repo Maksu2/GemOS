@@ -4,14 +4,14 @@
 #include <gemos/paths.h>
 #include <gemos/wallpaper_abi.h>
 #include "../common/malloc.h"
+#include "../canvas/ui.h"
 #include <string.h>
 
-/* Fit the footer into the 480-pixel logical work area at 1920x1080. */
 enum {
-  WIDTH = 620, HEIGHT = 450, VIEW_X = 12, VIEW_Y = 41, VIEW_W = 596, VIEW_H = 376,
-  FOOTER = 423, WALL_BUTTON_X = 482, WALL_BUTTON_W = 126,
+  WIDTH = 620, HEIGHT = 450, VIEW_X = 0, VIEW_Y = UI_COMMAND_HEIGHT, VIEW_W = WIDTH,
+  FOOTER = HEIGHT - UI_STATUS_HEIGHT, VIEW_H = FOOTER - VIEW_Y, WALL_BUTTON_X = 482, WALL_BUTTON_W = 126,
 };
-enum { PAPER = 0xf1efe8, RULE = 0xb8b1a5, INK = 0x191a1b, ACCENT = 0xa9452d };
+enum { PAPER = UI_CHROME, RULE = UI_RULE, INK = UI_INK, ACCENT = UI_ACCENT };
 enum { OPEN, PREVIOUS, NEXT, FIT, SMALLER, LARGER, ROTATE };
 static const char *const labels[] = {"Open", "Previous", "Next", "Fit", "Zoom -", "Zoom +", "Rotate"};
 
@@ -39,22 +39,21 @@ static void text(int32_t x, int32_t y, int32_t room, const char *label, uint32_t
 }
 
 static gemos_canvas_rect_t button(unsigned index) {
-  return (gemos_canvas_rect_t){12 + 85 * (int32_t)index, 7, 80, 25};
+  return (gemos_canvas_rect_t){8 + 79 * (int32_t)index, 3, 73, UI_GHOST_HEIGHT};
 }
 
 static void chrome(void) {
-  gemos_canvas_rect_t top = {0, 0, WIDTH, VIEW_Y - 1};
+  gemos_canvas_rect_t top = {0, 0, WIDTH, VIEW_Y};
   gemos_canvas_rect_t footer = {0, FOOTER, WIDTH, HEIGHT - FOOTER};
   gemos_draw_fill(&viewer.screen, top, PAPER);
   gemos_draw_fill(&viewer.screen, footer, PAPER);
   for (unsigned i = 0; i < sizeof(labels) / sizeof(*labels); ++i) {
     gemos_canvas_rect_t box = button(i);
-    gemos_draw_rect(&viewer.screen, box, 1, RULE);
-    text(box.x + 9, box.y + 4, box.w - 16, labels[i], INK);
+    text(box.x + 9, box.y + 7, box.w - 16, labels[i], INK);
   }
   if (viewer.prompt) {
     text(12, FOOTER + 4, 90, "Open path", ACCENT);
-    gemos_draw_rect(&viewer.screen, (gemos_canvas_rect_t){96, FOOTER + 1, 372, 23}, 1, RULE);
+    canvas_ui_field(&viewer.screen, (gemos_canvas_rect_t){96, FOOTER + 1, 372, 23}, RULE);
     const char *tail = viewer.input;
     size_t cells = gemos_utf8_count(tail, viewer.typed);
     while (cells > 55) {
@@ -74,7 +73,6 @@ static void chrome(void) {
     }
     if (viewer.image.pixels) {
       gemos_canvas_rect_t box = {WALL_BUTTON_X, FOOTER + 1, WALL_BUTTON_W, 25};
-      gemos_draw_rect(&viewer.screen, box, 1, RULE);
       text(box.x + 9, box.y + 4, box.w - 16, "Set wallpaper", INK);
     }
   }
@@ -84,7 +82,7 @@ static void chrome(void) {
 
 static void draw_photo(void) {
   gemos_canvas_rect_t area = {VIEW_X, VIEW_Y, VIEW_W, VIEW_H};
-  gemos_draw_fill(&viewer.screen, area, 0x262829);
+  gemos_draw_fill(&viewer.screen, area, UI_DESKTOP);
   const gemos_surface_t *image = &viewer.image;
   if (image->pixels) {
     int32_t w = image->width, h = image->height;

@@ -36,6 +36,8 @@ int32_t gemos_canvas_present(int32_t handle, const gemos_surface_t *s,
 int32_t gemos_draw_text(const gemos_surface_t *s, gemos_point_t at,
                         const char *text, uint32_t size, uint32_t color);
 void gemos_draw_fill(const gemos_surface_t *s, gemos_canvas_rect_t rect, uint32_t color);
+void gemos_draw_round(const gemos_surface_t *s, gemos_canvas_rect_t rect,
+                       int32_t radius, uint32_t color);
 /* Line and ellipse endpoints, and the rectangle's dimensions, are in pixels.
  * Drawing clips to the surface. Stroke thickness is 1 to 32 pixels. */
 void gemos_draw_line(const gemos_surface_t *s, gemos_point_t a, gemos_point_t b,

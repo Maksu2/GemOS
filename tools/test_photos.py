@@ -141,8 +141,9 @@ class PhotoTest(UsbTest, PaintTest):
     def photo_pixels(self, viewer, pixels, shot, tolerance=0):
         self.pointer.move_to(viewer.title_bar())
         h, w = len(pixels), len(pixels[0])
-        left = viewer.x + 1 + 12 + (596 - w) // 2
-        top = viewer.y + 27 + 41 + (376 - h) // 2
+        x, y, width, height = (0, 44, 620, 378) if smoke.REDESIGN_UI else (12, 41, 596, 376)
+        left = viewer.x + 1 + x + (width - w) // 2
+        top = viewer.y + smoke.CLIENT_TOP + y + (height - h) // 2
 
         def problem(image):
             for y, row in enumerate(pixels):
@@ -178,7 +179,7 @@ class PhotoTest(UsbTest, PaintTest):
 
     def paint_export(self, source, target, save_as):
         paint = self.open_paint()
-        self.click_client(paint, 100, 19)
+        self.click_client(paint, 73 if smoke.REDESIGN_UI else 100, 19)
         self.confirm_path(PATH + source, "[PAINT] Opened image")
         if save_as:
             # Confirming the imported PNG's path opens a replacement
@@ -186,7 +187,10 @@ class PhotoTest(UsbTest, PaintTest):
             self.key("ctrl-s")
             self.key("ret")
             self.key("esc")
-            self.click_client(paint, 263, 19)
+            if smoke.REDESIGN_UI:
+                self.key("ctrl-shift-s")
+            else:
+                self.click_client(paint, 263, 19)
         else:
             self.key("ctrl-s")
         self.confirm_path(target, "[PAINT] Saved PNG")
@@ -225,7 +229,7 @@ class PhotoTest(UsbTest, PaintTest):
             start = time.monotonic()
             viewer = self.open_photo(files, "Huge.jpg")
             print(f"Photos: 12 MP JPEG reached the window in {time.monotonic() - start:.3f} s (QEMU)", flush=True)
-            origin = (viewer.x + 1 + 12 + 298, viewer.y + 27 + 41 + 188)
+            origin = (viewer.x + 311, viewer.y + smoke.CLIENT_TOP + (233 if smoke.REDESIGN_UI else 229))
             issue, _ = self.watch_screen("jpeg-reduced", lambda i:
                 None if i.logical_rgb(origin) == (128,128,128) else "wrong reduced JPEG pixel",
                 smoke.WINDOW_TIMEOUT)

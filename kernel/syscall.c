@@ -562,12 +562,14 @@ static int syscall_window_present(int handle, const void *commands, uint32_t cou
   return console_present_window(scheduler_get_current_pid(), handle, window_commands, count);
 }
 
-static int syscall_window_menu(int handle, const void *request) {
+static int syscall_window_menu(int handle, const void *request, bool actions) {
   gemos_window_menu_t menu;
   if (!copy_from_user(&menu, request, sizeof(menu))) {
     return GEMOS_ERR_FAULT;
   }
-  return console_window_menu(scheduler_get_current_pid(), handle, &menu);
+  uint32_t owner = scheduler_get_current_pid();
+  return actions ? console_window_actions(owner, handle, &menu) :
+                   console_window_menu(owner, handle, &menu);
 }
 
 static int syscall_text_width(const char *text_ptr, uint32_t size) {
@@ -936,7 +938,9 @@ void syscall_interrupt_handler(registers_t *regs) {
     regs->eax = syscall_window_present((int)regs->ebx, (const void *)regs->ecx, regs->edx);
     break;
   case SYS_window_menu:
-    regs->eax = syscall_window_menu((int)regs->ebx, (const void *)regs->ecx);
+  case SYS_window_actions:
+    regs->eax = syscall_window_menu((int)regs->ebx, (const void *)regs->ecx,
+                                    regs->eax == SYS_window_actions);
     break;
   case SYS_text_width:
     regs->eax = syscall_text_width((const char *)regs->ebx, regs->ecx);

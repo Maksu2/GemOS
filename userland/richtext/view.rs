@@ -10,27 +10,26 @@ use crate::{
 
 pub const W: i32 = 698;
 pub const H: i32 = 472;
-const BG: u32 = 0xf1efe8;
-const PANEL: u32 = 0xe7e4dc;
-const RULE: u32 = 0xc8c2b6;
-const INK: u32 = 0x191a1b;
-const MUTED: u32 = 0x595750;
-const ACCENT: u32 = 0xa65237;
-const PAPER: u32 = 0xfffdf8;
-const SELECT: u32 = 0xebd9ca;
+use gemos::theme::{ACCENT, CHROME, COMMAND_HEIGHT, FRAME, GHOST_HEIGHT, GHOST_RADIUS,
+                   HOVER, INK, MUTED, PAPER, PANEL, PILL_RADIUS, RULE, SELECTION_INK,
+                   STATUS_HEIGHT};
+
+const BG: u32 = PAPER;
+const SELECT: u32 = ACCENT;
 
 const fn rect(x: i32, y: i32, w: i32, h: i32) -> Rect { Rect { x, y, w, h } }
 
-pub const NEW: Rect = rect(14, 10, 52, 30);
-pub const OPEN: Rect = rect(72, 10, 58, 30);
-pub const SAVE: Rect = rect(136, 10, 56, 30);
-pub const SAVE_AS: Rect = rect(198, 10, 74, 30);
-pub const FONT: Rect = rect(282, 10, 148, 30);
-pub const SIZE: Rect = rect(438, 10, 62, 30);
+pub const NEW: Rect = rect(8, 3, 48, GHOST_HEIGHT as i32);
+pub const OPEN: Rect = rect(56, 3, 51, GHOST_HEIGHT as i32);
+pub const SAVE: Rect = rect(107, 3, 50, GHOST_HEIGHT as i32);
+pub const SAVE_AS: Rect = rect(157, 3, 65, GHOST_HEIGHT as i32);
+pub const FONT: Rect = rect(235, 3, 148, GHOST_HEIGHT as i32);
+pub const SIZE: Rect = rect(391, 3, 76, GHOST_HEIGHT as i32);
 pub const STYLES: [(Rect, &str, u8); 4] = [
-    (rect(514, 10, 33, 30), "B", BOLD), (rect(552, 10, 33, 30), "I", ITALIC),
-    (rect(590, 10, 33, 30), "U", UNDERLINE), (rect(628, 10, 33, 30), "S", STRIKE),
+    (rect(481, 5, 30, 28), "B", BOLD), (rect(513, 5, 30, 28), "I", ITALIC),
+    (rect(545, 5, 30, 28), "U", UNDERLINE), (rect(577, 5, 30, 28), "S", STRIKE),
 ];
+pub const POINT_SIZES: [u8; 8] = [8, 10, 12, 14, 16, 20, 24, 36];
 pub const PAGE: Rect = rect(PAGE_X, PAGE_Y, PAGE_W, PAGE_H);
 pub const UP: Rect = rect(667, 104, 17, 22);
 pub const DOWN: Rect = rect(667, 402, 17, 22);
@@ -41,7 +40,8 @@ pub fn contains(r: Rect, x: i32, y: i32) -> bool {
     r.x <= x && x < r.x + r.w && r.y <= y && y < r.y + r.h
 }
 
-pub fn font_choice(i: usize) -> Rect { rect(282, 42 + 25 * i as i32, 148, 25) }
+pub fn font_choice(i: usize) -> Rect { rect(FONT.x + 4, 43 + 27 * i as i32, FONT.w - 8, 27) }
+pub fn size_choice(i: usize) -> Rect { rect(SIZE.x + 4, 43 + 27 * i as i32, SIZE.w - 8, 27) }
 
 fn text(s: &mut Surface<'_>, x: i32, y: i32, size: u32, color: u32, value: &str) {
     let mut bytes = [0u8; 128];
@@ -54,10 +54,15 @@ fn text(s: &mut Surface<'_>, x: i32, y: i32, size: u32, color: u32, value: &str)
 }
 
 fn button(s: &mut Surface<'_>, r: Rect, title: &str, active: bool) {
-    s.fill(r, if active { ACCENT } else { RULE });
-    s.fill(rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2),
-           if active { SELECT } else { BG });
-    text(s, r.x + 8, r.y + 6, 14, INK, title);
+    if active { s.round(r, GHOST_RADIUS as i32, ACCENT); }
+    text(s, r.x + 8, r.y + 5, 14, if active { SELECTION_INK } else { INK }, title);
+}
+
+fn dropdown(s: &mut Surface<'_>, r: Rect, title: &str) {
+    s.round(r, GHOST_RADIUS as i32, RULE);
+    s.round(rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2), GHOST_RADIUS as i32 - 1, PAPER);
+    button(s, r, title, false);
+    text(s, r.x + r.w - 17, r.y + 6, 13, MUTED, "⌄");
 }
 
 fn bounded(s: &mut Surface<'_>, clip: Rect, area: Rect, color: u32) {
@@ -84,24 +89,25 @@ fn document(s: &mut Surface<'_>, editor: &Editor, faces: &[Face], cache: &mut Ca
             bounded(s, PAGE, rect(PAGE_X + x, y, width, line.height), SELECT);
         }
         let mut x = 0;
-        for &cell in &editor.cells[line.start..line.end] {
+        for (i, &cell) in editor.cells[line.start..line.end].iter().enumerate() {
+            let ink = if selection.contains(&(line.start + i)) { SELECTION_INK } else { INK };
             let width = advance(faces, cell, x);
             if !matches!(cell.ch, ' ' | '\t') {
                 let mask = cache.get(&faces[cell.style.face as usize], cell.ch, cell.style);
-                mask.paint(s.pixels_mut(), W, PAGE, PAGE_X + x, baseline, INK);
+                mask.paint(s.pixels_mut(), W, PAGE, PAGE_X + x, baseline, ink);
             }
             let size = i32::from(cell.style.size);
             let stroke = (size / 27).max(1);
             if cell.style.flags & UNDERLINE != 0 {
-                bounded(s, PAGE, rect(PAGE_X + x, baseline + 2, width, stroke), INK);
+                bounded(s, PAGE, rect(PAGE_X + x, baseline + 2, width, stroke), ink);
             }
             if cell.style.flags & STRIKE != 0 {
-                bounded(s, PAGE, rect(PAGE_X + x, baseline - size / 3, width, stroke), INK);
+                bounded(s, PAGE, rect(PAGE_X + x, baseline - size / 3, width, stroke), ink);
             }
             x += width;
         }
     }
-    if editor.prompt.is_none() && editor.confirmation.is_none() && !editor.font_menu {
+    if editor.prompt.is_none() && editor.confirmation.is_none() && !editor.font_menu && !editor.size_menu {
         let line = &editor.lines[editor.line_index()];
         let x = PAGE_X + line.x_at(faces, &editor.cells, editor.cursor);
         bounded(s, PAGE, rect(x, PAGE_Y + line.top - editor.scroll + 2,
@@ -120,8 +126,8 @@ fn document(s: &mut Surface<'_>, editor: &Editor, faces: &[Face], cache: &mut Ca
 }
 
 fn dialog(s: &mut Surface<'_>, editor: &Editor) {
-    s.fill(rect(123, 135, 452, 128), RULE);
-    s.fill(rect(124, 136, 450, 126), BG);
+    s.round(rect(123, 135, 452, 128), 10, FRAME);
+    s.round(rect(124, 136, 450, 126), 9, PANEL);
     if editor.confirmation.is_some() {
         text(s, 138, 148, 19, INK, "Discard unsaved changes?");
         text(s, 138, 181, 14, MUTED, "Cancel to return to the document and save it.");
@@ -142,7 +148,7 @@ fn dialog(s: &mut Surface<'_>, editor: &Editor) {
         display.push('|');
         display.extend(prompt.text[prompt.cursor..].chars()
                        .take(48usize.saturating_sub(before.chars().count())));
-        text(s, 145, 185, 14, INK, &display);
+        text(s, 145, 185, 14, if prompt.select_all { SELECTION_INK } else { INK }, &display);
         button(s, APPLY, if prompt.replace { "Replace" } else { "OK" }, true);
     }
     button(s, CANCEL, "Cancel", false);
@@ -150,17 +156,19 @@ fn dialog(s: &mut Surface<'_>, editor: &Editor) {
 
 pub fn draw(s: &mut Surface<'_>, editor: &Editor, faces: &[Face], cache: &mut Cache) {
     s.fill(rect(0, 0, W, H), BG);
-    s.fill(rect(0, 0, W, 48), PANEL);
-    s.fill(rect(0, 47, W, 1), RULE);
+    s.fill(rect(0, 0, W, COMMAND_HEIGHT as i32), CHROME);
+    s.fill(rect(0, H - STATUS_HEIGHT as i32, W, STATUS_HEIGHT as i32), CHROME);
+    s.fill(rect(227, 8, 1, 22), RULE);
+    s.fill(rect(472, 8, 1, 22), RULE);
+    s.round(rect(479, 3, 130, 32), PILL_RADIUS as i32, HOVER);
     button(s, NEW, "New", false);
     button(s, OPEN, "Open", false);
     button(s, SAVE, "Save", false);
     button(s, SAVE_AS, "Save as", false);
-    button(s, FONT, NAMES[editor.style.face as usize], editor.font_menu);
-    text(s, FONT.x + FONT.w - 14, FONT.y + 7, 12, MUTED, "v");
+    dropdown(s, FONT, NAMES[editor.style.face as usize]);
     let mut label = String::new();
     let _ = write!(label, "{} pt", editor.style.size);
-    button(s, SIZE, &label, false);
+    dropdown(s, SIZE, &label);
     for (r, label, flag) in STYLES {
         button(s, r, label, editor.style.flags & flag != 0);
     }
@@ -179,9 +187,23 @@ pub fn draw(s: &mut Surface<'_>, editor: &Editor, faces: &[Face], cache: &mut Ca
         editor.status
     };
     text(s, 15, 445, 14, if editor.status.is_empty() { MUTED } else { INK }, status);
-    if editor.font_menu {
-        for (i, &name) in NAMES.iter().enumerate() {
-            button(s, font_choice(i), name, i == editor.style.face as usize);
+    if editor.font_menu || editor.size_menu {
+        let (control, items) = if editor.font_menu { (FONT, NAMES.len()) }
+                               else { (SIZE, POINT_SIZES.len() + 1) };
+        let height = 8 + 27 * items as i32;
+        s.round(rect(control.x, 39, control.w, height), 10, FRAME);
+        s.round(rect(control.x + 1, 40, control.w - 2, height - 2), 9, PANEL);
+        if editor.font_menu {
+            for (i, &name) in NAMES.iter().enumerate() {
+                button(s, font_choice(i), name, i == editor.style.face as usize);
+            }
+        } else {
+            for (i, &size) in POINT_SIZES.iter().enumerate() {
+                label.clear();
+                let _ = write!(label, "{} pt", size);
+                button(s, size_choice(i), &label, editor.style.size == size);
+            }
+            button(s, size_choice(POINT_SIZES.len()), "Custom", false);
         }
     }
     if editor.prompt.is_some() || editor.confirmation.is_some() { dialog(s, editor); }

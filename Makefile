@@ -317,11 +317,15 @@ $(BUILD_DIR)/paint.elf: $(USER_CRT0_OBJ) $(PAINT_OBJS) $(CANVAS_OBJS) $(IMAGE_OB
 $(BUILD_DIR)/photos.elf: $(USER_CRT0_OBJ) $(PHOTOS_OBJS) $(CANVAS_OBJS) $(IMAGE_OBJS) $(USER_MALLOC_OBJ) $(call obj,lib/string.c) $(USER_LDSCRIPT)
 	$(link-user)
 
+$(RUST_BUILD_DIR)/theme.rs: kernel/ui/theme.h Makefile
+	@mkdir -p $(@D)
+	awk '$$1 == "#define" && $$2 ~ /^UI_/ && NF == 3 { sub(/^UI_/, "", $$2); sub(/^UI_/, "", $$3); print "pub const " $$2 ": u32 = " $$3 ";" }' $< > $@
+
 $(RUST_SDK): $(RUST_DIR)/gemos.rs $(RUST_DIR)/window.rs $(RUST_DIR)/fs.rs $(RUST_DIR)/canvas.rs \
              $(RUST_DIR)/package.rs $(RUST_DIR)/setup.rs $(RUST_DIR)/memory.rs \
-             Makefile
+             $(RUST_BUILD_DIR)/theme.rs Makefile
 	@mkdir -p $(@D)
-	$(RUSTC) $(GEMOS_RUSTFLAGS) --crate-name gemos --crate-type rlib $< -o $@
+	GEMOS_UI_THEME=$(abspath $(RUST_BUILD_DIR)/theme.rs) $(RUSTC) $(GEMOS_RUSTFLAGS) --crate-name gemos --crate-type rlib $< -o $@
 
 $(RUST_DEMO_LIB): $(RUST_DIR)/demo.rs $(RUST_SDK) Makefile
 	$(RUSTC) $(GEMOS_RUSTFLAGS) --crate-type staticlib --extern gemos=$(RUST_SDK) $< -o $@

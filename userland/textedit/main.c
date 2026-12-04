@@ -2,6 +2,7 @@
 #include "textedit_render.h"
 #include "textedit_state.h"
 #include "textedit_theme.h"
+#include <gemos/window_abi.h>
 
 static gemos_hosted_app_t textedit_app;
 static utextedit_state_t textedit_state;
@@ -22,6 +23,11 @@ int main(int argc, char **argv) {
     return 1;
   }
 
+  static const gemos_window_menu_t commands = {
+      .count = 6, .items = {{'n', "New"}, {'o', "Open"}, {'s', "Save"},
+                           {'a', "Save as"}, {'f', "Find"}, {'q', "Close"}},
+  };
+  (void)gemos_syscall2(SYS_window_actions, textedit_app.console_handle, (uintptr_t)&commands);
   utextedit_state_init(&textedit_state);
   if (argc > 1) {
     utextedit_state_open_start_file(&textedit_state, argv[1]);
@@ -45,6 +51,12 @@ int main(int argc, char **argv) {
     poll_result =
         gemos_hosted_app_wait_event(&textedit_app, GEMOS_WAIT_FOREVER);
     while (poll_result == 1) {
+      if (textedit_app.event.type == GEMOS_WINDOW_MENU_ACTION) {
+        uint32_t action = textedit_app.event.key_code;
+        textedit_app.event = (gemos_console_event_t){
+            GEMOS_CONSOLE_EVENT_KEY, 0, action == 'a' ? 's' : action,
+            GEMOS_KEYMOD_CTRL | (action == 'a' ? GEMOS_KEYMOD_SHIFT : 0)};
+      }
       utextedit_state_handle_event(&textedit_state, &textedit_app.event);
       poll_result = gemos_hosted_app_poll_event(&textedit_app);
     }
