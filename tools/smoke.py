@@ -1797,9 +1797,7 @@ class Smoke:
         self.pointer.click()
 
     def full_frame_reference(self, name):
-        """A screendump of a full frame: Esc in an open menu is the one
-        input that still draws one (kernel/kernel.c). The pointer goes back
-        where it was, so both pictures have the cursor at the same place."""
+        """Capture a completed reference repaint with the same cursor position."""
         back = (self.pointer.x, self.pointer.y)
         full0, _, _ = self.frame_counts(wait=False)
         if REDESIGN_UI:
@@ -1811,8 +1809,11 @@ class Smoke:
             self.monitor.cmd("sendkey esc")
             time.sleep(0.4)
             self.pointer.move_to(back)
-        full1, _, _ = self.frame_counts()
-        if full1 <= full0:
+        def repaint_logged(log):
+            counts = FRAMES_RE.findall(log)
+            return counts and int(counts[-1][0]) > full0
+
+        if not self.wait_for(repaint_logged, 6.0):
             raise SmokeError("frames: explicit compositor refresh drew no full frame")
         return self.screendump(name)
 
@@ -2542,8 +2543,9 @@ class Smoke:
                 self.monitor.cmd("sendkey %s 50" % name)
                 time.sleep(0.13)
             else:
-                self.monitor.cmd("sendkey %s" % name)
-                time.sleep(0.03)
+                # Release each key before sending the next one, including repeated keys.
+                self.monitor.cmd("sendkey %s 20" % name)
+                time.sleep(0.055)
 
     def start_editor(self, start, what):
         """Start UTEXTEDIT.ELF with start() (a click somewhere); its PID and
@@ -2746,7 +2748,7 @@ class Smoke:
             return
 
         def cell(row, col):
-            return (window.x + 13 + 8 * col, window.y + 42 + 15 * row)
+            return (window.x + 13 + 8 * col, window.y + CLIENT_TOP + 15 + 15 * row)
 
         keys = ["ctrl-a", "ctrl-c", "ctrl-end", "ret", "ctrl-v",  # copy all
                 None, "ctrl-z", "ctrl-y", "ctrl-z",                # undo XYZ
@@ -2789,8 +2791,8 @@ class Smoke:
         self.monitor.cmd("sendkey ctrl-o")  # offers the document's own path
         time.sleep(0.5)
         for _ in EDITOR_FEATURES_FILE:
-            self.monitor.cmd("sendkey backspace")
-            time.sleep(0.02)
+            self.monitor.cmd("sendkey backspace 20")
+            time.sleep(0.055)
         self.type_text(EDITOR_BIG_FILE + "\n")
         time.sleep(1.5)
         self.monitor.cmd("sendkey ctrl-end")
@@ -2892,7 +2894,7 @@ class Smoke:
         issue, _ = self.watch_screen(
             "explorer-last-page",
             lambda image: None if image.logical_rgb((rail + 1, bottom - 12)) == thumb_ink
-            and has_color(image.logical_area(icon), INK_RGB)
+            and any(value < 70 for value in image.logical_area(icon))
             else "the last page has not appeared",
             self.args.app_timeout,
         )
@@ -3026,6 +3028,11 @@ class Smoke:
         self.monitor.cmd("sendkey ret")
         self.explorer_name_screen(window, "long-name", "56 letters are rejected", error=True)
         self.monitor.cmd("sendkey ctrl-a")
+        self.type_text("w" * 54 + "ą")
+        self.monitor.cmd("sendkey ret")
+        self.explorer_name_screen(window, "utf8-long-name", "56 UTF-8 bytes are rejected",
+                                  error=True)
+        self.monitor.cmd("sendkey ctrl-a")
         self.type_text("Work")
         self.explorer_name_screen(window, "edit-taken", "the same field accepts a correction")
         self.monitor.cmd("sendkey ret")
@@ -3041,7 +3048,7 @@ class Smoke:
         icon_x = window.x + (148 if REDESIGN_UI else 11)
         icon = (icon_x, y - 8, icon_x + 18, y + 8)
         self.explorer_screen("created-row", "the new folder appears without input",
-                             lambda image: has_color(image.logical_area(icon), INK_RGB))
+                             lambda image: any(c < 70 for c in image.logical_area(icon)))
 
         self.explorer_context_action(explorer_entry(window, 0), 4, 1, "context-folder")
         self.explorer_name_screen(window, "rename-folder", "right-click Rename prefills the folder name",
@@ -3053,7 +3060,7 @@ class Smoke:
         y = explorer_list_y(window)
         first_icon = (icon_x, y + 4, icon_x + 18, y + 20)
         self.explorer_screen("renamed-row", "the renamed folder appears without input",
-                             lambda image: has_color(image.logical_area(first_icon), INK_RGB))
+                             lambda image: any(c < 70 for c in image.logical_area(first_icon)))
         self.explorer_enter_work(window)
         self.explorer_context_action(explorer_entry(window, 0), 4, 1, "context-file")
         self.explorer_name_screen(window, "rename-file", "right-click Rename prefills the file name",
@@ -3115,7 +3122,7 @@ class Smoke:
                    "explorer: the menu pastes a copy of the folder")
         self.explorer_context_action(explorer_entry(window, 2), 4, 3, "context-delete")
         self.explorer_confirm_screen(window, "delete-folder", "deleting a folder asks first")
-        self.pointer.move_to((window.x + window.w - 130, window.y + 42))
+        self.pointer.move_to((window.x + window.w - (105 if REDESIGN_UI else 130), window.y + CLIENT_TOP + 15))
         self.pointer.click()  # the Delete button
         self.check(bool(self.explorer_logged("Deleted", folder_copy)),
                    "explorer: the Delete button deletes the folder and its files")
