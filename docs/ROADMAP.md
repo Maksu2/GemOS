@@ -166,6 +166,31 @@ Fonty leżą jako pliki na GemFS, a nie w jądrze, więc dawny limit dyskietki g
 - **Porządek w dokumentacji.**
 - **Pierwsze wydanie bez dopisku „test”.**
 
+### 1.1 — redesign interfejsu
+
+**Status:** plan do akceptacji. Punktem wyjścia jest 1.0.0-rc1 (`27e1a69`).
+
+**Cel:** ujednolicić interfejs GemOS wokół dolnego paska zadań i czytelnych, płaskich okien na DSTN 800×600, z tym samym układem w pozostałych trybach.
+
+#### Kolejność wdrożenia
+
+1. **Pasek zadań i Start.** Usunąć górny pasek i zastąpić dock paskiem o wysokości 44 px. Obszar roboczy zaczyna się w `y=0`. Start ma 44×36 px, przypięta aplikacja bez okna ma 40×36 px. Przyciski okien mają wysokość 36 px, przerwę 3 px, szerokość 38–150 px i tytuł od 76 px. Klik aktywnego okna minimalizuje je, klik innego przełącza fokus lub przywraca. Gdy zabraknie miejsca, dostęp do każdego okna zachowa przewijana myszą i klawiaturą lista przycisków o minimalnej szerokości 38 px. Zegar i data z RTC oraz wskaźnik USB nie odpytują nośnika podczas rysowania. Zmiany odświeżają sam zasobnik. Start (420×444 px) ma wyszukiwanie, siatkę 4×3 z dostępem do zainstalowanych paczek, faktycznie otwarte ostatnie pliki, Restart i Shut down. Esc i klik poza panelem zamykają go. `Install GemOS` pojawia się w trybie instalacji. Wyszukiwanie obejmuje aplikacje i listę Recent. Recent przechowuje krótką listę z bieżącej sesji.
+2. **Okna i wspólne kontrolki.** Ramka 1 px, promień 10, tytuł 34 px, opcjonalna belka poleceń 44 px. Aktywność różnicują jednocześnie belka, ramka, tekst i ikona. Zaokrąglenia użyją masek policzonych przy starcie dla obu skal. Podstawa przy rogach będzie odtwarzana także w klatkach częściowych, a antyaliasing dotyczy wyłącznie krawędzi maski. Interfejs nie stosuje animacji, gradientów, rozmycia, przezroczystości powierzchni ani cieni. Wszystkie wymiary przechodzą przez `ui_scale`, tekst ma co najmniej 13 px logicznych, a rasteryzacja fontu pozostaje w skali szarości. Jądro i SDK Rust współdzielą specyfikację i obliczanie geometrii ghost, pill, list, separatorów i menu. Kontrolki na płótnie korzystają z tych samych wymiarów, stanów i kolorów.
+3. **Files jako pierwsza migracja.** Wdrożyć Back/Up, ścieżkę, New folder, panel Places/Drives, tabelę Name/Type/Size i pasek stanu. USB i CD mają być dostępne w panelu wtedy, gdy istnieje rzeczywista ścieżka obsługi danego nośnika. Rozmiar pochodzi z danych systemu plików. Menu zachowuje uprawnienia, obsługuje Open, Open with Paint i Set as wallpaper dla pasujących plików oraz Rename, Copy i Delete tam, gdzie są dozwolone. Zachować obsługę schowka i anulowania kopiowania z 1.0 RC.
+4. **Migracja pozostałych aplikacji.** Rich Text dostaje New/Open/Save, listę fontów i rozmiaru oraz B/I/U/S. Paint dostaje New/Open/Save/Undo, kapsułę narzędzi, listę grubości i próbki kolorów z przyciskiem własnego koloru. Photos, Text Editor, Terminal, Version Manager i Log Viewer używają wspólnej belki i kontrolek. Menu aplikacji trafiają do ich okien. Task Manager dostaje zakładki Processes/Performance w kapsule oraz większy wykres wybranego zasobu po prawej. Źródła danych pozostają te same. Transfer ATA nadal jest pokazywany w KiB/s, zajętość GemFS osobno.
+
+#### Decyzje techniczne do akceptacji
+
+- **Paleta RGB565.** Jako punkt wyjścia przyjąć wartości z opisu i sprawdzać pary powierzchni, które rzeczywiście się stykają, po kwantyzacji sterownika i rekonstrukcji kanałów. Proponowane korekty to `hover #C4C0B7` zamiast `#DCD8CF` oraz aktywna ramka `edge #2F2529` dla odróżnienia od tła pulpitu. Pozostałe role zachowują wartości z opisu, o ile test rzeczywistych zestawień nie wykaże potrzeby korekty. Zaznaczenie ma rdzawe tło i biały tekst.
+- **Okna tekstowe i ABI.** Najpierw przenieść istniejące menu obsługiwane przez jądro do okna. Jeżeli Terminal lub Text Editor potrzebuje własnych poleceń pod tytułem, proponowane jest rozszerzenie opt-in: nowa opcjonalna rejestracja paska i nowe zdarzenie z ID akcji. Dotychczasowe numery syscalli, struktury zdarzeń i zachowanie aplikacji bez paska pozostają zgodne. Nowa belka zmniejsza siatkę tekstową, a aplikacja otrzymuje istniejące zdarzenie zmiany rozmiaru. W Files dane rozmiarów będą miały osobny zgodny odczyt, jeśli stary rekord katalogu nie wystarczy. Format GemFS, GPK i bootloader pozostają dotychczasowe.
+- **Koszt odświeżania.** Zmiana aktywnego obszaru hover odświeża co najwyżej poprzedni i nowy prostokąt. Szerokość tytułu jest buforowana i zmienia się przy otwarciu, zamknięciu, zmianie tytułu lub układu paska. Zachować pasy renderowania i istniejące oczekiwanie na dysk w tle z RC. Propozycja: tryb automatycznego przeciągania obrysem przenieść do poczekalni do czasu pomiaru na fizycznej Toshibie. W pierwszym przebiegu zachować obecne przeciąganie i zmianę rozmiaru.
+
+#### Weryfikacja
+
+- Przepisać smoke pod dolny pasek. Sprawdzić mysz i klawiaturę, zamykanie Start, pomijanie niedostępnych aplikacji, ukrywanie tytułów przy wielu oknach, minimalizację, przywracanie i geometrię obszaru roboczego. Potwierdzić, że hover i zegar nie powodują pełnych klatek, a częściowy render odsłoniętych rogów zgadza się pikselowo z pełnym. W macierzy `--bpp 16` kontrolować co najmniej 8 poziomów na każdy kanał dla sąsiednich kolorów wymagających rozróżnienia.
+- Uruchomić pełną macierz QEMU, w tym 800×600/16 i 32 bpp, skalę 2, `make check-cpu`, przekrojowe scenariusze aplikacji i aktualizację z 1.0 RC przez FAT32/OHCI. Porównać RAM przed i po w tych samych profilach i zachować zrzuty rzeczywistych ekranów. Aktualizacja ma zachować MBR, Stage 1/2, pliki i zainstalowany Rich Text z fontami. Opisać zmiany w AGENTS.md i dokumentacji po implementacji.
+- Na fizycznej Toshibie sprawdzić czytelność belki, ikon i zaznaczeń na DSTN, kliknięcia i klawisze, zmianę fokusu, przewijanie, menu w Files oraz rozpoznanie pendrive’a podłączonego po starcie z HDD. Do próby aktualizacji użyć kopii dysku. Znany problem startu Stage 2 z podłączonym USB pozostaje osobnym zadaniem.
+
 ## Etap ruchomy: gra i dźwięk
 
 Może wejść w dowolnym miejscu po 0.5, kiedy przyjdzie ochota:
@@ -205,5 +230,6 @@ Pomysły bez miejsca w planie. Wracają przy przeglądzie roadmapy albo na proś
 - DMA na IDE (szybszy dysk), LBA48 (dyski ponad 128 GiB).
 - Warstwy, zaznaczanie i przycinanie w Paincie.
 - Powłoka w userlandzie, GUI w userlandzie.
+- Alternatywne palety oraz opcjonalne przeciąganie okien obrysem po pomiarach na fizycznym sprzęcie.
 - Wycofanie dyskietek z wydań (zostaje obraz w płycie).
 - Nie planujemy: SMP, 64 bity, RAM ponad 2 GB, sloty A/B jądra (autor odrzucił 28.11).
