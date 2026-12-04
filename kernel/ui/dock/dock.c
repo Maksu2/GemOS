@@ -48,6 +48,8 @@ static const icon_t *window_icon(const window_t *window) {
 
 static int window_pin(const window_t *window) {
   const char *title = window->title;
+  /* The hosted Terminal title predates the shorter Start label. */
+  if (!strcmp(title, "GemOS Terminal")) title += sizeof("GemOS ") - 1U;
   for (unsigned pin = 0; pin < SHELL_PIN_COUNT; ++pin) {
     const char *label = shell_pin_label(pin);
     size_t n = strlen(label);
