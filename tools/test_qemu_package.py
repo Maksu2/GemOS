@@ -9,6 +9,8 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
+import traceback
 import zipfile
 
 from package_qemu import PACKAGES
@@ -35,13 +37,13 @@ def unpack_launcher(packages, directory):
 
 
 def monitor_wrapper(directory):
-    """Add a loopback monitor and serial log to the real QEMU invocation."""
+    """Connect QEMU to the test's already-bound loopback monitor."""
     if os.name == "nt":
         wrapper = directory / "qemu-monitor.cmd"
         wrapper.write_bytes(
             b'@echo off\r\n'
-            b'"%GEMOS_TEST_QEMU%" %* -display none '
-            b'-monitor "tcp:127.0.0.1:%GEMOS_TEST_PORT%,server=on,wait=off" '
+            b'start "" /b /wait "%GEMOS_TEST_QEMU%" %* -display none '
+            b'-monitor "tcp:127.0.0.1:%GEMOS_TEST_PORT%,server=off" '
             b'-serial "file:%GEMOS_TEST_SERIAL%"\r\n'
             b'exit /b %ERRORLEVEL%\r\n')
     else:
@@ -49,10 +51,57 @@ def monitor_wrapper(directory):
         wrapper.write_text(
             '#!/bin/bash\n'
             'exec "$GEMOS_TEST_QEMU" "$@" -display none '
-            '-monitor "tcp:127.0.0.1:$GEMOS_TEST_PORT,server=on,wait=off" '
+            '-monitor "tcp:127.0.0.1:$GEMOS_TEST_PORT,server=off" '
             '-serial "file:$GEMOS_TEST_SERIAL"\n', encoding="ascii")
         wrapper.chmod(0o755)
     return wrapper
+
+
+class PackageMonitor(smoke.Monitor):
+    def __init__(self, listener, process, timeout):
+        deadline = time.monotonic() + timeout
+        listener.settimeout(0.25)
+        while True:
+            try:
+                self.sock, _ = listener.accept()
+                break
+            except TimeoutError:
+                if process.poll() is not None:
+                    raise smoke.SmokeError(
+                        f"QEMU launcher exited with status {process.returncode} before connecting"
+                    ) from None
+                if time.monotonic() >= deadline:
+                    raise smoke.SmokeError("QEMU did not connect to the loopback monitor") from None
+        try:
+            self.sock.settimeout(15.0)
+            self._read_until_prompt()
+        except BaseException:
+            self.sock.close()
+            raise
+
+
+def stop_launcher(run):
+    if run.monitor is not None:
+        with run.monitor.sock as sock:
+            try:
+                sock.sendall(b"quit\n")
+            except OSError:
+                pass  # GemOS may already have powered off.
+    process = run.qemu
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        if os.name == "nt":
+            # Terminate this test's CMD, PowerShell and QEMU together. Killing
+            # only CMD would leave QEMU holding the image and working directory.
+            result = subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                                    capture_output=True, text=True, timeout=15)
+            if result.returncode and process.poll() is None:
+                raise smoke.SmokeError(f"Could not stop launcher {process.pid}: "
+                                       f"{result.stderr.strip() or result.stdout.strip()}")
+        else:
+            process.kill()
+        process.wait(timeout=10)
 
 
 def boot_package(launcher, environment, output, disk, create_folder):
@@ -62,19 +111,19 @@ def boot_package(launcher, environment, output, disk, create_folder):
                               data_disk="gemfs")
     run = smoke.Smoke(args)
     run.disks["data"] = str(disk)
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as reservation:
-        reservation.bind(("127.0.0.1", 0))
-        address = reservation.getsockname()
-
     command = ["cmd.exe", "/d", "/c", "call", launcher.name] if os.name == "nt" else [str(launcher)]
-    with (output / "launcher.log").open("wb") as log:
+    log_path = output / "launcher.log"
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener, log_path.open("wb") as log:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
         run.qemu = subprocess.Popen(
             command, cwd=launcher.parent, stdin=subprocess.DEVNULL,
             stdout=log, stderr=subprocess.STDOUT,
-            env=dict(environment, GEMOS_TEST_PORT=str(address[1]),
+            env=dict(environment, GEMOS_TEST_PORT=str(listener.getsockname()[1]),
                      GEMOS_TEST_SERIAL=run.serial_log))
+        passed = False
         try:
-            run.monitor = smoke.Monitor(address, timeout=90, process=run.qemu)
+            run.monitor = PackageMonitor(listener, run.qemu, timeout=90)
             run.pointer = smoke.Pointer(run.monitor)
             if not run.boot() or "[GemFS] Mounted GemFS" not in run.log_text():
                 raise smoke.SmokeError("GemOS did not reach the desktop with the packaged disk")
@@ -91,14 +140,19 @@ def boot_package(launcher, environment, output, disk, create_folder):
                       "the created folder is present on the data disk")
             if not all(result[0] for result in run.results):
                 raise smoke.SmokeError("packaged launcher test failed")
-        except (OSError, smoke.SmokeError) as error:
+            passed = True
+        except (OSError, smoke.SmokeError):
             if run.monitor:
                 run.save_diagnostics()
-            launcher_log = (output / "launcher.log").read_bytes()[-2400:].decode(errors="replace").strip()
-            message = f"{error}\n{launcher_log}" if launcher_log else str(error)
-            raise smoke.SmokeError(message) from error
+            raise
         finally:
-            run.stop_qemu()
+            try:
+                stop_launcher(run)
+            finally:
+                if not passed:
+                    launcher_log = log_path.read_bytes()[-2400:].decode(errors="replace").strip()
+                    if launcher_log:
+                        print(launcher_log, file=sys.stderr)
 
 
 def main():
@@ -134,7 +188,7 @@ if __name__ == "__main__":
     try:
         main()
     except (OSError, smoke.SmokeError) as error:
-        print(error, file=sys.stderr)
+        traceback.print_exception(error)
         if os.environ.get("GITHUB_ACTIONS") == "true":
             message = str(error).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
             print(f"::error::{message}")
