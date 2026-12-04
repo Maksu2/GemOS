@@ -16,8 +16,9 @@ or a floppy, including an older CD in floppy emulation:
 
 - it mounts no disk, so GemFS writes nothing anywhere (`[GemFS] Setup
   mode: no disk mounted`) and the programs run from the kernel image;
-- **GemOS Setup** opens by itself, and **GemOS → Install GemOS** opens it
-  again; closing it leaves a desktop that changes no disk;
+- **GemOS Setup** opens by itself. In 1.1, search for **Install GemOS** in
+  **Start** to reopen it. Earlier versions use **GemOS → Install GemOS**.
+  Closing Setup leaves a desktop that changes no disk;
 - only here may a process install (`SYS_install`) or restart the machine
   (`SYS_restart`); a system started from its disk refuses both with
   `GEMOS_ERR_DENIED`.

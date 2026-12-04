@@ -39,12 +39,6 @@ class StabilityTest(PhotoTest):
                      "Files painted its new frame while I/O was pending")
         return maximized
 
-    def open_application(self, menu, item):
-        self.pointer.move_to(menu)
-        self.pointer.click()
-        self.pointer.move_to(smoke.menu_item(menu[0], item))
-        self.pointer.click()
-
     def cancel_copy(self, since, target):
         start = time.monotonic()
         self.key("esc")
@@ -78,7 +72,7 @@ class StabilityTest(PhotoTest):
             self.key("ctrl-c")
             since = self.begin_copy()
             window = self.resize_while_copying(window, since)
-            self.open_application(smoke.MENU_APPS, 1)
+            self.launch_menu("terminal", smoke.MENU_APPS, smoke.menu_item(130, 1))
             self.wait_line("[APP] Opening: User Terminal", since)
             self.require("[EXPLORER] Pasted" not in self.log_text()[since:],
                          "the menu accepted a disk-backed launch while GemFS was busy")
@@ -132,7 +126,7 @@ class RenderTest(PhotoTest):
             window = self.open_explorer()
             self.pointer.move_to(window.maximize_button())
             self.require(self.logged_frame("Maximized", self.pointer.click), "Files fills the work area")
-            self.pointer.move_to(smoke.MENU_GEMOS)
+            self.pointer.move_to(smoke.START_BUTTON if smoke.REDESIGN_UI else smoke.MENU_GEMOS)
             cancel_pattern = re.compile(r"cancelled frames=([1-9][0-9]*)")
             for _ in range(16):
                 self.monitor.cmd("mouse_button 1")

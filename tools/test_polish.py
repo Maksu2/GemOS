@@ -33,7 +33,7 @@ class PolishTest(PhotoTest):
             glyphs.clear()
             for i in range(len(LETTERS)):
                 x = window.x + 9 + (col + i) * 8
-                y = window.y + 35 + row * 15
+                y = window.y + smoke.CLIENT_TOP + 8 + row * 15
                 glyphs.append(image.logical_area((x, y, x + 8, y + 12)))
             for char, data in zip(LETTERS, glyphs):
                 if char != ' ' and smoke.all_color(data, smoke.DESKTOP_RGB):
@@ -77,7 +77,7 @@ class PolishTest(PhotoTest):
         try:
             self.require(self.boot() and self.desktop(), 'Polish test reached the desktop')
             pid, editor = self.editor_from_menu()
-            self.require(pid, 'editor opened through Apps')
+            self.require(pid, 'editor opened through the launcher')
             self.type_text(LETTERS)
             self.type_text('\nAąBćC')
             for key in ('left', 'left', 'delete', 'backspace', 'shift-left'):
@@ -112,14 +112,9 @@ class PolishTest(PhotoTest):
             self.read_file(MALFORMED, REPAIRED)
 
             since = len(self.log_text())
-            self.pointer.home()
-            self.pointer.move_to(smoke.MENU_APPS)
-            self.pointer.click()
-            time.sleep(0.3)
-            self.pointer.move_to(smoke.menu_item(130, 1))
-            self.pointer.click()
+            self.launch_menu('terminal', smoke.MENU_APPS, smoke.menu_item(130, 1))
             match = self.wait_for(lambda log: re.search(r'\[CONSOLE\] Opened PID=(\d+)', log[since:]), 10)
-            self.require(match, 'Terminal opens through Apps')
+            self.require(match, 'Terminal opens through the launcher')
             terminal = self.console_window(match.group(1))
             self.type_text('echo ' + LETTERS + 'ą')
             self.key('backspace')

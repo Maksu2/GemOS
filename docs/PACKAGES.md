@@ -3,8 +3,9 @@
 GemOS installs apps and new versions of itself from a USB stick, a CD or
 a floppy in drive A. A package is one GPK file ("GemOS PacKage"), in the
 root directory of a FAT stick, an ISO 9660 CD or a FAT12 floppy, so any
-computer can make one. **Apps → Version Manager** reads all three when it
-opens (and on **Check drives** or `R`), shows what is installed and what
+computer can make one. Open **Start → Versions** in 1.1 or
+**Apps → Version Manager** in earlier versions. Version Manager reads all
+three when it opens and on **Check drives** or `R`, shows what is installed and what
 the drives offer (the stick's packages first, then the CD's and the
 floppy's, each with the icon of its drive), and installs a package with
 **Install**/**Update** or Enter.
