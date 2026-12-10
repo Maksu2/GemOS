@@ -100,6 +100,20 @@ def package(image, floppy, install, cd, gpk, output, version):
         shutil.copyfile(gpk, system)
         assets.append(system)
 
+        usb_update = directory / f"GemOS-{version}-usb-update.zip"
+        with zipfile.ZipFile(usb_update, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr(system.name, system.read_bytes())
+            archive.writestr("README.txt", (
+                "GemOS USB update\n\n"
+                "1. Back up your GemOS disk.\n"
+                "2. Extract the .gpk to the root of a FAT32 USB stick.\n"
+                "3. Boot GemOS from its hard disk before plugging in the stick.\n"
+                "4. Open Version Manager and choose Update. Wait for it to finish.\n"
+                "5. Remove the stick and restart GemOS.\n"
+                "Do not use the installation CD to update an existing disk.\n"
+            ))
+        assets.append(usb_update)
+
         checksums = directory / "SHA256SUMS.txt"
         checksums.write_text("".join(
             f"{hashlib.sha256(asset.read_bytes()).hexdigest()}  {asset.name}\n"
