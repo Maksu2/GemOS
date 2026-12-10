@@ -226,9 +226,12 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          choco install qemu --yes --no-progress
+          # The 2026-12-05 Windows build can hang even on --version.
+          choco install qemu --version 2026.8.11 --yes --no-progress
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          (Join-Path $env:ProgramFiles 'qemu') >> $env:GITHUB_PATH
+          $qemu = Join-Path $env:ProgramFiles 'qemu\qemu-system-i386.exe'
+          if (!(Test-Path -LiteralPath $qemu -PathType Leaf)) { throw "QEMU missing: $qemu" }
+          "QEMU=$qemu" >> $env:GITHUB_ENV
 
       - name: Install QEMU on Linux
         if: runner.os == 'Linux'
