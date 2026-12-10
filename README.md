@@ -22,7 +22,7 @@ Pick your platform and extract its ZIP. Each package contains one launcher with 
 | Windows x64 | `GemOS-Windows-x64-*.zip` | Double-click `RunGemOS.bat` |
 | Linux | `GemOS-Linux-*.zip` | Run `./RunGemOS.sh` |
 
-The Mac launcher installs QEMU through Homebrew when needed. The Windows launcher uses WinGet when available. Linux uses the distribution's QEMU with desktop display support. On Debian or Ubuntu install `qemu-system-x86` and `qemu-system-gui`.
+The Mac launcher installs QEMU through Homebrew when needed. The Windows launcher uses an existing QEMU or installs the tested QEMU 11.1.0 Windows build (2026-08-11) through WinGet. The 2026-12-05 Windows build hung on our runner before the guest started. If yours hangs, use the [tested Windows installer](https://qemu.weilnetz.de/w64/2026/qemu-w64-setup-20260811.exe) or set `QEMU` to the path of a working `qemu-system-i386.exe` before launching. Linux uses the distribution's QEMU with desktop display support. On Debian or Ubuntu install `qemu-system-x86` and `qemu-system-gui`.
 
 Open **Apps → Files** to start in `~`, your documents folder. Right-click empty space for **New Folder**, **New Text File** or **Paste**, or a file or folder for **Open**, **Rename**, **Copy** or **Delete** (the Delete key, Ctrl+C and Ctrl+V work too). Double-click a `.txt` file to open it in the Text Editor. Drag any window edge or corner to resize it; the maximize button fills the desktop and a second click gives the old size back. Click **Up** from `~` to reach older root files and the bundled `.ELF` programs. Use **GemOS → Shutdown** at the end of a session.
 

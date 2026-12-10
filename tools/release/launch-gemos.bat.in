@@ -63,8 +63,9 @@ try {
         if (!$qemu) {
             $winget = Get-Command winget.exe -CommandType Application -ErrorAction SilentlyContinue
             if (!$winget) { throw 'Install QEMU from https://www.qemu.org/download/ and run this file again.' }
-            [Console]::WriteLine('Installing QEMU with WinGet. The installer may ask for confirmation.')
-            & $winget.Source install --id SoftwareFreedomConservancy.QEMU --exact --source winget --accept-source-agreements --accept-package-agreements
+            # This WinGet manifest points to the same build exercised in CI.
+            [Console]::WriteLine('Installing the tested QEMU 11.1.0 build with WinGet. The installer may ask for confirmation.')
+            & $winget.Source install --id SoftwareFreedomConservancy.QEMU --exact --version 11.1.0 --source winget --accept-source-agreements --accept-package-agreements
             if ($LASTEXITCODE -ne 0) { throw 'WinGet could not install QEMU.' }
             $qemu = Find-Qemu
             if (!$qemu) { throw 'Cannot find the x86 QEMU program after installation.' }
