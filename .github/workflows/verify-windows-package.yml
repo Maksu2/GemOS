@@ -48,6 +48,10 @@ jobs:
     needs: package
     runs-on: windows-2025
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        qemu: ['2026.8.11', '2026.12.5']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -60,16 +64,56 @@ jobs:
       - name: Install QEMU
         shell: pwsh
         run: |
-          choco install qemu --yes --no-progress
+          choco install qemu --version '${{ matrix.qemu }}' --yes --no-progress
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $exe = Join-Path $env:ProgramFiles 'qemu\qemu-system-i386.exe'
           if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw "QEMU missing: $exe" }
           "QEMU=$exe" >> $env:GITHUB_ENV
+      - name: Probe QEMU monitor without the package
+        shell: pwsh
+        run: |
+          @'
+          import os, socket, subprocess, sys
+          sys.path.insert(0, 'tools')
+          from smoke import Monitor
+          with socket.socket() as sock:
+              sock.bind(('127.0.0.1', 0))
+              address = sock.getsockname()
+          args = [os.environ['QEMU'], '-machine', 'none', '-nodefaults', '-display', 'none',
+                  '-monitor', f'tcp:127.0.0.1:{address[1]},server=on,wait=off']
+          print(subprocess.check_output([os.environ['QEMU'], '--version'], text=True, timeout=15), flush=True)
+          proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, text=True)
+          try:
+              mon = Monitor(address, timeout=15, process=proc)
+              try:
+                  print(mon.cmd('info version'), flush=True)
+              finally:
+                  mon.close()
+          finally:
+              if proc.poll() is None:
+                  proc.kill()
+              print(proc.communicate(timeout=5)[0], flush=True)
+          '@ | python -
       - name: Start twice and verify GemFS persistence
-        run: python tools/test_qemu_package.py
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $diag = Start-Job -ScriptBlock {
+            Start-Sleep -Seconds 12
+            Get-CimInstance Win32_Process -Filter "Name = 'qemu-system-i386.exe'" |
+              Select-Object ProcessId, CommandLine | Format-List
+            Get-NetTCPConnection -State Listen -LocalAddress 127.0.0.1 -ErrorAction SilentlyContinue |
+              Select-Object LocalPort, OwningProcess | Format-Table
+          }
+          python tools/test_qemu_package.py
+          $status = $LASTEXITCODE
+          Receive-Job -Job $diag -Wait
+          Remove-Job -Job $diag
+          exit $status
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: standalone-windows-logs
+          name: standalone-windows-logs-${{ matrix.qemu }}
           path: build/package-smoke/
           if-no-files-found: ignore
