@@ -3,7 +3,7 @@ setlocal DisableDelayedExpansion
 set "GEMOS_LAUNCHER_PATH=%~f0"
 powershell.exe -NoProfile -Command "$source = [IO.File]::ReadAllText($env:GEMOS_LAUNCHER_PATH); & ([scriptblock]::Create(($source -split '\r?\n# GEMOS POWERSHELL\r?\n', 2)[1]))"
 set "GEMOS_LAUNCHER_EXIT=%ERRORLEVEL%"
-if not "%GEMOS_LAUNCHER_EXIT%"=="0" pause
+if not "%GEMOS_LAUNCHER_EXIT%"=="0" if not defined GEMOS_TEST_PORT pause
 exit /b %GEMOS_LAUNCHER_EXIT%
 # GEMOS POWERSHELL
 # GemOS @VERSION@. The two disk images are embedded as gzip and base64.
@@ -92,14 +92,34 @@ try {
 
     [Console]::WriteLine("GemOS stores files in $disk")
     [Console]::WriteLine('Drive A holds the GemOS @VERSION@ update floppy (Apps -> Version Manager).')
-    Push-Location -LiteralPath $directory
+    $qemuArgs = @(
+        '-accel', 'tcg', '-m', '128M', '-boot', 'c',
+        '-drive', 'file=gemos.img,if=ide,index=0,format=raw',
+        '-drive', "file=$scratchName/update.img,if=floppy,index=0,format=raw,readonly=on"
+    )
+    # The package smoke test drives the actual executable, without a nested
+    # batch shim. Keep the monitor local and opt-in.
+    if ($env:GEMOS_TEST_PORT) {
+        $port = 0
+        if (![int]::TryParse($env:GEMOS_TEST_PORT, [ref]$port) -or
+            $port -lt 1 -or $port -gt 65535 -or !$env:GEMOS_TEST_SERIAL) {
+            throw 'Invalid package smoke monitor or serial log settings.'
+        }
+        $qemuArgs += @(
+            '-display', 'none',
+            '-monitor', "tcp:127.0.0.1:${port},server=on,wait=off",
+            '-serial', ('"file:' + $env:GEMOS_TEST_SERIAL + '"')
+        )
+    }
+
+    # WorkingDirectory is explicit so relative disk paths remain valid, and
+    # waiting for QEMU avoids deleting its update floppy while it is open.
+    $process = Start-Process -FilePath $qemu -ArgumentList $qemuArgs `
+        -WorkingDirectory $directory -NoNewWindow -PassThru -Wait
     try {
-        & $qemu -accel tcg -m 128M -boot c `
-            -drive 'file=gemos.img,if=ide,index=0,format=raw' `
-            -drive "file=$scratchName/update.img,if=floppy,index=0,format=raw,readonly=on"
-        if ($LASTEXITCODE -ne 0) { throw "QEMU exited with code $LASTEXITCODE." }
+        if ($process.ExitCode -ne 0) { throw "QEMU exited with code $($process.ExitCode)." }
     } finally {
-        Pop-Location
+        $process.Dispose()
     }
 } catch {
     [Console]::Error.WriteLine($_.Exception.Message)
