@@ -1,0 +1,75 @@
+name: Standalone Windows package verification
+
+# Diagnostic branch only. The normal CI and release gates are unchanged.
+on:
+  push:
+    branches: [fix/windows-qemu-package]
+
+permissions:
+  contents: read
+
+env:
+  RUSTUP_TOOLCHAIN: "1.100.1"
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nasm qemu-system-x86
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target i586-unknown-linux-gnu
+      - run: |
+          make -j"$(nproc)" all
+          make check-cpu
+          python3 tools/package_qemu.py --image build/gemos.img --floppy build/update.img \
+            --install build/install.img --cd build/gemos.iso --gpk build/GEMOS.GPK \
+            --version "${GITHUB_SHA:0:12}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: standalone-package-candidates
+          path: build/release/
+          if-no-files-found: error
+          retention-days: 3
+      - name: Install from the packaged CD on Linux
+        run: |
+          iso=(build/release/*.iso)
+          python3 tools/smoke.py --install --boot cdrom --image "${iso[0]}" --out build/iso-smoke
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: standalone-cd-logs
+          path: build/iso-smoke/
+          if-no-files-found: ignore
+
+  windows:
+    needs: package
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: standalone-package-candidates
+          path: build/release
+      - name: Install QEMU
+        shell: pwsh
+        run: |
+          choco install qemu --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = Join-Path $env:ProgramFiles 'qemu\qemu-system-i386.exe'
+          if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw "QEMU missing: $exe" }
+          "QEMU=$exe" >> $env:GITHUB_ENV
+      - name: Start twice and verify GemFS persistence
+        run: python tools/test_qemu_package.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: standalone-windows-logs
+          path: build/package-smoke/
+          if-no-files-found: ignore
