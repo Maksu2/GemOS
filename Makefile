@@ -157,7 +157,7 @@ ifeq ($(SELFTEST),1)
     KERNEL_C_SOURCES += kernel/selftest.c
 endif
 
-DRIVER_SOURCES := drivers/serial.c drivers/vbe.c drivers/pic.c drivers/pit.c \
+DRIVER_SOURCES := drivers/rtl8139.c drivers/serial.c drivers/vbe.c drivers/pic.c drivers/pit.c \
                   drivers/keyboard.c drivers/mouse.c drivers/ata.c drivers/rtc.c \
                   drivers/power.c drivers/acpi.c drivers/floppy.c drivers/atapi.c drivers/pci.c \
                   drivers/ohci.c drivers/uhci.c drivers/usb.c
