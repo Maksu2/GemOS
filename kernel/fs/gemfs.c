@@ -2090,6 +2090,8 @@ static void build_release_replaced(build_t *b, uint32_t first, uint32_t last) {
   }
 }
 
+enum { WRITE_USER = 1, WRITE_CREATE_ONLY = 2 };
+
 static int gemfs_write_file(const char *path, uint32_t size,
                             gemfs_source_t source, void *ctx, uint32_t flags,
                             uint32_t version, int user) {
@@ -2123,6 +2125,7 @@ static int gemfs_write_file(const char *path, uint32_t size,
     return result;
   }
   if (existing == 0 && !gemos_utf8_valid(name, strlen(name))) return GEMFS_ERR_NAME;
+  if ((user & WRITE_CREATE_ONLY) && existing != 0) return GEMFS_ERR_EXIST;
   if (existing != 0 && type != GEMFS_TYPE_FILE) {
     return GEMFS_ERR_ISDIR;
   }
@@ -2316,6 +2319,11 @@ int gemfs_write_from(const char *path, uint32_t size, gemfs_source_t source,
 int gemfs_write_user(const char *path, uint32_t size, gemfs_source_t source,
                      void *ctx) {
   return write_locked(path, size, source, ctx, 0, 0, 1);
+}
+
+int gemfs_create_user(const char *path, const void *data, uint32_t size) {
+  return write_locked(path, size, gemfs_memory_source, (void *)data, 0, 0,
+                      WRITE_USER | WRITE_CREATE_ONLY);
 }
 
 static int write_part_locked(const char *path, uint32_t offset, uint32_t len,

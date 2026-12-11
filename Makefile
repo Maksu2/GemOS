@@ -191,8 +191,14 @@ UTEXTEDIT_SOURCES := $(USERLAND_DIR)/textedit/main.c \
 # =============================================================================
 obj = $(addprefix $(OBJ_DIR)/,$(addsuffix .o,$(basename $(1))))
 
+LWIP_DIR := vendor/lwip/src
+LWIP_SOURCES := $(wildcard $(LWIP_DIR)/core/*.c $(LWIP_DIR)/core/ipv4/*.c) \
+                $(LWIP_DIR)/netif/ethernet.c
+LWIP_INCLUDES := -I$(LWIP_DIR)/include -Ikernel/net
+$(call obj,$(LWIP_SOURCES) kernel/net/http.c): CFLAGS += $(LWIP_INCLUDES)
+
 KERNEL_OBJS := $(call obj,$(KERNEL_ASM_SOURCES) $(KERNEL_C_SOURCES) \
-                          $(DRIVER_SOURCES) $(LIB_SOURCES))
+                          $(DRIVER_SOURCES) $(LIB_SOURCES) $(LWIP_SOURCES) kernel/net/http.c)
 
 USER_CRT0_OBJ := $(call obj,$(USER_CRT0_SOURCE))
 RUST_ABI_OBJ := $(call obj,$(RUST_DIR)/abi.c)
@@ -556,10 +562,10 @@ $(CD_INSTALL_AREA): $(BOOT_STAGE1) $(BOOT_STAGE2) $(KERNEL_BIN)
 	dd if=$(KERNEL_BIN) of=$@.tmp bs=512 seek=$(KERNEL_START_SECTOR) conv=sync,notrunc status=none
 	mv $@.tmp $@
 
-CD_FILES := $(SYSTEM_PACKAGE) README.TXT=tools/release/cd-readme.txt \
+CD_FILES := $(SYSTEM_PACKAGE) LWIP.TXT=vendor/lwip/COPYING README.TXT=tools/release/cd-readme.txt \
             LICENSE.TXT=LICENSE OFL.TXT=assets/OFL.txt
 
-$(CD_IMAGE): $(CD_BOOT_IMAGE) $(CD_INSTALL_AREA) $(SYSTEM_PACKAGE) tools/mkiso \
+$(CD_IMAGE): $(CD_BOOT_IMAGE) $(CD_INSTALL_AREA) $(SYSTEM_PACKAGE) tools/mkiso vendor/lwip/COPYING \
              tools/release/cd-readme.txt LICENSE assets/OFL.txt
 	tools/mkiso $@ --boot-no-emulation $(CD_BOOT_IMAGE) INSTALL.IMG=$(CD_INSTALL_AREA) $(CD_FILES)
 	@echo "Install CD created: $@"

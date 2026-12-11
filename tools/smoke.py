@@ -447,7 +447,7 @@ EDITOR_BIG_TEXT = b"".join(b"line %05d of a file that the editor once could not 
 EDITOR_SELECTED_RGB = (0x7A, 0x3E, 0x2B)  # GEMOS_CONSOLE_STYLE_SELECTED
 # QEMU sendkey names of the characters the test types
 SENDKEY = {" ": "spc", "\n": "ret", ".": "dot", "/": "slash",
-           "+": "shift-equal", "-": "minus", "?": "shift-slash"}
+           "+": "shift-equal", "-": "minus", "?": "shift-slash", ":": "shift-semicolon"}
 
 
 POLISH_KEYS = dict(zip("ąćęłńóśźż", "acelnosxz"))

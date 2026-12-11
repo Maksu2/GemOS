@@ -65,6 +65,7 @@ enum {
   SYS_files_media = 44,
   SYS_open_path_as = 45,
   SYS_window_actions = 46, /* gemos_window_menu_t, position supplied by WM */
+  SYS_net_get = 47, /* (HTTP URL, output path): create a new file */
 };
 
 /* timeout_ms for SYS_console_wait_event: no timeout */
@@ -90,6 +91,9 @@ enum {
   /* not enough RAM */
   GEMOS_ERR_NOMEM = -13,
   GEMOS_ERR_CANCELLED = -14,
+  GEMOS_ERR_NET_ADAPTER = -15,
+  GEMOS_ERR_NET_DHCP = -16,
+  GEMOS_ERR_NET_TIMEOUT = -17,
 };
 
 #endif /* GEMOS_SYSCALL_ABI_H */

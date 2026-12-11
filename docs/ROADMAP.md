@@ -193,6 +193,11 @@ Fonty leżą jako pliki na GemFS, a nie w jądrze, więc dawny limit dyskietki g
 - Uruchomić pełną macierz QEMU, w tym 800×600/16 i 32 bpp, skalę 2, `make check-cpu`, przekrojowe scenariusze aplikacji i aktualizację z 1.0 RC przez FAT32/OHCI. Porównać RAM przed i po w tych samych profilach i zachować zrzuty rzeczywistych ekranów. Aktualizacja ma zachować MBR, Stage 1/2, pliki i zainstalowany Rich Text z fontami. Opisać zmiany w AGENTS.md i dokumentacji po implementacji.
 - Na fizycznej Toshibie sprawdzić czytelność belki, ikon i zaznaczeń na DSTN, kliknięcia i klawisze, zmianę fokusu, przewijanie, menu w Files oraz rozpoznanie pendrive’a podłączonego po starcie z HDD. Do próby aktualizacji użyć kopii dysku. Znany problem startu Stage 2 z podłączonym USB pozostaje osobnym zadaniem.
 
+## 1.2 — pierwsze testy sieci
+
+RTL8139 w QEMU, DHCP dla IPv4 i pobranie pliku przez HTTP po adresie IPv4
+w Terminalu. Zobacz [zakres i testy](NETWORK-12.md).
+
 ## Etap ruchomy: gra i dźwięk
 
 Może wejść w dowolnym miejscu po 0.5, kiedy przyjdzie ochota:
@@ -226,7 +231,7 @@ Może wejść w dowolnym miejscu po 0.5, kiedy przyjdzie ochota:
 
 Pomysły bez miejsca w planie. Wracają przy przeglądzie roadmapy albo na prośbę autora.
 
-- Sieć: karta PCMCIA/CardBus, sterownik karty, TCP/IP. Duże; czy w ogóle, do decyzji.
+- Sieć na sprzęcie: PCMCIA/CardBus i sterownik karty fizycznej.
 - Zapis na pendrive (eksport zdjęć i plików).
 - Klawiatura i mysz USB oraz EHCI (USB 2.0).
 - DMA na IDE (szybszy dysk), LBA48 (dyski ponad 128 GiB).

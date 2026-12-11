@@ -152,6 +152,9 @@ int gemfs_write_from(const char *path, uint32_t size, gemfs_source_t source,
 int gemfs_write_user(const char *path, uint32_t size, gemfs_source_t source,
                      void *ctx);
 
+/* Create a normal file without replacing an existing entry. */
+int gemfs_create_user(const char *path, const void *data, uint32_t size);
+
 int gemfs_mkdir(const char *path);
 
 /* Checks one component of a path. */

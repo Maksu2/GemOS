@@ -20,6 +20,7 @@
 #include "../drivers/pit.h"
 #include "../drivers/serial.h"
 #include "fs/gemfs.h"
+#include "net/http.h"
 #include "fs/copy_job.h"
 #include "fs/usb_files.h"
 #include "include/heap.h"
@@ -937,6 +938,13 @@ void syscall_interrupt_handler(registers_t *regs) {
   case SYS_window_present:
     regs->eax = syscall_window_present((int)regs->ebx, (const void *)regs->ecx, regs->edx);
     break;
+  case SYS_net_get: {
+    char url[GEMFS_PATH_MAX], path[GEMFS_PATH_MAX];
+    uint32_t result = copy_user_path(url, regs->ebx);
+    if (result == GEMOS_OK) result = copy_user_path(path, regs->ecx);
+    regs->eax = result == GEMOS_OK ? (uint32_t)net_http_get(url, path) : result;
+    break;
+  }
   case SYS_window_menu:
   case SYS_window_actions:
     regs->eax = syscall_window_menu((int)regs->ebx, (const void *)regs->ecx,
