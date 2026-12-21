@@ -23,4 +23,4 @@ python3 tools/test_redesign_apps.py --bpp 32 --out build/redesign-apps
 tools/smoke.sh --matrix
 ```
 
-Weryfikacja aktualizacji używa kopii działającej instalacji 1.0.0-rc1 na GemFS oraz osobnego pendrive’a FAT32 na OHCI. Porównuje MBR, Stage 1/2, zainstalowane jądro, pliki użytkownika i zasoby Rich Text. Na Toshibie Satellite 2060CDS nadal trzeba sprawdzić czytelność DSTN, zachowanie klawiatury/myszy i podłączenie USB po starcie HDD. Zatrzymanie Stage 2 z pendrive’em wpiętym przed startem pozostaje osobną usterką. Próbę aktualizacji na sprzęcie wykonuj na kopii dysku GemOS.
+Aktualizację z 1.0.0-rc1 i 1.1.0 przez pendrive FAT32 na OHCI sprawdza CI: porównuje tablicę partycji, loader, zainstalowane jądro, pliki użytkownika i zasoby Rich Text. Na Toshibie Satellite 2060CDS nadal trzeba sprawdzić czytelność DSTN, zachowanie klawiatury/myszy i podłączenie USB po starcie HDD. Zatrzymanie Stage 2 z pendrive’em wpiętym przed startem ma [poprawkę w 1.1.1](HARDWARE-091.md#start-z-podłączonym-pendriveem).

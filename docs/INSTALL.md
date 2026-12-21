@@ -133,7 +133,14 @@ turns red with the reason and the registers (`kernel/ui/textcon.c`); a
 photo of it is enough to find the cause. A serial cable on COM1 (115200
 baud, 8N1) gives the whole log. If firmware shutdown is unavailable, GemOS halts and shows "It is now safe to turn off the computer."
 
-See the [candidate checklist](STABILITY-RC.md#próba-na-toshibie) for the Stage 2 issue and the comparison to run on the laptop.
+If it stops before that, in text mode, the last line names the step that did
+not end ([the loader](PACKAGES.md#the-loader)). After an update, a start with
+**Shift** held down uses the loader from before it. A USB stick in the port at
+power-on stopped GemOS up to 1.1.0 on the Toshiba; see
+[hardware](HARDWARE-091.md#start-z-podłączonym-pendriveem).
+
+See the [candidate checklist](STABILITY-RC.md#próba-na-toshibie) for what to
+compare on the laptop.
 
 ## Not yet
 

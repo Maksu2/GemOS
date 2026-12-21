@@ -21,17 +21,60 @@ GemOS starts from one disk (`build/gemos.img`, 16 MB):
 
 | Sectors | Content |
 |---|---|
-| 0 | stage 1 (446 bytes) and the MBR partition table |
-| 1–32 | stage 2 |
-| 33–8191 | the kernel image: `GEMK`, its size and the GemOS version in the header (`kernel/entry.S`) |
+| 0 | stage 1 with the loader record, and the MBR partition table |
+| 1–32 | stage 2, its first home |
+| 33–8159 | the kernel image: `GEMK`, its size and the GemOS version in the header (`kernel/entry.S`) |
+| 8160–8191 | stage 2, its second home |
 | 8192– | partition 1, type `0x7F`: GemFS ([GEMFS.md](GEMFS.md)) |
 
 GemOS Setup makes such a disk from the install CD or floppy, with GemFS filling
 the rest of the disk ([INSTALL.md](INSTALL.md)). The boot area holds a
-kernel of up to 4 MB. `kernel/include/boot_layout.h`,
-`boot/stage2/loader.asm` and `tools/mkgemfs` share these numbers. The
-version comes from the `VERSION` file; the kernel logs it at boot
-(`[BOOT] GemOS 0.3.0`).
+kernel of up to 4,161,024 bytes. `kernel/include/boot_layout.h`, `boot/` and
+the `Makefile` share these numbers. The version comes from the `VERSION`
+file; the kernel logs it at boot (`[BOOT] GemOS 1.1.1`).
+
+### The loader
+
+Stage 2 has two homes in the boot area. The loader record, 12 bytes at offset
+424 of sector 0 (`GEML`, the sector of stage 2, the sector of the one before
+it), says which one is in use. Disks from before GemOS 1.1.1 have zeros there
+and their stage 2 in the first home.
+
+A system package brings only a kernel, but the kernel carries the loader it
+was built with. Once the desktop is up, it compares that loader with the one
+on its disk, in the background (`gemfs_update_boot_loader`). If they differ:
+
+1. it writes the new stage 2 into the home that this start did not use, and
+   reads it back;
+2. it writes sector 0 with the new stage 1 and the record. That one write
+   switches to the new loader, from the next start on
+   (`[BOOT] New loader in sector 8160`).
+
+Until the second step the disk starts as it did, and a start after a power
+cut finishes the job. The partition table and a disk signature stay as they
+are. The kernel writes nothing when the disk has this loader already, in setup
+mode, or when sector 0 is not GemOS's own.
+
+Stage 1 starts the previous stage 2 with a **Shift** key held down while the
+computer starts, or by itself when it cannot read the new one. This helps
+against a loader that does not work on a machine, not against a kernel that
+does not.
+
+The loader writes every step on the screen before it starts it. On a machine
+that stops there, the last line names the step:
+
+```text
+GemOS Boot...
+OK
+GemOS Stage 2, revision 2
+  A20: already on
+  Memory map: OK
+  Kernel: ...........................OK
+  Video mode:
+```
+
+The kernel logs the same: `[BOOT] Loader revision 2 from sector 8160, A20
+already on`. `tools/test_loader.py` tests all of this in QEMU.
 
 ## GPK v1
 
@@ -74,7 +117,8 @@ contain before it writes anything.
   (`gemfs_write_boot_kernel`, the header sector last) and runs after the
   next start; the programs built into it reach GemFS then, as always.
   There is one copy: a write that stops half way leaves a disk that does
-  not start.
+  not start. That start also brings [the loader](#the-loader) of the new
+  version, which the start after it uses.
 
 Version Manager compares versions part by part as numbers (`1.10.0` is
 newer than `1.9.0`); a pre-release (`0.3.0-test.2`) comes before the same

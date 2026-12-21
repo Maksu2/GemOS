@@ -1,6 +1,6 @@
-# GemOS — roadmapa do 1.0
+# GemOS — roadmapa
 
-Stan na 30 listopada 2026. Zastępuje kolejność prac z [audytu](AUDIT-2026-09.md) (§8.2): jego etapy 0–5 są zrobione. Etapy poniżej to propozycja kolejności. Każdy z nich dostaje przed startem osobny, szczegółowy plan i rusza dopiero po akceptacji autora.
+Stan na 21 grudnia 2026: wydane jest 1.1.0, trwa 1.1.1 (same poprawki), a następny duży krok autor wybierze po nim. Zastępuje kolejność prac z [audytu](AUDIT-2026-09.md) (§8.2): jego etapy 0–5 są zrobione. Każdy etap dostaje przed startem osobny, szczegółowy plan i rusza dopiero po akceptacji autora.
 
 ## Dokąd idziemy
 
@@ -13,7 +13,7 @@ Stan na 30 listopada 2026. Zastępuje kolejność prac z [audytu](AUDIT-2026-09.
 - aktualizować system i aplikacje z pendrive'a;
 - normalnie wyłączyć komputer.
 
-Wszystko, co nie służy temu celowi, czeka po 1.0 (niżej, „Poczekalnia”).
+To wszystko jest w 1.1. Dokąd dalej, mówi [lista dużych kroków](#duże-kroki-do-wyboru). Reszta pomysłów czeka w poczekalni.
 
 ## Jak pracujemy
 
@@ -42,26 +42,53 @@ Zasady:
 | 0.2 (28.11) | zmiana rozmiaru okien, maksymalizacja, Files z kopiowaniem i usuwaniem, edytor z zaznaczaniem, schowkiem i cofaniem |
 | 0.3 (29.11) | dysk systemowy, paczki GPK i Version Manager, instalacja z płyty, pendrive USB (OHCI), kod i586, ekrany 16/24 bpp. **Pierwszy start na Toshibie (30.11).** |
 | 0.4 (30.11, PR #17) | cały RAM do 2 GB, `malloc` i Rust `alloc` w programach, pliki do 2 GB, dyski do 128 GiB, GemFS rośnie w wolne miejsce |
+| 0.5 (3.12) | płótno, czyli okno z własnymi pikselami, i Paint |
+| 0.6 (3.12) | pendrive w Files, własne dekodery PNG i JPEG, przeglądarka zdjęć |
+| 0.7 (3.12) | wyłączanie przez ACPI i APM, Menedżer zadań, informacje o sprzęcie, zegar, tapeta, log startu na dysku |
+| 0.8 (3.12) | polskie litery: klawiatura, UTF-8 w plikach i nazwach |
+| 0.9 (3.12) | Rich Text jako osobna paczka z ośmioma fontami; w 0.9.1 UHCI, huby i płyta bez emulacji dyskietki |
+| 1.0-rc1 (3.12) | kopiowanie w tle z anulowaniem, rysowanie pasami |
+| 1.1 (11.12, PR #18 i #20) | dolny pasek zadań, Start, płaskie okna i nowe ikony |
 
-## Etapy
+Na Toshibie w grudniu działała wersja 1.0 albo nowsza. Punkty „Na Toshibie” z etapów 0.7–1.1 nie mają jeszcze zapisanych wyników.
 
-### 0.4.x — domknięcie 0.4 (teraz)
+## 1.1.1 — poprawki (teraz)
 
-**Cel:** 0.4.0 działa na Toshibie, zaktualizowane przez USB.
+**Cel:** Toshiba startuje z pendrive'em w porcie, litery nie mają dziur, a CI pilnuje wszystkiego, co już działa.
 
-- Usunąć tymczasowy ZIP z repo, scalić PR #17 i dodać tag `v0.4.0`.
-- To pierwsza aktualizacja przez USB na prawdziwym sprzęcie: 0.3.0 → 0.4.0.
-- Co wyjdzie na sprzęcie, trafia do 0.4.1.
+**Zakres:**
 
-**Na Toshibie:**
+- **Loader** nie czeka w nieskończoność na kontroler klawiatury, naprawdę sprawdza A20 i pisze nazwę każdego kroku, zanim go zacznie.
+- **Loader jedzie z aktualizacją.** Do tej pory paczka podmieniała tylko jądro. Nowy loader trafia obok starego i przełącza się jednym zapisem ([PACKAGES.md](PACKAGES.md#the-loader)). Shift przy starcie uruchamia poprzedni.
+- **Dysk** działa dalej po sektorze, którego nie da się odczytać. Wcześniej jeden taki sektor blokował go do restartu.
+- **Litery** z nachodzących na siebie kresek (A, D, K, t, 4 i inne) nie mają już szpar na złączach, a w Terminalu i edytorze przy 800×600 wracają poprzeczki w „t”, „f” i „z”.
+- **Testy** dziewięciu funkcji, uruchamiane dotąd ręcznie, chodzą w CI, a z nimi aktualizacja z 1.0.0-rc1 i z 1.1.0.
 
-- Version Manager widzi 0.4.0 na pendrivie, a po restarcie pokazuje 0.4.0.
-- Log Viewer:
-  - `[MEM]` pokazuje cały RAM (ok. 160 MB);
-  - jest `Mounted GemFS v3`;
-  - jest `Grew from …`, jeśli dysk ma więcej niż 4 GB.
-- Pliki sprzed aktualizacji są na miejscu.
-- Files, edytor i Terminal działają, Shutdown działa.
+**Na Toshibie, jeszcze na starej wersji:** zdjęcia trzech ekranów.
+
+1. Start z pendrive'em w porcie: ekran, na którym staje.
+2. Hardware Info: sygnatura procesora (CPUID) i lista PCI.
+3. Log Viewer, linie `[GFX] Frames`: ile trwa rysowanie.
+
+**Na Toshibie, po aktualizacji:**
+
+1. Start bez pendrive'a, pendrive podłączony na pulpicie, Version Manager → Update, pendrive wyjęty, restart.
+2. Log Viewer: `[BOOT] New loader in sector 8160`. Jeszcze jeden restart, po nim `[BOOT] Loader revision 2 from sector 8160`.
+3. Start z pendrive'em w porcie. Gdyby stanął: zdjęcie ekranu, a potem start z Shiftem.
+4. Pliki są na miejscu, w literach D i A nie ma szpar, a „t” w Terminalu nie wygląda jak „l”.
+
+## Duże kroki do wyboru
+
+Autor wybiera po 1.1.1. Kolejność poniżej to propozycja.
+
+1. **Pliki w obie strony.** Zapis na pendrive prosto z Files i szybszy zapis na dysk. Dziś z Toshiby nie da się wynieść tekstu, rysunku ani logu. Skopiowanie 1 MB z pendrive'a to 262 polecenia FLUSH CACHE (pomiar w QEMU, 21.12), a wystarczą trzy albo cztery na plik.
+2. **Sieć.** Strony tekstowe po zwykłym HTTP; niektóre portale robi się specjalnie dla starych komputerów. Potrzebny adapter USB–Ethernet albo karta CardBus i sterownik. Prototyp (RTL8139 w QEMU, DHCP, pobranie pliku) leży na gałęzi `codex/1.2-network`. Używa biblioteki lwIP, więc przed etapem autor decyduje: wyjątek od zasady „własny kod” czy własny stos.
+3. **Programowanie w GemOS.** Własny prosty język z rysowaniem, klawiszami i plikami, uruchamiany z edytora.
+4. **Dźwięk i gra.** Najpierw głośniczek PC, potem karta zgodna z Sound Blasterem; do tego mała własna gra.
+
+## Etapy zrobione
+
+Zakres i decyzje z planów, dla pamięci.
 
 ### 0.5 — Płótno
 
@@ -168,7 +195,7 @@ Fonty leżą jako pliki na GemFS, a nie w jądrze, więc dawny limit dyskietki g
 
 ### 1.1 — redesign interfejsu
 
-**Status:** wdrożenie na gałęzi `codex/1.1-redesign`, build testowy. Bazą jest 1.0.0-rc1 (`27e1a69`). Stan i sposób weryfikacji są w [REDESIGN.md](REDESIGN.md).
+**Status:** wydane 11 grudnia jako 1.1.0. Stan i sposób weryfikacji są w [REDESIGN.md](REDESIGN.md).
 
 **Cel:** ujednolicić interfejs GemOS wokół dolnego paska zadań i czytelnych, płaskich okien na DSTN 800×600, z tym samym układem w pozostałych trybach.
 
@@ -193,32 +220,14 @@ Fonty leżą jako pliki na GemFS, a nie w jądrze, więc dawny limit dyskietki g
 - Uruchomić pełną macierz QEMU, w tym 800×600/16 i 32 bpp, skalę 2, `make check-cpu`, przekrojowe scenariusze aplikacji i aktualizację z 1.0 RC przez FAT32/OHCI. Porównać RAM przed i po w tych samych profilach i zachować zrzuty rzeczywistych ekranów. Aktualizacja ma zachować MBR, Stage 1/2, pliki i zainstalowany Rich Text z fontami. Opisać zmiany w AGENTS.md i dokumentacji po implementacji.
 - Na fizycznej Toshibie sprawdzić czytelność belki, ikon i zaznaczeń na DSTN, kliknięcia i klawisze, zmianę fokusu, przewijanie, menu w Files oraz rozpoznanie pendrive’a podłączonego po starcie z HDD. Do próby aktualizacji użyć kopii dysku. Znany problem startu Stage 2 z podłączonym USB pozostaje osobnym zadaniem.
 
-## Etap ruchomy: gra i dźwięk
-
-Może wejść w dowolnym miejscu po 0.5, kiedy przyjdzie ochota:
-
-- **Dźwięk:** najpierw głośniczek PC, potem karta dźwiękowa zgodna z Sound Blasterem, jeśli Toshiba albo QEMU taką ma (Informacje o systemie z 0.7 powiedzą, jaką).
-- **Gra:** mała, własny pomysł, do ustalenia w planie etapu.
-
-## Zależności
-
-```text
-0.5 Płótno ─┬─> 0.6 Zdjęcia ─┬─> 0.7 Laptop na co dzień (tapeta)
-            │                └─> 0.8 Polskie litery (długie nazwy FAT) ─┐
-            ├─> gra i dźwięk (ruchomy)                                  │
-            └─> 0.9 Edytor z formatowaniem <────────────────────────────┘
-```
-
-0.7 (bez tapety) i 0.9.1 nie zależą od niczego nowego: można je przestawić, jeśli sprzęt tego zażąda.
-
 ## Ograniczenia, o których pamiętamy
 
 - **Toshiba Satellite 2060CDS:**
   - AMD K6-2 366 MHz bez CMOV, ok. 160 MB RAM;
   - S3 ViRGE/MX 2 MB, czyli 800×600×32 na wolnym ekranie DSTN;
   - USB przez NEC OHCI, BIOS z ACPI.
-  - Napęd CD martwy, a BIOS nie startuje z USB. Aktualizacje idą tylko przez paczkę GPK na pendrivie. Gdy system przestanie startować, ratunkiem jest przełożenie dysku do Asusa i instalacja z płyty.
-- **Dyskietek nie używamy.** Instalacja jest z płyty, aktualizacje przez USB. Od 0.9.1 płyta startuje bez emulacji El Torito. Rozmiar instalowanego jądra ogranicza obszar startowy dysku, około 4 MB. Zgodność wsteczna BIOS-u i dotychczasowe limity paczek są opisane w [dokumentacji sprzętu](HARDWARE-091.md).
+  - Napęd CD martwy, a BIOS nie startuje z USB. Aktualizacje idą tylko przez paczkę GPK na pendrivie. Gdy po aktualizacji zawiedzie nowy loader, pomaga start z Shiftem. Gdy zawiedzie jądro, ratunkiem jest przełożenie dysku do Asusa i instalacja z płyty.
+- **Dyskietek nie używamy.** Instalacja jest z płyty, aktualizacje przez USB. Od 0.9.1 płyta startuje bez emulacji El Torito. Rozmiar jądra ogranicza obszar startowy dysku (4 161 024 bajty). Zgodność wsteczna BIOS-u i dotychczasowe limity paczek są opisane w [dokumentacji sprzętu](HARDWARE-091.md).
 - **Zmiana ABI psuje stare paczki aplikacji**, jak przy 0.4. Plan etapu mówi to wprost.
 - **Ograniczenia formatów:** RAM ponad 2 GB nieużywany, dysk do 128 GiB (LBA28).
 
@@ -226,10 +235,10 @@ Może wejść w dowolnym miejscu po 0.5, kiedy przyjdzie ochota:
 
 Pomysły bez miejsca w planie. Wracają przy przeglądzie roadmapy albo na prośbę autora.
 
-- Sieć: karta PCMCIA/CardBus, sterownik karty, TCP/IP. Duże; czy w ogóle, do decyzji.
-- Zapis na pendrive (eksport zdjęć i plików).
 - Klawiatura i mysz USB oraz EHCI (USB 2.0).
 - DMA na IDE (szybszy dysk), LBA48 (dyski ponad 128 GiB).
+- Szybszy zapis do pamięci ekranu (write-combining), jeśli pomiar z Toshiby pokaże, że to on hamuje.
+- Wspólny schowek dla wszystkich programów (dziś każdy ma własny).
 - Warstwy, zaznaczanie i przycinanie w Paincie.
 - Powłoka w userlandzie, GUI w userlandzie.
 - Alternatywne palety oraz opcjonalne przeciąganie okien obrysem po pomiarach na fizycznym sprzęcie.
