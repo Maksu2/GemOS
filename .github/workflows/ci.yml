@@ -127,6 +127,7 @@ jobs:
             build/install.img
             build/gemos.iso
             build/GEMOS.GPK
+            build/RICHTEXT.GPK
           if-no-files-found: error
           retention-days: 1
 
@@ -185,7 +186,7 @@ jobs:
             --floppy build/release-input/update.img \
             --install build/release-input/install.img \
             --cd build/release-input/gemos.iso --gpk build/release-input/GEMOS.GPK \
-            --version "$version"
+            --richtext build/release-input/RICHTEXT.GPK --version "$version"
 
       - uses: actions/upload-artifact@v4
         with:

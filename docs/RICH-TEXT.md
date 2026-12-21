@@ -13,6 +13,11 @@ Format dysku GemFS pozostaje bez zmian.
 
 ## Instalacja z USB
 
+Od 1.1.1 paczka Rich Text jest w wydaniu: osobno
+(`GemOS-*-rich-text.gpk`) i w `GemOS-*-usb-update.zip` razem z systemem.
+Wystarczy wypakować ZIP na pendrive i wybrać obie paczki w Version Managerze
+(**Start → Versions**). Kroki poniżej opisują pierwszą instalację na 0.8.1.
+
 1. Umieść `GEMOS.GPK` i `RICHTEXT.GPK` w katalogu głównym pendrive’a FAT32.
 2. W GemOS 0.8.1 wybierz **Apps → Version Manager**, zaznacz **GemOS 0.9.0**
    i wybierz **Update**. Po zapisaniu uruchom ponownie GemOS z dysku.
