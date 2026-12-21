@@ -273,7 +273,9 @@ static int ata_start(const ata_device_t *dev, uint32_t lba, uint32_t count,
 
   ata_select(dev, (uint8_t)(lba >> 24));
   result = ata_wait_not_busy(dev, ATA_IO_TIMEOUT_MS);
-  if (result != ATA_OK) {
+  /* Until it gets a command, the drive still shows the error of the one
+   * before: one bad sector must not take the rest of the disk with it. */
+  if (result != ATA_OK && result != ATA_ERR_DEVICE) {
     return result;
   }
   outb(dev->io_base + ATA_REG_SECTOR_COUNT, (uint8_t)count); /* 256 -> 0 */
