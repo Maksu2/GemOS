@@ -113,24 +113,25 @@ class StorageTest(LaptopTest):
                      (f' ({problem})' if problem else ''))
 
     def verify_crystal(self, shot):
+        """The crystal of the built-in wallpaper, centred above the taskbar
+        (kernel/gui/default_wallpaper.c). Its shape is given for 800x600."""
         self.pointer.home()
         self.pointer.move_to((320, 12))
         image = self.screendump(shot)
-        scale = min(image.width, image.height)
-        cx, cy = image.width // 2, image.height * 51 // 100
+        work = image.height - smoke.DOCK_HEIGHT * smoke.UI_SCALE
+        scale = max(image.width / 800, work / 556)
+        cx, cy = image.width // 2, work // 2
         colors = {smoke.rounded(bytes.fromhex(color)) for color in
-                  ('3a566f', '2b4059', '45647b', '365068',
-                   '2d485f', '22394f', '314e64', '20364e')}
-        left, top, right, bottom = image.width, image.height, 0, 0
-        for y in range(cy - scale // 3, cy + scale // 3):
-            for x in range(cx - scale // 4, cx + scale // 4):
-                if smoke.rounded(image.rgb(x, y)) in colors:
-                    left, top = min(left, x), min(top, y)
-                    right, bottom = max(right, x), max(bottom, y)
-        actual = right - left + 1, bottom - top + 1
-        expected = 198 * scale // 600, 289 * scale // 600
+                  ('3b536b', '32475c', '2d4055', '2b3d51', '384f67', '283a4c')}
+        reach = int(150 * scale)
+        points = [(x, y) for y in range(cy - reach, cy + reach) for x in range(cx - reach, cx + reach)
+                  if smoke.rounded(image.rgb(x, y)) in colors]
+        self.require(points, 'the crystal is on the screen')
+        actual = (min(x for x, _ in points) - cx, min(y for _, y in points) - cy,
+                  max(x for x, _ in points) - cx + 1, max(y for _, y in points) - cy + 1)
+        expected = tuple(round(v * scale) for v in (-137.5, -128, 137.5, 97))
         self.require(all(abs(a - b) <= 3 for a, b in zip(actual, expected)),
-                     f'{image.width}x{image.height}: crystal bounds {actual}, expected {expected}')
+                     f'{image.width}x{image.height}: crystal at {actual}, expected {expected}')
 
     def persist(self):
         self.prepare_disks()
@@ -165,8 +166,7 @@ class StorageTest(LaptopTest):
             self.click_client(settings, 180, 100)
             self.wait_line('[WALLPAPER] Default restored')
             self.close_window(settings)
-            default = {point: smoke.wallpaper_sky(point[1] * smoke.UI_SCALE, smoke.SCREEN_SIZE[1])
-                       for point in expected}
+            default = {point: smoke.DESKTOP_RGB for point in expected}
             self.verify_pixels('wallpaper-default', default)
             self.shutdown()
         finally:
@@ -186,7 +186,7 @@ class StorageTest(LaptopTest):
         self.start_qemu('serial-moved-image.log')
         try:
             self.require(self.boot() and self.desktop(), 'missing source uses the default wallpaper')
-            self.wait_line('[WALLPAPER] Saved image unavailable; using current background')
+            self.wait_line('[WALLPAPER] Image unavailable; using current background')
             self.shutdown()
         finally:
             self.stop_qemu()

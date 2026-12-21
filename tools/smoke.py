@@ -733,6 +733,16 @@ def disk_kernel(path):
         return f.read(size)
 
 
+def disk_version(path):
+    """The version in that kernel's header (kernel/entry.S)."""
+    return disk_kernel(path)[12:36].rstrip(b"\0").decode()
+
+
+def this_version():
+    with open(os.path.join(ROOT_DIR, "VERSION")) as f:
+        return f.read().strip()
+
+
 def copy_disk(source, target):
     """Preserve raw bytes and logical size without allocating runs of zeroes."""
     with open(source, "rb") as src, open(target, "wb") as dst:
@@ -1101,8 +1111,7 @@ class Smoke:
                                  package], capture_output=True)
         if result.returncode:
             raise SmokeError(result.stderr.decode(errors="replace").strip())
-        with open(os.path.join(ROOT_DIR, "VERSION")) as f:
-            self.new_version = f.read().strip()
+        self.new_version = this_version()
 
     def upgrade(self):
         """The old system installs this build's GEMOS.GPK from the stick."""

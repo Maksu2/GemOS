@@ -10,6 +10,10 @@ import smoke
 from test_usb_files import options
 
 
+SETTINGS = ("Date & Time", "Wallpaper")  # kernel/gui/topbar/topbar.c, shell_init
+MENU_ROW = 28                            # MENU_ITEM_HEIGHT
+
+
 class LaptopTest(smoke.Smoke):
     def require(self, value, label):
         if not self.check(bool(value), label):
@@ -27,9 +31,19 @@ class LaptopTest(smoke.Smoke):
         self.pointer.move_to(smoke.menu_item(menu[0] + 20, item))
         self.pointer.click()
 
+    def choose_setting(self, item):
+        """Start -> Settings opens a menu right above the taskbar."""
+        self.launch_menu("settings", None, None)
+        time.sleep(0.25)
+        bottom = smoke.SCREEN_SIZE[1] // smoke.UI_SCALE - smoke.DOCK_HEIGHT - 8
+        self.pointer.move_to((100, bottom - 1 - MENU_ROW * (len(SETTINGS) - item) + MENU_ROW // 2))
+        self.pointer.click()
+
     def system_window(self, title, item):
         since = len(self.log_text())
-        if smoke.REDESIGN_UI and title in ("Task Manager", "Hardware Info"):
+        if smoke.REDESIGN_UI and title in SETTINGS:
+            self.choose_setting(SETTINGS.index(title))
+        elif smoke.REDESIGN_UI:
             self.launch_menu("hardware" if title == "Hardware Info" else "task manager", None, None)
         else:
             self.choose(smoke.MENU_GEMOS, item)
