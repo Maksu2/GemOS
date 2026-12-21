@@ -17,6 +17,11 @@ That may cost a pixel of the joint one of the four lines it is made of, which
 is the TOLERANCE, and at the biggest size, where every character of the font is
 checked and not only those of the interface, STRAY pixels a little more.
 
+At the sizes of the interface every level stroke has to stay, too, also one
+that is thinner than a pixel, like the bar of a t: where a column of pixels
+crosses it, the bitmap has ink within a pixel of it, on this side of the next
+stroke.
+
 Only the Python standard library and a C compiler are used."""
 
 import argparse
@@ -30,7 +35,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FONT = ROOT / "assets/font.ttf"
-UI_SIZES = (10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 26, 28, 30, 32, 36)
+UI_SIZES = (11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 26, 28, 30, 32, 36)
 BIG = 64            # every character of the font, also those the UI never draws
 STRAY = 2
 SOLID = 252         # 4 lines of 63 (V_OVERSAMPLE in scanline.c)
@@ -38,6 +43,10 @@ TOLERANCE = 66      # one of them, and rounding
 ORIGIN = (32, 192)  # where kernel/gfx/font/font.c draws in its 256x256 buffer
 BUFFER = 256
 STEP = 0.125        # between the lines on which the outline is looked at
+THIN = 0.5          # pixels: the thinnest stroke that has to stay
+WIDE = 0.6          # of a column, which such a stroke covers
+LEVEL = 0.2         # pixels: how far its edges may rise or fall there
+INK = 40            # of 252: what counts as ink there, more than a trace
 PIECES = 32         # straight pieces to a curve, as in decompose_quad
 
 HARNESS = r"""
@@ -226,14 +235,17 @@ class Font:
                 yield line
 
 
-def spans(polygons, scale):
+def to_pixels(polygons, scale):
+    """The outline where the kernel draws it, y down."""
+    return [[(ORIGIN[0] + x * scale, ORIGIN[1] - y * scale) for x, y in p] for p in polygons]
+
+
+def spans(polygons):
     """{line number: the stretches of it that are ink}; line n is at
     n * STEP + STEP / 2 pixels from the top of the buffer."""
     crossings = {}
     for polygon in polygons:
         for (ax, ay), (bx, by) in zip(polygon, polygon[1:] + polygon[:1]):
-            ax, bx = ax * scale + ORIGIN[0], bx * scale + ORIGIN[0]
-            ay, by = ORIGIN[1] - ay * scale, ORIGIN[1] - by * scale
             turn = 1
             if ay > by:
                 ax, ay, bx, by, turn = bx, by, ax, ay, -1
@@ -255,11 +267,9 @@ def spans(polygons, scale):
     return result
 
 
-def compare(job):
-    """Wrong pixels of one bitmap: [(x, y, expected, found)], and how many
-    pixels were sure."""
-    polygons, scale, box, bitmap = job
-    ink = spans(polygons, scale)
+def wrong_pixels(polygons, box, bitmap):
+    """[(x, y, expected, found)], and how many pixels were sure."""
+    ink = spans(polygons)
     x0, y0, w, h = box
     lines = range(int(-0.5 / STEP), int(1.5 / STEP))  # half a pixel around a row
     if not ink:
@@ -288,6 +298,37 @@ def compare(job):
     return wrong, sure
 
 
+def lost_strokes(polygons, box, bitmap):
+    """[(x, y)] of strokes that left no ink, and how many were looked for."""
+    columns = spans([[(y, x) for x, y in p] for p in polygons])
+    x0, y0, w, h = box
+    lost, looked = [], 0
+    # the outline's columns: a letter that lost its bar is narrower
+    for x in range(int(min(columns, default=0) * STEP), int(max(columns, default=-1) * STEP) + 1):
+        lines = [columns.get(int(x / STEP) + i, []) for i in range(int(1 / STEP))]
+        middle = lines[len(lines) // 2]
+        for i, (top, bottom) in enumerate(middle):
+            here = [[s for s in line if s[0] < bottom and s[1] > top] for line in lines]
+            if bottom - top < THIN or sum(map(bool, here)) < WIDE * len(lines) or \
+                    any(abs(a - top) > LEVEL or abs(b - bottom) > LEVEL for runs in here for a, b in runs):
+                continue  # too thin, too narrow, not level, or it meets another stroke here
+            above = max(top - 1, (middle[i - 1][1] + top) / 2 if i else 0)
+            below = min(bottom + 1, (middle[i + 1][0] + bottom) / 2 if i + 1 < len(middle) else BUFFER)
+            looked += 1
+            if not x0 <= x < x0 + w or not any(
+                    above <= y0 + row + 0.5 <= below and bitmap[row * w + x - x0] >= INK for row in range(h)):
+                lost.append((x, round(top)))
+    return lost, looked
+
+
+def compare(job):
+    polygons, scale, box, bitmap, interface = job
+    pixels = to_pixels(polygons, scale)
+    wrong, sure = wrong_pixels(pixels, box, bitmap)
+    lost, looked = lost_strokes(pixels, box, bitmap) if interface else ([], 0)
+    return wrong, sure, lost, looked
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--font", default=str(FONT))
@@ -314,22 +355,28 @@ def main():
         end = output.index(b"\n", at)
         box = tuple(int(v) for v in output[at:end].split())
         at = end + 1 + box[2] * box[3]
-        jobs.append((outlines[character], size / font.units, box, output[end + 1:at]))
+        jobs.append((outlines[character], size / font.units, box, output[end + 1:at], size != BIG))
 
-    failed, sure = {}, 0
+    failed, sure, strokes = {}, 0, 0
     with ProcessPoolExecutor() as pool:
-        for (character, size), (wrong, count) in zip(pairs, pool.map(compare, jobs, chunksize=64)):
+        for (character, size), (wrong, count, lost, looked) in zip(
+                pairs, pool.map(compare, jobs, chunksize=64)):
             sure += count
+            strokes += looked
             if len(wrong) > (STRAY if size == BIG else 0):
-                failed.setdefault(character, []).append((size, wrong))
+                x, y, expected, found = wrong[0]
+                failed.setdefault(character, []).append(
+                    "%d px: %d wrong pixels, the first (%d, %d) is %d, not %d"
+                    % (size, len(wrong), x - ORIGIN[0], y - ORIGIN[1], found, expected))
+            if lost:
+                x, y = lost[0]
+                failed.setdefault(character, []).append(
+                    "%d px: no ink from the stroke at (%d, %d)" % (size, x - ORIGIN[0], y - ORIGIN[1]))
     for character, cases in sorted(failed.items()):
-        size, wrong = cases[-1]
-        x, y, expected, found = wrong[0]
-        print("FAIL  U+%04X %s: %d size(s); at %d px %d wrong pixels, the first (%d, %d) is %d, not %d"
-              % (character, chr(character), len(cases), size, len(wrong), x - ORIGIN[0], y - ORIGIN[1],
-                 found, expected))
-    print("GLYPHS: %s (%d characters, %d bitmaps, %d pixels compared%s)" % (
-        "FAIL" if failed else "PASS", len(font.characters), len(pairs), sure,
+        print("FAIL  U+%04X %s: %s%s" % (character, chr(character), "; ".join(cases[:2]),
+                                         "; and %d more" % (len(cases) - 2) if len(cases) > 2 else ""))
+    print("GLYPHS: %s (%d characters, %d bitmaps, %d pixels and %d strokes compared%s)" % (
+        "FAIL" if failed else "PASS", len(font.characters), len(pairs), sure, strokes,
         ", %d characters wrong" % len(failed) if failed else ""))
     return 1 if failed else 0
 

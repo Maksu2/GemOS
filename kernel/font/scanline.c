@@ -208,12 +208,86 @@ static void fill_span(rasterizer_t *r, int y, float x_start, float x_end) {
   }
 }
 
+/* A level stretch of the outline: a straight edge, or the top or bottom of a
+ * curve, whose control points are level with it. */
+typedef struct {
+  float y;
+  float from, to;
+  bool rightwards;
+} level_t;
+
+static int snap(float y) { return (int)(y + 0.5f); }
+
+/*
+ * The snapping above puts both edges of a horizontal stroke on whole pixels.
+ * On a stroke thinner than a pixel they may meet, and it is gone: at 12 px,
+ * the size of the Terminal, t and f lost their bars. One edge of such a stroke
+ * moves on by a pixel. It is the lower one, so that letters keep a common
+ * height, but the upper one on the baseline.
+ */
+static void keep_thin_strokes(tt_glyph_t *glyph, float sy, float oy) {
+  tt_point_t *points = glyph->points;
+  level_t *levels;
+  int count = 0;
+  float area = 0.0f;
+
+  if (glyph->point_count <= 0) return;
+  levels = (level_t *)font_alloc((size_t)glyph->point_count * sizeof(level_t));
+  if (!levels) return;
+  for (int c = 0; c < glyph->contour_count; ++c) {
+    int start = c == 0 ? 0 : glyph->contours[c - 1] + 1;
+    int end = glyph->contours[c];
+
+    for (int i = start; i <= end; ++i) {
+      const tt_point_t *a = &points[i];
+      const tt_point_t *b = &points[i == end ? start : i + 1];
+
+      area += a->x * b->y - b->x * a->y;
+      if (a->y == b->y && a->x != b->x) {
+        levels[count++] = (level_t){a->y, a->x < b->x ? a->x : b->x,
+                                    a->x < b->x ? b->x : a->x, a->x < b->x};
+      }
+    }
+  }
+
+  /* Ink is on one side of the outline: on a clockwise one, below what runs to
+   * the right. */
+  bool upper_runs_right = area < 0.0f;
+  for (int i = 0; i < count; ++i) {
+    const level_t *lower = &levels[i];
+    const level_t *upper = NULL;
+
+    if (lower->rightwards == upper_runs_right) continue;
+    for (int j = 0; j < count; ++j) {
+      const level_t *l = &levels[j];
+
+      if (l->rightwards == upper_runs_right && l->y > lower->y &&
+          l->from < lower->to && l->to > lower->from &&
+          (!upper || l->y < upper->y)) {
+        upper = l;
+      }
+    }
+    if (!upper) continue;
+
+    int row = snap(lower->y * sy + oy);
+    if (snap(upper->y * sy + oy) != row) continue;
+    bool on_baseline = row == snap(oy);
+    float edge = on_baseline ? upper->y : lower->y;
+    float moved = ((float)(on_baseline ? row - 1 : row + 1) - oy) / sy;
+    for (int p = 0; p < glyph->point_count; ++p) {
+      if (points[p].y == edge) points[p].y = moved;
+    }
+  }
+  font_free(levels);
+}
+
 void rasterizer_draw_glyph(rasterizer_t *r, tt_glyph_t *glyph, float scale_x,
                            float scale_y, float offset_x, float offset_y) {
   if (!r || !glyph)
     return;
 
   r->edge_count = 0;
+  keep_thin_strokes(glyph, scale_y, offset_y);
 
   /* 1. Decompose to edges */
   for (int c = 0; c < glyph->contour_count; c++) {

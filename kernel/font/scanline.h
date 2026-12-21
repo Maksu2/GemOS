@@ -30,7 +30,8 @@ void rasterizer_clear(rasterizer_t *r);
 
 /* Rasterize a TrueType glyph into the buffer. What the outline winds around
  * is ink: strokes that overlap, as in Inter's A, D or t, are one shape. */
-/* Supports separate X/Y scaling (e.g. scale_y = -scale_x for flip) */
+/* Supports separate X/Y scaling (e.g. scale_y = -scale_x for flip). May move
+ * points of the glyph, to keep thin strokes. */
 void rasterizer_draw_glyph(rasterizer_t *r, tt_glyph_t *glyph, float scale_x,
                            float scale_y, float offset_x, float offset_y);
 
