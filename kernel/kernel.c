@@ -358,8 +358,10 @@ static void boot_info_log(void) {
 
     serial_print("[BOOT] Loader revision ");
     serial_print_dec(boot_info.loader_revision);
-    serial_print(" from sector ");
-    serial_print_dec(boot_info.loader_lba);
+    if (boot_info.loader_lba != 0U) {
+      serial_print(" from sector ");
+      serial_print_dec(boot_info.loader_lba);
+    }
     serial_print(", A20 ");
     serial_print(method < sizeof(a20) / sizeof(a20[0]) ? a20[method] : "on");
     serial_print("\n");
@@ -381,6 +383,33 @@ static void boot_info_log(void) {
     }
     serial_print_hex((uint32_t)entry->length);
     serial_print(entry->type == E820_USABLE ? " usable\n" : " reserved\n");
+  }
+}
+
+/* The loader this kernel was built with (build/boot.bin, build/loader.bin) */
+extern uint8_t _binary_boot_bin_start[];
+extern uint8_t _binary_loader_bin_start[];
+
+/* On the disk worker: a system package replaces only the kernel, and this
+ * is how its loader gets to the disk. */
+static void update_loader(const void *unused) {
+  int result;
+
+  (void)unused;
+  if (!gemfs_boot_verified()) {
+    return; /* no GemFS, or a disk that needs tools/mkgemfs check first */
+  }
+  result = gemfs_update_boot_loader(_binary_boot_bin_start,
+                                    _binary_loader_bin_start,
+                                    boot_info.loader_lba);
+  if (result > 0) {
+    serial_print("[BOOT] New loader in sector ");
+    serial_print_dec((uint32_t)result);
+    serial_print(", used from the next start\n");
+  } else if (result < 0) {
+    serial_print("[BOOT] Loader not updated: ");
+    serial_print(gemfs_error(result));
+    serial_print("\n");
   }
 }
 
@@ -605,6 +634,9 @@ void kernel_main(const boot_info_t *loader_info) {
 #else
   process_seed_userland();
 #endif
+  if (!setup_mode()) {
+    (void)disk_work_submit(update_loader, NULL, 0);
+  }
   package_init(); /* installed apps into the Apps menu */
   wallpaper_restore();
   setup_init();   /* setup mode: GemOS Setup opens */

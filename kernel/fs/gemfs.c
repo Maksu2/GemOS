@@ -1554,6 +1554,129 @@ int gemfs_write_boot_kernel(const uint8_t *image, uint32_t size) {
   return result;
 }
 
+/* Sector 0 of a disk that GemOS made, of any version: stage 1 says so. */
+static int is_boot_sector(const uint8_t *sector) {
+  static const char text[] = "GemOS Boot";
+  const uint32_t length = sizeof(text) - 1U;
+
+  if (sector[SECTOR_SIZE - 2U] != 0x55U || sector[SECTOR_SIZE - 1U] != 0xAAU) {
+    return 0;
+  }
+  for (uint32_t i = 0; i + length <= BOOT_STAGE1_SIZE; ++i) {
+    if (memcmp(sector + i, text, length) == 0) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static int is_stage2_home(uint32_t lba) {
+  return lba == BOOT_STAGE2_FIRST_LBA || lba == BOOT_STAGE2_SECOND_LBA;
+}
+
+/* Sector 0, whose old contents are in sector_buf, with this stage 1 and a
+ * record that names stage 2 and the one before it. work: two sectors. */
+static int write_boot_sector(const uint8_t *stage1, uint32_t stage2_lba,
+                             uint32_t previous_lba, uint8_t *work) {
+  boot_loader_record_t record;
+
+  memcpy(record.magic, BOOT_LOADER_RECORD_MAGIC, sizeof(record.magic));
+  record.stage2_lba = stage2_lba;
+  record.previous_lba = previous_lba;
+  memcpy(work, sector_buf, SECTOR_SIZE);
+  memcpy(work, stage1, BOOT_STAGE1_SIZE);
+  memcpy(work + BOOT_LOADER_RECORD, &record, sizeof(record));
+  if (ata_write(fs_device, 0, 1, work) == ATA_OK &&
+      ata_read(fs_device, 0, 1, work + SECTOR_SIZE) == ATA_OK &&
+      memcmp(work, work + SECTOR_SIZE, SECTOR_SIZE) == 0) {
+    return GEMFS_OK;
+  }
+  (void)ata_write(fs_device, 0, 1, sector_buf);
+  return GEMFS_ERR_IO;
+}
+
+/*
+ * A system package brings only a kernel, so the kernel carries its loader
+ * along and puts it on the disk itself. Stage 2 goes into the home that
+ * this start did not use (kernel/include/boot_layout.h) and is read back;
+ * then one write, of sector 0, switches to it. Before that write the disk
+ * starts as it did, and after it stage 1 still knows the stage 2 that
+ * started this kernel, which is proof that it works on this machine.
+ */
+int gemfs_update_boot_loader(const uint8_t *stage1, const uint8_t *stage2,
+                             uint32_t running) {
+  const uint32_t size = BOOT_STAGE2_SECTORS * SECTOR_SIZE;
+  boot_loader_record_t record;
+  uint32_t target;
+  uint8_t *work;
+  int result = fs_lock();
+
+  if (result != GEMFS_OK) {
+    return result;
+  }
+  work = (uint8_t *)kalloc(size);
+  if (fs_device < 0) {
+    result = GEMFS_ERR_NOFS;
+  } else if (fs_base < BOOT_AREA_SECTORS) {
+    result = GEMFS_ERR_NOBOOT;
+  } else if (work == NULL) {
+    result = GEMFS_ERR_NOSPC;
+  } else if (ata_read(fs_device, 0, 1, sector_buf) != ATA_OK) {
+    result = GEMFS_ERR_IO;
+  } else if (!is_boot_sector(sector_buf)) {
+    result = GEMFS_ERR_NOBOOT; /* another system starts this disk */
+  }
+  if (result != GEMFS_OK) {
+    goto done;
+  }
+  memcpy(&record, sector_buf + BOOT_LOADER_RECORD, sizeof(record));
+  if (memcmp(record.magic, BOOT_LOADER_RECORD_MAGIC, sizeof(record.magic)) !=
+      0) {
+    record.stage2_lba = BOOT_STAGE2_FIRST_LBA; /* before GemOS 1.1.1 */
+    record.previous_lba = BOOT_STAGE2_FIRST_LBA;
+  } else if (!is_stage2_home(record.stage2_lba) ||
+             !is_stage2_home(record.previous_lba)) {
+    result = GEMFS_ERR_NOBOOT; /* a layout this kernel does not know */
+    goto done;
+  }
+  if (memcmp(sector_buf, stage1, BOOT_LOADER_RECORD) == 0 &&
+      ata_read(fs_device, record.stage2_lba, BOOT_STAGE2_SECTORS, work) ==
+          ATA_OK &&
+      memcmp(work, stage2, size) == 0) {
+    goto done; /* this loader is there already */
+  }
+
+  if (running != record.stage2_lba && running != record.previous_lba) {
+    /* a loader that does not say where it was is older than the record */
+    running = record.previous_lba;
+  }
+  target = running == BOOT_STAGE2_FIRST_LBA ? BOOT_STAGE2_SECOND_LBA
+                                            : BOOT_STAGE2_FIRST_LBA;
+  if (target == record.stage2_lba) {
+    /* started from the previous one: until the new one is written, that
+     * is what starts, not a stage 2 that is half new */
+    result = write_boot_sector(stage1, running, running, work);
+  }
+  if (result == GEMFS_OK &&
+      (ata_write(fs_device, target, BOOT_STAGE2_SECTORS, stage2) != ATA_OK ||
+       ata_read(fs_device, target, BOOT_STAGE2_SECTORS, work) != ATA_OK ||
+       memcmp(work, stage2, size) != 0)) {
+    result = GEMFS_ERR_IO;
+  }
+  if (result == GEMFS_OK) {
+    result = write_boot_sector(stage1, target, running, work);
+  }
+  if (result == GEMFS_OK) {
+    result = (int)target;
+  }
+done:
+  if (work != NULL) {
+    kfree(work);
+  }
+  fs_unlock();
+  return result;
+}
+
 void gemfs_shutdown(void) {
   /* Waits for a call in progress, then never gives the lock back. Every
    * disk write ends with FLUSH CACHE (drivers/ata.c), so the disk then

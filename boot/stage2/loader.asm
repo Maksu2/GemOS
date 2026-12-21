@@ -25,8 +25,9 @@
 STAGE2_SECTORS      equ 32          ; Size of Stage 2 in sectors (must match Stage 1)
 KERNEL_START_SECTOR equ 33          ; Kernel starts after Stage 1 (1) + Stage 2 (32)
 KERNEL_MAGIC        equ 0x4B4D4547  ; "GEMK": header in kernel/entry.S
-KERNEL_MAX_SECTORS  equ 8192 - 33   ; the boot area in front of the GemFS
-                                    ; partition (kernel/include/boot_layout.h)
+KERNEL_MAX_SECTORS  equ 8192 - 32 - 33 ; the boot area in front of the GemFS
+                                    ; partition, without Stage 2's second
+                                    ; home (kernel/include/boot_layout.h)
 BUFFER_SEG          equ 0x2000      ; read buffer at 0x20000 (64 KB aligned,
                                     ; so no floppy DMA crosses a 64 KB line)
 %ifdef ELTORITO_CD
@@ -41,6 +42,10 @@ E820_CALLS          equ 128         ; INT 15h calls for the memory map, at most
 A20_CHECKS          equ 20000       ; looks at the A20 line, 1 us or more each
 KBC_WAITS           equ 60000       ; reads of the keyboard controller's status
 KBC_NONE            equ 32          ; this many times FFh: there is none
+
+; What Stage 1 leaves in memory: its loader record (boot/stage1/boot.asm)
+LOADER_RECORD       equ 0x7C00 + 424
+LOADER_RECORD_MAGIC equ 0x4C4D4547  ; "GEML"
 
 ; Raise it whenever this loader changes. The kernel logs it, and it is in the
 ; first line on the screen.
@@ -60,7 +65,11 @@ stage2_start:
     mov [cd_kernel_lba], ebp       ; from the no-emulation bootstrap
     mov dword [bi_boot_cd], 2
 %else
-    mov dword [bi_loader_lba], 1
+    cmp dword [LOADER_RECORD], LOADER_RECORD_MAGIC
+    jne .no_record
+    mov eax, [LOADER_RECORD + 4]    ; the sector this loader was read from
+    mov [bi_loader_lba], eax
+.no_record:
     call check_cd
 %endif
 
