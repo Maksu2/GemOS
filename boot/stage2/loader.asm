@@ -36,6 +36,16 @@ MEDIA_SHIFT         equ 9           ; disk sectors
 %endif
 CHUNK_SECTORS       equ 32768 >> MEDIA_SHIFT
 READ_RETRIES        equ 3
+E820_CALLS          equ 128         ; INT 15h calls for the memory map, at most
+
+A20_CHECKS          equ 20000       ; looks at the A20 line, 1 us or more each
+KBC_WAITS           equ 60000       ; reads of the keyboard controller's status
+KBC_NONE            equ 32          ; this many times FFh: there is none
+
+; Raise it whenever this loader changes. The kernel logs it, and it is in the
+; first line on the screen.
+%define LOADER_REVISION 2
+%defstr LOADER_REVISION_TEXT LOADER_REVISION
 
 PROTECTED_MODE_BASE equ 0x100000    ; 1MB - where kernel will be in PM
 
@@ -50,30 +60,39 @@ stage2_start:
     mov [cd_kernel_lba], ebp       ; from the no-emulation bootstrap
     mov dword [bi_boot_cd], 2
 %else
+    mov dword [bi_loader_lba], 1
     call check_cd
 %endif
-    
-    ; Print welcome message
+
+    ; Every step says its name before it starts: when a machine stops here,
+    ; the last words on the screen are the step that did not end.
     mov si, msg_stage2
     call print_string
-    
+
     ; Step 1: Enable A20 line
-    call enable_a20
-    mov si, msg_a20_ok
+    mov si, msg_a20
     call print_string
-    
-    ; Step 2: Get memory map
-    call get_memory_map
-    mov si, msg_memmap_ok
+    call enable_a20             ; SI = how
     call print_string
 
-    ; Step 3: Load kernel to temporary location
-    call load_kernel
-    mov si, msg_kernel_ok
+    ; Step 2: Get memory map
+    mov si, msg_memmap
     call print_string
-    
+    call get_memory_map
+    mov si, msg_ok
+    call print_string
+
+    ; Step 3: Load the kernel, a dot for every chunk
+    mov si, msg_kernel
+    call print_string
+    call load_kernel
+    mov si, msg_ok
+    call print_string
+
     ; Step 4: the VGA BIOS 8x16 font, for the kernel's text console
     ; (INT 10h AX=1130h BH=06h: ES:BP, CX = bytes per character)
+    mov si, msg_video
+    call print_string
     push bp
     mov ax, 0x1130
     mov bh, 0x06
@@ -86,13 +105,11 @@ stage2_start:
     mov [bi_font_8x16], eax
     pop bp
 
-    ; Step 5: Set up VBE graphics mode
+    ; Step 5: Set up VBE graphics mode. The text screen is gone then.
     xor ax, ax
     mov es, ax                  ; Reset ES for VBE calls (ES:DI)
     call setup_vbe
-    mov si, msg_vbe_ok
-    call print_string
-    
+
     ; Step 6: Switch to Protected Mode
     cli                         ; Disable interrupts
     lgdt [gdt_descriptor]       ; Load GDT
@@ -106,135 +123,134 @@ stage2_start:
     jmp 0x08:protected_mode_entry
 
 ; =============================================================================
-; A20 Line Enable
+; A20 line. Many machines start with it on, so look before touching anything.
+; Then the BIOS, which knows its own machine; the keyboard controller, the
+; oldest way; and port 92h. No step waits for ever: a machine may have no
+; keyboard controller, and a BIOS that stands in for it, so that a USB
+; keyboard works, may not answer.
+; Returns SI = what to say, and the way in bi_a20_method (1-4).
 ; =============================================================================
 enable_a20:
-    ; Try keyboard controller method
-    call a20_keyboard
+    mov bx, a20_ways
+.look:
+    inc dword [bi_a20_method]
+    mov si, [bx]
     call check_a20
-    jnz .done
-    
-    ; Try Fast A20 (port 0x92)
-    call a20_fast
-    call check_a20
-    jnz .done
-    
-    ; Try BIOS method
-    call a20_bios
-    call check_a20
-    jnz .done
-    
-    ; A20 failed
-    mov si, msg_a20_fail
+    jnz .on
+    mov ax, [bx + 2]
+    test ax, ax
+    jz .failed
+    push bx
+    call ax
+    pop bx
+    add bx, 4
+    jmp .look
+.on:
+    ret
+.failed:
+    mov si, msg_failed
     call print_string
     jmp halt
 
-.done:
+; What to say if A20 is on now, and what to try if it is not
+a20_ways:
+    dw msg_a20_was_on,   a20_bios
+    dw msg_a20_bios,     a20_keyboard
+    dw msg_a20_keyboard, a20_fast
+    dw msg_a20_fast,     0
+
+; ZF clear if the line is on. With the line off, FFFF:0510 (1 MB + 0500h) is
+; the same byte as 0000:0500. A chipset may need a moment to switch it, so
+; this looks again for a while before it says no.
+check_a20:
+    push ds
+    push es
+    cli
+    xor ax, ax
+    mov es, ax
+    dec ax
+    mov ds, ax
+    mov cx, A20_CHECKS
+.look:
+    mov al, [es:0x0500]
+    mov ah, [0x0510]
+    mov byte [es:0x0500], 0x00
+    mov byte [0x0510], 0xFF
+    out 0x80, al                ; a pause of about 1 us
+    cmp byte [es:0x0500], 0xFF  ; equal: that write wrapped, the line is off
+    mov [0x0510], ah            ; (mov, loop, sti and pop keep the flags)
+    mov [es:0x0500], al
+    loope .look
+    sti
+    pop es
+    pop ds
     ret
 
-; Keyboard controller method
-a20_keyboard:
-    call a20_wait_input
-    mov al, 0xAD                ; Disable keyboard
-    out 0x64, al
-    
-    call a20_wait_input
-    mov al, 0xD0                ; Read output port
-    out 0x64, al
-    
-    call a20_wait_output
-    in al, 0x60
-    push ax
-    
-    call a20_wait_input
-    mov al, 0xD1                ; Write output port
-    out 0x64, al
-    
-    call a20_wait_input
-    pop ax
-    or al, 2                    ; Set A20 bit
-    out 0x60, al
-    
-    call a20_wait_input
-    mov al, 0xAE                ; Enable keyboard
-    out 0x64, al
-    
-    call a20_wait_input
-    ret
-
-a20_wait_input:
-    in al, 0x64
-    test al, 2
-    jnz a20_wait_input
-    ret
-
-a20_wait_output:
-    in al, 0x64
-    test al, 1
-    jz a20_wait_output
-    ret
-
-; Fast A20 method
-a20_fast:
-    in al, 0x92
-    test al, 2
-    jnz .done
-    or al, 2
-    and al, 0xFE                ; Make sure we don't reset
-    out 0x92, al
-.done:
-    ret
-
-; BIOS method
 a20_bios:
     mov ax, 0x2401
     int 0x15
     ret
 
-; Check if A20 is enabled
-check_a20:
-    pushf
-    push ds
-    push es
-    push di
-    push si
-    
-    xor ax, ax
-    mov es, ax
-    mov di, 0x0500
-    
-    mov ax, 0xFFFF
-    mov ds, ax
-    mov si, 0x0510
-    
-    mov al, [es:di]
-    push ax
-    mov al, [ds:si]
-    push ax
-    
-    mov byte [es:di], 0x00
-    mov byte [ds:si], 0xFF
-    
-    cmp byte [es:di], 0xFF
-    
-    pop ax
-    mov [ds:si], al
-    pop ax
-    mov [es:di], al
-    
-    pop si
-    pop di
-    pop es
-    pop ds
-    popf
-    
-    ; Return NZ if A20 enabled (different memory locations)
-    jne .enabled
-    xor ax, ax                  ; ZF=1, A20 disabled
+; The output port of the keyboard controller, whose bit 1 is A20: command
+; D1h, then the new value. DFh is the usual one; bit 0 clear would reset the
+; machine. Command FFh pulses no line; it ends the sequence for chipsets that
+; watch for it while they emulate a keyboard. The port is not read first: with
+; interrupts on, the BIOS could take the answer for a key, and the loader
+; would wait for one that never comes.
+a20_keyboard:
+    cli
+    call kbc_ready
+    jc .out
+    mov al, 0xD1
+    out 0x64, al
+    call kbc_ready
+    jc .out
+    mov al, 0xDF
+    out 0x60, al
+    call kbc_ready
+    jc .out
+    mov al, 0xFF
+    out 0x64, al
+    call kbc_ready
+.out:
+    sti
     ret
-.enabled:
-    mov ax, 1                   ; ZF=0, A20 enabled
-    or ax, ax
+
+; Wait until the keyboard controller takes a byte, dropping any it holds.
+; CF set: it did not within KBC_WAITS (0.1 s or more), or there is none.
+kbc_ready:
+    mov cx, KBC_WAITS
+    mov dl, KBC_NONE
+.wait:
+    out 0x80, al
+    in al, 0x64
+    cmp al, 0xFF
+    jne .there
+    dec dl
+    jz .none
+.there:
+    test al, 1                  ; a key, or an answer nobody asked for
+    jz .no_byte
+    in al, 0x60
+    jmp .again
+.no_byte:
+    test al, 2                  ; clears CF
+    jz .ready
+.again:
+    loop .wait
+.none:
+    stc
+.ready:
+    ret
+
+a20_fast:
+    in al, 0x92
+    cmp al, 0xFF                ; no such port
+    je .out
+    or al, 2
+    and al, 0xFE                ; bit 0 resets the machine
+    out 0x92, al
+.out:
     ret
 
 ; =============================================================================
@@ -243,8 +259,11 @@ check_a20:
 get_memory_map:
     mov di, bi_e820             ; Destination: boot info entries
     xor ebx, ebx                ; Continuation value
+    mov word [e820_left], E820_CALLS
 
 .loop:
+    dec word [e820_left]        ; a BIOS that never says "the last one"
+    jz .done
     mov dword [di + 20], 1      ; ACPI 3.0 attributes: valid, if not returned
     mov eax, 0xE820             ; Function number
     mov ecx, 24                 ; Buffer size
@@ -406,7 +425,7 @@ setup_vbe:
     ret
 
 .vbe_error:
-    mov si, msg_vbe_fail
+    mov si, msg_failed
     call print_string
     jmp halt
 
@@ -485,13 +504,15 @@ disk_init:
 read_sectors:
     cmp byte [disk_use_lba], 0
     je .chs
-    mov [dap_count], cx
     mov word [dap_offset], 0
     mov word [dap_segment], BUFFER_SEG
     mov [dap_lba], eax
     mov dword [dap_lba + 4], 0
+    mov [read_count], cx
     mov di, READ_RETRIES
 .lba_retry:
+    mov cx, [read_count]
+    mov [dap_count], cx         ; a failed read may have changed it
     mov si, dap
     mov ah, 0x42
     mov dl, [boot_drive_saved]
@@ -646,6 +667,8 @@ load_kernel:
     mov edi, [load_dest]
     call copy_high
     mov [load_dest], edi
+    mov si, msg_dot
+    call print_string
 
     movzx eax, word [load_chunk]
     add [load_lba], eax
@@ -659,7 +682,7 @@ load_kernel:
     jmp halt
 
 disk_error:
-    mov si, msg_kernel_fail
+    mov si, msg_failed
     call print_string
     jmp halt
 
@@ -749,19 +772,26 @@ protected_mode_entry:
 
 boot_drive_saved:   db 0        ; Will be set by Stage 1 before jump
 
-msg_stage2:         db 'GemOS Stage 2', 0x0D, 0x0A, 0
-msg_a20_ok:         db '  A20 enabled', 0x0D, 0x0A, 0
-msg_a20_fail:       db '  A20 FAILED!', 0x0D, 0x0A, 0
-msg_memmap_ok:      db '  Memory map OK', 0x0D, 0x0A, 0
-msg_vbe_ok:         db '  VBE mode set', 0x0D, 0x0A, 0
-msg_vbe_fail:       db '  VBE FAILED!', 0x0D, 0x0A, 0
-msg_kernel_ok:      db '  Kernel loaded', 0x0D, 0x0A, 0
-msg_kernel_fail:    db '  Kernel FAILED!', 0x0D, 0x0A, 0
-msg_bad_header:     db '  Bad kernel header!', 0x0D, 0x0A, 0
+msg_stage2:         db 'GemOS Stage 2, revision ', LOADER_REVISION_TEXT, 0x0D, 0x0A, 0
+msg_a20:            db '  A20: ', 0
+msg_a20_was_on:     db 'already on', 0x0D, 0x0A, 0
+msg_a20_bios:       db 'on, by the BIOS', 0x0D, 0x0A, 0
+msg_a20_keyboard:   db 'on, by the keyboard controller', 0x0D, 0x0A, 0
+msg_a20_fast:       db 'on, by port 92h', 0x0D, 0x0A, 0
+msg_memmap:         db '  Memory map: ', 0
+msg_kernel:         db '  Kernel: ', 0
+msg_video:          db '  Video mode: ', 0
+msg_dot:            db '.', 0
+msg_ok:             db 'OK', 0x0D, 0x0A, 0
+msg_failed:         db 'FAILED!', 0x0D, 0x0A, 0
+msg_bad_header:     db 'not a GemOS kernel!', 0x0D, 0x0A, 0
+
+e820_left:          dw 0        ; calls left (get_memory_map)
 
 ; disk access state (disk_init)
 cd_spec:            times 0x13 db 0 ; El Torito specification packet
 disk_use_lba:       db 0
+read_count:         dw 0        ; blocks of the read in progress
 disk_spt:           dw 0
 disk_heads:         dw 0
 
@@ -830,6 +860,9 @@ bi_e820:            times BOOT_INFO_E820_MAX * 24 db 0
 bi_vbe_mode_info:   times 256 db 0  ; ModeInfoBlock of bi_vbe_mode
 bi_font_8x16:       dd 0            ; VGA BIOS 8x16 font (linear), 0 = none
 bi_boot_cd:         dd 0            ; 1: emulated floppy, 2: no-emulation CD
+bi_loader_revision: dd LOADER_REVISION
+bi_loader_lba:      dd 0            ; the sector of this loader, 0: a CD
+bi_a20_method:      dd 0            ; the row of a20_ways that worked, from 1
 
 ; Pad Stage 2 to fill allocated sectors
 times (STAGE2_SECTORS * 512) - ($ - $$) db 0

@@ -348,6 +348,22 @@ static void boot_info_log(void) {
   } else if (boot_info.boot_cd == 1U) {
     serial_print("[BOOT] Started from a CD (floppy emulation)\n");
   }
+  if (boot_info.loader_revision == 0U) {
+    serial_print("[BOOT] Loader from before GemOS 1.1.1\n");
+  } else {
+    static const char *const a20[] = {"off", "already on", "by the BIOS",
+                                      "by the keyboard controller",
+                                      "by port 92h"};
+    uint32_t method = boot_info.a20_method;
+
+    serial_print("[BOOT] Loader revision ");
+    serial_print_dec(boot_info.loader_revision);
+    serial_print(" from sector ");
+    serial_print_dec(boot_info.loader_lba);
+    serial_print(", A20 ");
+    serial_print(method < sizeof(a20) / sizeof(a20[0]) ? a20[method] : "on");
+    serial_print("\n");
+  }
 
   for (uint32_t i = 0; i < boot_info.e820_count; ++i) {
     const e820_entry_t *entry = &boot_info.e820[i];
@@ -435,12 +451,6 @@ void kernel_main(const boot_info_t *loader_info) {
     gemfs_init();
   }
 
-  /* Initialize Keyboard */
-  init_keyboard();
-
-  /* Initialize Mouse */
-  init_mouse();
-
   /* Print VBE info */
   vbe_mode_info_t *vbe_info = (vbe_mode_info_t *)boot_info.vbe_mode_info;
 
@@ -479,6 +489,12 @@ void kernel_main(const boot_info_t *loader_info) {
   /* USB: its controller's registers go into the kernel's page tables
    * before process_init, which copies them into every process */
   usb_init();
+
+  /* Keyboard and mouse after USB: a BIOS that emulates a PS/2 keyboard on
+   * the USB controller stands between the kernel and ports 60h and 64h
+   * until the controller is taken from it. */
+  init_keyboard();
+  init_mouse();
   process_init();
 
   /* Initialize Graphics Context */
