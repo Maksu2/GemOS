@@ -39,6 +39,10 @@ jobs:
       - name: Pentium-class code
         run: make check-cpu
 
+      # kernel/font compiled for the host, against the outlines of the font
+      - name: Glyphs
+        run: python3 tools/test_glyphs.py
+
       - name: Smoke test
         shell: bash
         run: tools/smoke.sh --no-build 2>&1 | tee build/ci/smoke.log
@@ -469,10 +473,115 @@ jobs:
             build/rust/smoke/**/*.txt
           if-no-files-found: ignore
 
+  features:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Older systems are built from their commits. They install this
+          # build's GEMOS.GPK from a USB stick, as a real machine does.
+          - name: Loader and updates
+            old: >-
+              1.0.0-rc1=27e1a699f88e9128ac9cbb1ea707a9f4fc8a13f5
+              1.1.0=8ea295bb38475fff7568483375b5cfd70eeddc20
+            tests: |
+              loader tools/test_loader.py --old-image build/ci/1.1.0/build/gemos.img
+              update-1.0.0-rc1 tools/smoke.py --upgrade-from build/ci/1.0.0-rc1/build/gemos.img
+              update-1.1.0 tools/smoke.py --upgrade-from build/ci/1.1.0/build/gemos.img
+              richtext tools/test_richtext.py --upgrade-from build/ci/1.0.0-rc1/build/gemos.img
+              richtext-kept tools/test_hardware_upgrade.py --upgrade-from build/ci/1.1.0/build/gemos.img
+          - name: Laptop
+            tests: |
+              laptop tools/test_laptop.py
+              laptop-apm tools/test_laptop.py --no-acpi
+              laptop-rtc-reset tools/test_laptop.py --rtc-reset --bpp 16
+              storage tools/test_laptop_storage.py persist
+              storage-wide tools/test_laptop_storage.py --wide persist
+              storage-missing tools/test_laptop_storage.py missing
+              storage-full tools/test_laptop_storage.py full
+              storage-readonly tools/test_laptop_storage.py readonly
+          - name: Desktop and apps
+            tests: |
+              desktop-files tools/test_redesign.py --files
+              desktop-crowded tools/test_redesign.py --crowded --bpp 16
+              apps tools/test_redesign_apps.py
+              apps-16 tools/test_redesign_apps.py --bpp 16
+              polish tools/test_polish.py
+              task-manager tools/test_task_manager.py
+          - name: USB hosts and slow disks
+            tests: |
+              usb-uhci-hubs tools/test_usb_files.py --usb-controller uhci --usb-hubs 2
+              usb-ohci-hub tools/test_usb_files.py --usb-hubs 1 --bpp 16
+              usb-disconnect tools/test_usb_files.py --disconnect
+              slow-copy tools/test_stability.py
+              render tools/test_stability.py --render
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install nasm, QEMU and Rust
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nasm qemu-system-x86
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target i586-unknown-linux-gnu
+
+      - name: Build
+        shell: bash
+        run: |
+          mkdir -p build/ci
+          make -j"$(nproc)" all build/taskload.elf 2>&1 | tee build/ci/build.log
+
+      - name: Build the older systems
+        if: matrix.old
+        shell: bash
+        env:
+          OLD: ${{ matrix.old }}
+        run: |
+          for system in $OLD; do
+            version=${system%%=*}
+            git fetch --no-tags --depth 1 origin "${system#*=}"
+            git worktree add "build/ci/$version" FETCH_HEAD
+            make -C "build/ci/$version" -j"$(nproc)" build/gemos.img build/RICHTEXT.GPK \
+              > "build/ci/build-$version.log" 2>&1
+          done
+
+      # One line per test: its name, for the logs, and its command
+      - name: Tests
+        shell: bash
+        env:
+          TESTS: ${{ matrix.tests }}
+        run: |
+          failed=()
+          while read -r name command; do
+            [ -n "$name" ] || continue
+            echo "== $name"
+            # shellcheck disable=SC2086
+            python3 $command --out "build/features/$name" < /dev/null 2>&1 |
+              tee "build/ci/$name.log" || failed+=("$name")
+          done <<< "$TESTS"
+          if [ "${#failed[@]}" -gt 0 ]; then
+            echo "Failed: ${failed[*]}"
+            exit 1
+          fi
+
+      - name: Upload the logs and screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: features-${{ strategy.job-index }}
+          path: |
+            build/ci/*.log
+            build/features/**/*.png
+            build/features/**/*.log
+            build/features/**/*.txt
+          if-no-files-found: ignore
+
   pr-checks:
     name: PR checks
     if: always()
-    needs: [build-and-smoke, stress, explorer, matrix, selftest, package-smoke, rust-userland]
+    needs: [build-and-smoke, stress, explorer, matrix, selftest, features, package-smoke, rust-userland]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
@@ -481,6 +590,7 @@ jobs:
       EXPLORER_RESULT: ${{ needs.explorer.result }}
       MATRIX_RESULT: ${{ needs.matrix.result }}
       SELFTEST_RESULT: ${{ needs.selftest.result }}
+      FEATURES_RESULT: ${{ needs.features.result }}
       PACKAGE_RESULT: ${{ needs.package-smoke.result }}
       RUST_RESULT: ${{ needs.rust-userland.result }}
     steps:
@@ -495,6 +605,7 @@ jobs:
               'Explorer (both modes)' "$EXPLORER_RESULT" \
               'Boot matrix' "$MATRIX_RESULT" \
               'Kernel self-test' "$SELFTEST_RESULT" \
+              'Loader, updates, laptop, apps, USB' "$FEATURES_RESULT" \
               'Launchers and install CD' "$PACKAGE_RESULT" \
               'Rust userland on x86 CPUs' "$RUST_RESULT"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -503,6 +614,7 @@ jobs:
             test "$EXPLORER_RESULT" = success &&
             test "$MATRIX_RESULT" = success &&
             test "$SELFTEST_RESULT" = success &&
+            test "$FEATURES_RESULT" = success &&
             test "$PACKAGE_RESULT" = success &&
             test "$RUST_RESULT" = success
 
