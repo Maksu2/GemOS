@@ -100,7 +100,7 @@ class HardwareUpgrade(RichTextTest):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--image", required=True)
+    parser.add_argument("--image", default="build/gemos.img")
     parser.add_argument("--upgrade-from", required=True, metavar="IMAGE",
                         help="a system disk of an older GemOS")
     parser.add_argument("--old-richtext", metavar="GPK",
