@@ -4,6 +4,7 @@
  * next to the GUI loop and logs one "[SELFTEST] PASS ..." or
  * "[SELFTEST] FAIL ..." line per check:
  *
+ *   - the clock goes on while a task does nothing but ask for the time;
  *   - the heap and the small-object pool detect a double free, an
  *     overwritten block header and a write past the end of a block, and
  *     freed heap blocks merge with their free neighbours on both sides;
@@ -194,6 +195,36 @@ static int selftest_spawn(const char *name, const uint8_t *start,
     return -1;
   }
   return process_spawn_user_image(name, image, image_size);
+}
+
+/* -- clock ------------------------------------------------------------------- */
+
+static uint64_t selftest_tsc(void) {
+  uint32_t low, high;
+
+  __asm__ volatile("rdtsc" : "=a"(low), "=d"(high));
+  return ((uint64_t)high << 32) | low;
+}
+
+/* A task that waits by asking for the time over and over, as usb_delay()
+ * does, must not hold the ticks up (irq_restore() in kernel/include/irq.h).
+ * The yardstick is the CPU's own counter over as many ticks spent asleep. */
+static void selftest_clock(void) {
+  const uint32_t ticks = 50;
+  uint64_t start_tick, start, asleep, awake;
+
+  selftest_sleep(1); /* start right after a tick */
+  start = selftest_tsc();
+  selftest_sleep(ticks);
+  asleep = selftest_tsc() - start;
+
+  start_tick = timer_get_ticks();
+  start = selftest_tsc();
+  while (timer_get_ticks() - start_tick < ticks) {
+  }
+  awake = selftest_tsc() - start;
+  selftest_check(awake < 10U * asleep,
+                 "clock: ticks go on while a task keeps asking for the time");
 }
 
 /* -- heap and pool ---------------------------------------------------------- */
@@ -1771,6 +1802,7 @@ static void selftest_main(void) {
   int fpu_a, fpu_b;
 
   serial_print("[SELFTEST] Start\n");
+  selftest_clock();
   selftest_heap();
   selftest_pool();
   selftest_text_clip();

@@ -6,6 +6,7 @@ Same poprawki. GemOS nie powinien już stawać przy starcie z wpiętym pendrive�
 - **Loader w aktualizacji.** Nowy loader przychodzi razem z jądrem i staje obok starego. Shift przytrzymany przy starcie uruchamia poprzedni.
 - **Litery** nie mają szpar na złączach kresek, na przykład w A, D, K i 4. W Terminalu i edytorze przy 800×600 wracają poprzeczki w „t”, „f” i „z”: zamiast „Texl Edilor” jest „Text Editor”.
 - **Dysk** działa dalej po sektorze, którego nie da się odczytać.
+- **Pendrive w QEMU** otwiera się szybciej. Za hubami USB czekało się na niego kilkanaście sekund, teraz ułamek sekundy.
 - **Rich Text** jest teraz w plikach do pobrania. W 1.1.0 go zabrakło.
 
 | Chcesz… | Pobierz | Następnie |

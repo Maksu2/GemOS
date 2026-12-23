@@ -61,6 +61,7 @@ Na Toshibie w grudniu działała wersja 1.0 albo nowsza. Punkty „Na Toshibie�
 - **Loader** nie czeka w nieskończoność na kontroler klawiatury, naprawdę sprawdza A20 i pisze nazwę każdego kroku, zanim go zacznie.
 - **Loader jedzie z aktualizacją.** Do tej pory paczka podmieniała tylko jądro. Nowy loader trafia obok starego i przełącza się jednym zapisem ([PACKAGES.md](PACKAGES.md#the-loader)). Shift przy starcie uruchamia poprzedni.
 - **Dysk** działa dalej po sektorze, którego nie da się odczytać. Wcześniej jeden taki sektor blokował go do restartu.
+- **Zegar w QEMU** nie zwalnia, gdy jądro na coś czeka. Szukanie pendrive'a za dwoma hubami trwało przez to kilkanaście sekund i czasem się nie udawało, teraz trwa ćwierć sekundy. Znalazł to nowy test w CI.
 - **Litery** z nachodzących na siebie kresek (A, D, K, t, 4 i inne) nie mają już szpar na złączach, a w Terminalu i edytorze przy 800×600 wracają poprzeczki w „t”, „f” i „z”.
 - **Testy** dziewięciu funkcji, uruchamiane dotąd ręcznie, chodzą w CI, a z nimi aktualizacja z 1.0.0-rc1 i z 1.1.0.
 

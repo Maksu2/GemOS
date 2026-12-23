@@ -16,10 +16,16 @@ static inline uint32_t irq_save(void) {
   return flags;
 }
 
-/* Re-enable interrupts if they were enabled when irq_save() ran. */
+/* Re-enable interrupts if they were enabled when irq_save() ran.
+ *
+ * sti lets them in only after the instruction that follows it. When that is
+ * a ret or a jump, QEMU goes on without looking whether one is waiting, so a
+ * loop that kept asking timer_get_ticks() for the time held up the very
+ * clock it waited for (one tick in 200 got through). The nop gives a
+ * waiting interrupt its moment. */
 static inline void irq_restore(uint32_t flags) {
   if (flags & 0x200U) {
-    __asm__ volatile("sti" : : : "memory");
+    __asm__ volatile("sti; nop" : : : "memory");
   }
 }
 
