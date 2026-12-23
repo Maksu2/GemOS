@@ -43,7 +43,8 @@ class AppTest(RichTextTest):
 
     def format_document(self):
         self.open_versions("Rich Text")
-        self.require(self.versions_key("ret", r"\[PKG\] Installed rich-text 1\.1\.0-test\.1",
+        self.require(self.versions_key("ret", r"\[PKG\] Installed rich-text " +
+                                       re.escape(smoke.this_version()),
                                        "Version Manager installs the redesigned Rich Text"),
                      "Rich Text is installed from USB")
         self.close_window(self.versions_window)

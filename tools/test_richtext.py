@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Upgrade from 0.8.1, install the editor from USB, and exercise RTF in QEMU."""
+"""Update an older GemOS, install the editor from USB, and exercise RTF in QEMU."""
 
 import argparse
 import re
@@ -72,6 +72,40 @@ def read_runs(raw):
     return cells
 
 
+def document():
+    """The cells of the test's document: ROWS, the first one struck through."""
+    cells = []
+    for face, (phrase, pt, flags) in enumerate(ROWS):
+        cells.extend((ch, face, pt, flags | (8 if face == 0 else 0)) for ch in phrase)
+        if face + 1 < len(ROWS):
+            cells.append(('\n', face, pt, flags))
+    return cells
+
+
+def write_runs(cells):
+    """An RTF file of these cells, for a disk made on the host."""
+    out, style = [HEADER, r'\pard '], None
+    for ch, *now in cells:
+        if now != style:
+            face, size, flags = style = now
+            out.append(r'\f%d\fs%d ' % (face, 2 * size))
+            out.extend('\\%s%d ' % (word, flags >> bit & 1)
+                       for bit, word in enumerate(('b', 'i', 'ul', 'strike')))
+        out.append('\\par\n' if ch == '\n' else ch if ch.isascii() else r'\u%d?' % ord(ch))
+    return (''.join(out) + '}').encode('ascii')
+
+
+# The command bar (userland/richtext/view.rs), in the client area
+FONT_MENU, SIZE_MENU, BAR_Y = 309, 429, 18
+STYLE_BUTTONS = (496, 528, 560, 592)
+CUSTOM_SIZE = 8
+
+
+def choice(i):
+    """The middle of row i of an open menu there."""
+    return 43 + 27 * i + 13
+
+
 class RichTextTest(PhotoTest):
     def key(self, key):
         self.monitor.cmd(f'sendkey {key} 65')
@@ -98,11 +132,9 @@ class RichTextTest(PhotoTest):
         pid, window = line[1], smoke.Window.parse(line)
         self.require(self.check_window_drawn('Rich Text', window, 'richtext-open-' + pid),
                      'Rich Text fits its desktop window')
-        paper = (0xff, 0xfd, 0xf8)
         issue, _ = self.watch_screen('richtext-ready-' + pid,
                                      lambda im: None if im.logical_rgb((window.x + 20, window.y + 125))
-                                     in (paper, (0xfb, 0xfa, 0xf7))
-                                     else 'document has not drawn', 12)
+                                     == smoke.PAPER_RGB else 'document has not drawn', 12)
         self.require(issue is None, 'Rich Text painted the document canvas')
         return pid, window
 
@@ -115,12 +147,7 @@ class RichTextTest(PhotoTest):
 
     def app_start(self):
         since = len(self.log_text())
-        self.pointer.home()
-        self.pointer.move_to(smoke.MENU_APPS)
-        self.pointer.click()
-        time.sleep(0.35)
-        self.pointer.move_to(smoke.menu_item(130, 7))
-        self.pointer.click()
+        self.launch_menu('rich text', None, None)
         self.wait_line('[PKG] Started /Apps/rich-text/RICHTEXT.ELF', since)
         return self.rich_window(since)
 
@@ -139,14 +166,15 @@ class RichTextTest(PhotoTest):
     def format_text(self, window):
         old_flags = 0
         for face, (phrase, pt, flags) in enumerate(ROWS):
-            self.click_client(window, 340, 25)
-            self.click_client(window, 340, 42 + 25 * face + 12)
-            self.click_client(window, 460, 25)
+            self.click_client(window, FONT_MENU, BAR_Y)
+            self.click_client(window, FONT_MENU, choice(face))
+            self.click_client(window, SIZE_MENU, BAR_Y)
+            self.click_client(window, SIZE_MENU, choice(CUSTOM_SIZE))
             self.type_text(str(pt))
             self.key('ret')
-            for bit, x in enumerate((525, 563, 601, 639)):
+            for bit, x in enumerate(STYLE_BUTTONS):
                 if (flags ^ old_flags) & (1 << bit):
-                    self.click_client(window, x, 25)
+                    self.click_client(window, x, BAR_Y)
             self.type_text(phrase)
             if face + 1 < len(ROWS):
                 self.key('ret')
@@ -159,13 +187,7 @@ class RichTextTest(PhotoTest):
     def verify_document(self, disk):
         result = smoke.mkgemfs('cat', disk, '/Home/' + TITLE)
         self.require(result.returncode == 0, 'the Polish file name exists on GemFS')
-        actual = read_runs(result.stdout)
-        expected = []
-        for face, (phrase, pt, flags) in enumerate(ROWS):
-            expected.extend((ch, face, pt, flags | (8 if face == 0 else 0))
-                            for ch in phrase)
-            if face + 1 < len(ROWS):
-                expected.append(('\n', face, pt, flags))
+        actual, expected = read_runs(result.stdout), document()
         if actual != expected:
             split = next((i for i, pair in enumerate(zip(actual, expected))
                           if pair[0] != pair[1]), min(len(actual), len(expected)))
@@ -190,15 +212,15 @@ class RichTextTest(PhotoTest):
             h = size + size // 3 + 5
             stride = 628 * 3
             row = page[y * stride:min(y+h, 321) * stride]
-            self.require(smoke.has_color(row, (25, 26, 27)) or
-                         not smoke.all_color(row, (255, 253, 248)),
+            self.require(smoke.has_color(row, smoke.INK_RGB) or
+                         not smoke.all_color(row, smoke.PAPER_RGB),
                          f'{NAMES[face]} left ink in its line')
             y += h
 
     def verify_last_face(self, page):
         h = ROWS[-1][1]
         height = h + h // 3 + 5
-        self.require(smoke.has_color(page[-height * 628 * 3:], (25, 26, 27)),
+        self.require(smoke.has_color(page[-height * 628 * 3:], smoke.INK_RGB),
                      'Gem Office left ink at the scrolled end')
 
     def put(self, name, data):
@@ -225,27 +247,28 @@ class RichTextTest(PhotoTest):
         self.put('Obcy.rtf', (HEADER + r'\object Odrzuć}').encode('ascii', errors='replace'))
         self.put('Za-duzy.rtf', b'a' * (1024 * 1024 + 1))
         self.put('Łódź.txt', 'Istniejący plik, żółć\n'.encode())
+        version = re.escape(self.new_version)
         prefix = smoke.KERNEL_LBA * smoke.SECTOR
         old = smoke.boot_area(disk)[:prefix]
         self.start_qemu()
         try:
             self.require(self.boot() and self.desktop(), 'old system boots')
-            self.wait_line('[BOOT] GemOS 0.8.1', 0)
+            self.wait_line(f'[BOOT] GemOS {smoke.disk_version(self.args.upgrade_from)}\r', 0)
             self.open_versions('two packages')
             self.wait_line('[VERSIONS] USB: 2 package(s), 2 to install', 0)
-            self.require(self.versions_key('ret', r'\[PKG\] Installed GemOS 0\.9\.0',
-                                           'Version Manager installed GemOS 0.9.0'), 'system updated')
+            self.require(self.versions_key('ret', r'\[PKG\] Installed GemOS ' + version,
+                                           'Version Manager installed this GemOS'), 'system updated')
             self.shutdown()
         finally:
             self.stop_qemu()
-        self.require(smoke.boot_area(disk)[:prefix] == old, 'MBR and both stages are byte-for-byte unchanged')
+        self.require(smoke.boot_area(disk)[:prefix] == old, 'the old system leaves MBR and both stages alone')
         self.require(smoke.disk_kernel(disk) == smoke.disk_kernel(self.args.image), 'updated kernel exactly matches the release')
         self.secondary_boot('serial-after-system.log')
         try:
             self.check_upgraded()
             self.open_versions('app package')
             self.wait_line('[VERSIONS] USB: 2 package(s), 1 to install', 0)
-            self.require(self.versions_key('ret', r'\[PKG\] Installed rich-text 0\.9\.0',
+            self.require(self.versions_key('ret', r'\[PKG\] Installed rich-text ' + version,
                                            'Version Manager installed Rich Text package'), 'app installed')
             self.verify_fonts(disk)
             self.close_window(self.versions_window)
@@ -321,7 +344,8 @@ class RichTextTest(PhotoTest):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--image', default='build/gemos.img')
-    parser.add_argument('--upgrade-from', required=True)
+    parser.add_argument('--upgrade-from', required=True, metavar='IMAGE',
+                        help='a system disk of an older GemOS')
     parser.add_argument('--out', required=True)
     parser.add_argument('--bpp', choices=(16, 32), type=int, default=32)
     args = parser.parse_args()

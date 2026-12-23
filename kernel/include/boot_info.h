@@ -31,6 +31,10 @@ typedef struct {
   uint8_t vbe_mode_info[256]; /* VBE ModeInfoBlock of vbe_mode */
   uint32_t font_8x16;         /* VGA BIOS 8x16 font, linear; 0 = none */
   uint32_t boot_cd; /* 0: disk, 1: CD with floppy emulation, 2: CD with no emulation */
+  /* Zeros from a loader older than GemOS 1.1.1 */
+  uint32_t loader_revision;
+  uint32_t loader_lba; /* the sector stage 2 was read from; 0: a CD */
+  uint32_t a20_method; /* boot/stage2/loader.asm, a20_ways, from 1 */
 } __attribute__((packed)) boot_info_t;
 
 /* The kernel's copy */

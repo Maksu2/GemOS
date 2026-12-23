@@ -37,8 +37,11 @@ użyj osobnego pustego dysku. Zachowaj osobno dysk z Windows 98.
    dlatego przerwany zapis może wymagać odtworzenia obrazu offline.
 
 GPK zawiera tylko jądro. Aktualizację wykonuje bieżący system, który musi
-już umieć czytać użyty pendrive. Pakiet zachowuje MBR i dotychczasowe etapy
-bootloadera. Zainstalowany Rich Text i jego fonty pozostają na GemFS.
+już umieć czytać użyty pendrive. Do 1.1.0 pakiet zachowuje MBR i etapy
+bootloadera. Od 1.1.1 nowe jądro przynosi też swój loader i przełącza dysk
+na niego, z zachowaną tablicą partycji
+([jak](PACKAGES.md#the-loader)). Zainstalowany Rich Text i jego fonty
+pozostają na GemFS.
 
 ## Zachowanie w trakcie pracy
 
@@ -66,8 +69,9 @@ m.in. od rasteryzacji glifów i zapisu do VRAM.
 - Zanotuj wersję BIOS-u, wersję GemOS, sposób startu i model pendrive’a.
   Zrób próbę startu HDD bez USB. Na pulpicie sprawdź import małego pliku
   oraz ponowne otwarcie kopii z GemFS.
-- Znany objaw to zatrzymanie startu w Stage 2, gdy pendrive jest podłączony
-  od włączenia. Obejście to podłączenie go na pulpicie. W osobnej,
+- Znany objaw w wersjach do 1.1.0 to zatrzymanie startu w Stage 2, gdy
+  pendrive jest podłączony od włączenia. Obejście to podłączenie go na
+  pulpicie, a [poprawka jest w 1.1.1](HARDWARE-091.md#start-z-podłączonym-pendriveem). W osobnej,
   odczytowej próbie porównaj start bez USB ze startem z tym samym
   pendrivem, bez uruchamiania Setup ani Update. Nagraj ekran od włączenia
   lub sfotografuj ostatni widoczny komunikat. Zanotuj, czy ekran gaśnie,

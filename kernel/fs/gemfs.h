@@ -203,6 +203,15 @@ int gemfs_usage(gemfs_usage_t *usage);
  * GEMFS_ERR_TOOBIG when it does not fit there. */
 int gemfs_write_boot_kernel(const uint8_t *image, uint32_t size);
 
+/* The loader that belongs to the running kernel (stage 1 is a sector,
+ * stage 2 BOOT_STAGE2_SECTORS of them), on the disk it runs from, for the
+ * next start. running is the sector this start read its stage 2 from, 0 if
+ * unknown. Returns the sector of the new stage 2, 0 when the disk already
+ * has this loader (nothing is written then), or GEMFS_ERR_*:
+ * GEMFS_ERR_NOBOOT unless the disk starts with a loader of GemOS. */
+int gemfs_update_boot_loader(const uint8_t *stage1, const uint8_t *stage2,
+                             uint32_t running);
+
 /* Short English description of a GEMFS_ERR_* code, for logs. */
 const char *gemfs_error(int error);
 

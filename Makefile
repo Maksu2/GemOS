@@ -236,12 +236,15 @@ USER_BLOBS := $(OBJ_DIR)/blobs/usrsmoke.elf.o \
               $(OBJ_DIR)/blobs/utextedit_image.bin.o \
               $(OBJ_DIR)/blobs/paint_image.bin.o \
               $(OBJ_DIR)/blobs/photos_image.bin.o
+# The loader, for the disk of a system that is updated: a system package
+# holds only the kernel (update_loader in kernel/kernel.c)
+LOADER_BLOBS := $(OBJ_DIR)/blobs/boot.bin.o $(OBJ_DIR)/blobs/loader.bin.o
 ifeq ($(SELFTEST),1)
     USER_BLOBS += $(OBJ_DIR)/blobs/faults.elf.o $(OBJ_DIR)/blobs/fpucheck.elf.o \
                   $(OBJ_DIR)/blobs/filetest.elf.o $(OBJ_DIR)/blobs/longio.elf.o \
                   $(OBJ_DIR)/blobs/memtest.elf.o
 endif
-BLOB_OBJS := $(FONT_BLOB) $(USER_BLOBS)
+BLOB_OBJS := $(FONT_BLOB) $(USER_BLOBS) $(LOADER_BLOBS)
 
 DEPS := $(KERNEL_OBJS:.o=.d) $(USER_OBJS:.o=.d) $(RUST_ABI_OBJ:.o=.d)
 
@@ -438,14 +441,16 @@ $(KERNEL_BIN): $(KERNEL_ELF)
 
 # System disk (16 MB), always written from scratch so nothing from an older
 # build survives (kernel/include/boot_layout.h):
-#   Sector 0:        Stage 1 (446 bytes) and the MBR partition table
-#   Sectors 1-32:    Stage 2 (16 KB)
-#   Sectors 33-8191: Kernel; stage 2 reads its size from the header at
-#                    offset 4 of kernel.bin ("GEMK" + byte count + version,
-#                    kernel/entry.S)
-#   Sector 8192-:    partition 1, GemFS (type 0x7F), made by tools/mkgemfs
+#   Sector 0:          Stage 1 (446 bytes) and the MBR partition table
+#   Sectors 1-32:      Stage 2 (16 KB)
+#   Sectors 33-8159:   Kernel; stage 2 reads its size from the header at
+#                      offset 4 of kernel.bin ("GEMK" + byte count + version,
+#                      kernel/entry.S)
+#   Sectors 8160-8191: Stage 2 again, once an update has brought a new one
+#   Sector 8192-:      partition 1, GemFS (type 0x7F), made by tools/mkgemfs
 DISK_SECTORS := 32768
 BOOT_AREA_SECTORS := 8192
+STAGE2_SECTORS := 32
 GEMFS_FORMAT_FLAGS :=
 ifeq ($(SELFTEST),1)
     # room for the big files of kernel/selftest.c; GemFS v3, which the
@@ -468,7 +473,7 @@ define check-kernel-image
 	  echo "       kernel/entry.S must be linked first and linker.ld must end the image after .data." >&2; \
 	  exit 1; \
 	fi; \
-	max=$$(( ($(BOOT_AREA_SECTORS) - $(KERNEL_START_SECTOR)) * 512 )); \
+	max=$$(( ($(BOOT_AREA_SECTORS) - $(STAGE2_SECTORS) - $(KERNEL_START_SECTOR)) * 512 )); \
 	if [ $$size -gt $$max ]; then \
 	  echo "error: $(KERNEL_BIN) is $$size bytes, the boot area has room for $$max." >&2; \
 	  exit 1; \

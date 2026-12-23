@@ -39,13 +39,14 @@ static void add_edge(rasterizer_t *r, float x0, float y0, float x1, float y1) {
     e->y0 = y0;
     e->x1 = x1;
     e->y1 = y1;
+    e->winding = 1;
   } else {
     e->x0 = x1;
     e->y0 = y1;
     e->x1 = x0;
     e->y1 = y0;
+    e->winding = -1;
   }
-  e->min_y = e->y0;
 }
 
 static void decompose_quad(rasterizer_t *r, float x0, float y0, float cx,
@@ -163,16 +164,121 @@ static void add_contour_robust(rasterizer_t *r, tt_glyph_t *glyph, int start,
  * Rasterization Pass
  */
 
-static void sort_floats(float *arr, int count) {
-  for (int i = 0; i < count - 1; i++) {
-    for (int j = 0; j < count - i - 1; j++) {
-      if (arr[j] > arr[j + 1]) {
-        float t = arr[j];
-        arr[j] = arr[j + 1];
-        arr[j + 1] = t;
+/* Where a scanline crosses the outline */
+typedef struct {
+  float x;
+  int winding;
+} crossing_t;
+
+static void sort_crossings(crossing_t *c, int count) {
+  for (int i = 1; i < count; ++i) {
+    crossing_t moved = c[i];
+    int j = i;
+
+    for (; j > 0 && c[j - 1].x > moved.x; --j) {
+      c[j] = c[j - 1];
+    }
+    c[j] = moved;
+  }
+}
+
+static void add_ink(rasterizer_t *r, int x, int y, uint32_t amount) {
+  if (x < 0 || x >= r->width) {
+    return;
+  }
+  uint8_t *pixel = &r->buffer[y * r->width + x];
+  uint32_t ink = *pixel + amount;
+  *pixel = ink > 255U ? 255U : (uint8_t)ink;
+}
+
+/* Ink from x_start to x_end on one of the V_OVERSAMPLE lines of row y */
+static void fill_span(rasterizer_t *r, int y, float x_start, float x_end) {
+  const int line = 255 / V_OVERSAMPLE; /* what a whole pixel gets from it */
+  int first = (int)x_start;
+  int last = (int)x_end;
+
+  if (first == last) {
+    add_ink(r, first, y, (uint32_t)((x_end - x_start) * line));
+    return;
+  }
+  add_ink(r, first, y, (uint32_t)(((first + 1) - x_start) * line));
+  add_ink(r, last, y, (uint32_t)((x_end - last) * line));
+  for (int x = first + 1; x < last; ++x) {
+    add_ink(r, x, y, (uint32_t)line);
+  }
+}
+
+/* A level stretch of the outline: a straight edge, or the top or bottom of a
+ * curve, whose control points are level with it. */
+typedef struct {
+  float y;
+  float from, to;
+  bool rightwards;
+} level_t;
+
+static int snap(float y) { return (int)(y + 0.5f); }
+
+/*
+ * The snapping above puts both edges of a horizontal stroke on whole pixels.
+ * On a stroke thinner than a pixel they may meet, and it is gone: at 12 px,
+ * the size of the Terminal, t and f lost their bars. One edge of such a stroke
+ * moves on by a pixel. It is the lower one, so that letters keep a common
+ * height, but the upper one on the baseline.
+ */
+static void keep_thin_strokes(tt_glyph_t *glyph, float sy, float oy) {
+  tt_point_t *points = glyph->points;
+  level_t *levels;
+  int count = 0;
+  float area = 0.0f;
+
+  if (glyph->point_count <= 0) return;
+  levels = (level_t *)font_alloc((size_t)glyph->point_count * sizeof(level_t));
+  if (!levels) return;
+  for (int c = 0; c < glyph->contour_count; ++c) {
+    int start = c == 0 ? 0 : glyph->contours[c - 1] + 1;
+    int end = glyph->contours[c];
+
+    for (int i = start; i <= end; ++i) {
+      const tt_point_t *a = &points[i];
+      const tt_point_t *b = &points[i == end ? start : i + 1];
+
+      area += a->x * b->y - b->x * a->y;
+      if (a->y == b->y && a->x != b->x) {
+        levels[count++] = (level_t){a->y, a->x < b->x ? a->x : b->x,
+                                    a->x < b->x ? b->x : a->x, a->x < b->x};
       }
     }
   }
+
+  /* Ink is on one side of the outline: on a clockwise one, below what runs to
+   * the right. */
+  bool upper_runs_right = area < 0.0f;
+  for (int i = 0; i < count; ++i) {
+    const level_t *lower = &levels[i];
+    const level_t *upper = NULL;
+
+    if (lower->rightwards == upper_runs_right) continue;
+    for (int j = 0; j < count; ++j) {
+      const level_t *l = &levels[j];
+
+      if (l->rightwards == upper_runs_right && l->y > lower->y &&
+          l->from < lower->to && l->to > lower->from &&
+          (!upper || l->y < upper->y)) {
+        upper = l;
+      }
+    }
+    if (!upper) continue;
+
+    int row = snap(lower->y * sy + oy);
+    if (snap(upper->y * sy + oy) != row) continue;
+    bool on_baseline = row == snap(oy);
+    float edge = on_baseline ? upper->y : lower->y;
+    float moved = ((float)(on_baseline ? row - 1 : row + 1) - oy) / sy;
+    for (int p = 0; p < glyph->point_count; ++p) {
+      if (points[p].y == edge) points[p].y = moved;
+    }
+  }
+  font_free(levels);
 }
 
 void rasterizer_draw_glyph(rasterizer_t *r, tt_glyph_t *glyph, float scale_x,
@@ -181,6 +287,7 @@ void rasterizer_draw_glyph(rasterizer_t *r, tt_glyph_t *glyph, float scale_x,
     return;
 
   r->edge_count = 0;
+  keep_thin_strokes(glyph, scale_y, offset_y);
 
   /* 1. Decompose to edges */
   for (int c = 0; c < glyph->contour_count; c++) {
@@ -209,114 +316,35 @@ void rasterizer_draw_glyph(rasterizer_t *r, tt_glyph_t *glyph, float scale_x,
     if (last < end) end = last;
   }
 
-  float *intersections = (float *)font_alloc(sizeof(float) * MAX_EDGES);
-  if (!intersections) return;
+  crossing_t *crossings =
+      (crossing_t *)font_alloc((size_t)r->edge_count * sizeof(crossing_t));
+  if (!crossings) return;
   for (int sy = first; sy < end; sy++) {
     float y_scan = (float)sy / V_OVERSAMPLE + (0.5f / V_OVERSAMPLE);
-    int int_count = 0;
+    int count = 0;
 
     for (int i = 0; i < r->edge_count; i++) {
-      edge_t *e = &r->edges[i];
+      const edge_t *e = &r->edges[i];
 
-      // Check Y intersection
-      if ((e->y0 <= y_scan && e->y1 > y_scan) ||
-          (e->y1 <= y_scan && e->y0 > y_scan)) {
-        // Calculate X
+      if (e->y0 <= y_scan && e->y1 > y_scan) {
         float t = (y_scan - e->y0) / (e->y1 - e->y0);
-        float x = e->x0 + t * (e->x1 - e->x0);
 
-        if (int_count < MAX_EDGES) {
-          intersections[int_count++] = x;
-        }
+        crossings[count].x = e->x0 + t * (e->x1 - e->x0);
+        crossings[count++].winding = e->winding;
       }
     }
+    sort_crossings(crossings, count);
 
-    sort_floats(intersections, int_count);
-
-    // Fill spans
-    for (int i = 0; i < int_count; i += 2) {
-      if (i + 1 >= int_count)
-        break;
-
-      float x_start = intersections[i];
-      float x_end = intersections[i + 1];
-
-      int p_start = (int)x_start;
-      int p_end = (int)x_end;
-
-      int y_pixel = sy / V_OVERSAMPLE;
-      if (y_pixel >= r->height)
-        continue;
-
-      // Optimize: Clamp to screen
-      if (p_start < 0)
-        p_start = 0;
-      if (p_start >= r->width)
-        p_start = r->width - 1;
-      if (p_end < 0)
-        p_end = 0;
-      if (p_end >= r->width)
-        p_end = r->width - 1;
-
-      int contribution = 255 / V_OVERSAMPLE;
-
-      int ix_min = (int)x_start;
-      int ix_max = (int)x_end;
-
-      if (ix_min == ix_max) {
-        float cov = x_end - x_start;
-        uint32_t val = (uint32_t)(cov * contribution);
-        int idx = y_pixel * r->width + ix_min;
-        if (idx >= 0 && idx < r->width * r->height) {
-          uint32_t old = r->buffer[idx];
-          if (old + val > 255)
-            r->buffer[idx] = 255;
-          else
-            r->buffer[idx] = old + val;
-        }
-      } else {
-        // Start
-        {
-          float cov = (ix_min + 1) - x_start;
-          uint32_t val = (uint32_t)(cov * contribution);
-          int idx = y_pixel * r->width + ix_min;
-          if (idx >= 0 && idx < r->width * r->height) {
-            uint32_t old = r->buffer[idx];
-            if (old + val > 255)
-              r->buffer[idx] = 255;
-            else
-              r->buffer[idx] = old + val;
-          }
-        }
-
-        // End
-        {
-          float cov = x_end - ix_max;
-          uint32_t val = (uint32_t)(cov * contribution);
-          int idx = y_pixel * r->width + ix_max;
-          if (idx >= 0 && idx < r->width * r->height) {
-            uint32_t old = r->buffer[idx];
-            if (old + val > 255)
-              r->buffer[idx] = 255;
-            else
-              r->buffer[idx] = old + val;
-          }
-        }
-
-        // Middle
-        for (int px = ix_min + 1; px < ix_max; px++) {
-          int idx = y_pixel * r->width + px;
-          if (idx >= 0 && idx < r->width * r->height) {
-            uint32_t old = r->buffer[idx];
-            if (old + contribution > 255)
-              r->buffer[idx] = 255;
-            else
-              r->buffer[idx] = old + contribution;
-          }
-        }
-      }
+    /* Ink wherever the outline winds around, however often: with every
+     * other span instead, two strokes would cut a hole where they meet. */
+    int winding = 0;
+    float start = 0.0f;
+    for (int i = 0; i < count; ++i) {
+      if (winding == 0) start = crossings[i].x;
+      winding += crossings[i].winding;
+      if (winding == 0) fill_span(r, sy / V_OVERSAMPLE, start, crossings[i].x);
     }
   }
 
-  font_free(intersections);
+  font_free(crossings);
 }

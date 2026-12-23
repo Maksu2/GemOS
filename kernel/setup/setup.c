@@ -145,7 +145,7 @@ static int boot_area_sectors(const uint8_t *header, uint32_t image_sectors,
   *sectors = BOOT_KERNEL_LBA + (kernel_bytes + SECTOR - 1U) / SECTOR;
   if (memcmp(header + KERNEL_HEADER_MAGIC_OFFSET, "GEMK", 4) != 0 ||
       kernel_bytes == 0U || *sectors > image_sectors ||
-      *sectors > BOOT_AREA_SECTORS) {
+      *sectors > BOOT_KERNEL_LBA + BOOT_KERNEL_MAX_SECTORS) {
     return GEMOS_ERR_FORMAT;
   }
   return GEMOS_OK;

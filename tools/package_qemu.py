@@ -8,7 +8,8 @@ gets the update floppy on its own, the install floppy (GemOS Setup puts
 GemOS on an empty disk, docs/INSTALL.md), the install CD (make:
 build/gemos.iso, tools/mkiso): BIOSes start the install floppy from it,
 Setup installs from it, and Version Manager updates from its GEMOS.GPK,
-and the system package on its own, to copy to a USB stick."""
+and the system package and Rich Text, an app of its own, to copy to a USB
+stick, each alone and both in one ZIP."""
 
 import argparse
 import base64
@@ -54,7 +55,7 @@ def write_package(directory, platform, version, values):
     return archive
 
 
-def package(image, floppy, install, cd, gpk, output, version):
+def package(image, floppy, install, cd, gpk, richtext, output, version):
     image_bytes = image.read_bytes()
     if image_bytes[510:512] != b"\x55\xaa" or image_bytes[446 + 4] != 0x7F or \
             image_bytes[33 * 512 + 4:33 * 512 + 8] != b"GEMK":
@@ -69,8 +70,10 @@ def package(image, floppy, install, cd, gpk, output, version):
     if cd_bytes[16 * 2048 + 1:16 * 2048 + 6] != b"CD001" or \
             cd_bytes[17 * 2048 + 7:17 * 2048 + 30] != b"EL TORITO SPECIFICATION":
         raise ValueError("expected the install CD (ISO 9660 with El Torito)")
-    if gpk.read_bytes()[:4] != b"GPK1":
-        raise ValueError("expected the system package (GPK)")
+    for path, kind, name in ((gpk, 1, b"gemos"), (richtext, 2, b"rich-text")):
+        header = path.read_bytes()[:36]
+        if header[:4] != b"GPK1" or header[16] != kind or header[20:36].rstrip(b"\0") != name:
+            raise ValueError(f"expected the {name.decode()} package (GPK) in {path}")
 
     mit = (ROOT / "LICENSE").read_text(encoding="utf-8")
     ofl = (ROOT / "assets" / "OFL.txt").read_text(encoding="utf-8")
@@ -99,17 +102,25 @@ def package(image, floppy, install, cd, gpk, output, version):
         system = directory / f"GemOS-{version}.gpk"
         shutil.copyfile(gpk, system)
         assets.append(system)
+        app = directory / f"GemOS-{version}-rich-text.gpk"
+        shutil.copyfile(richtext, app)
+        assets.append(app)
 
         usb_update = directory / f"GemOS-{version}-usb-update.zip"
         with zipfile.ZipFile(usb_update, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             archive.writestr(system.name, system.read_bytes())
+            archive.writestr(app.name, app.read_bytes())
             archive.writestr("README.txt", (
                 "GemOS USB update\n\n"
                 "1. Back up your GemOS disk.\n"
-                "2. Extract the .gpk to the root of a FAT32 USB stick.\n"
+                "2. Extract both .gpk files to the root of a FAT32 USB stick.\n"
                 "3. Boot GemOS from its hard disk before plugging in the stick.\n"
-                "4. Open Version Manager and choose Update. Wait for it to finish.\n"
+                "4. Open Version Manager, choose GemOS and Update. Wait for it to finish.\n"
+                "   Rich Text, the formatted-text editor, is an app of its own: choose it\n"
+                "   and Install or Update.\n"
                 "5. Remove the stick and restart GemOS.\n"
+                "6. Restart once more: the new boot loader is used from the second start.\n"
+                "   If it does not start, hold Shift: that starts the previous loader.\n"
                 "Do not use the installation CD to update an existing disk.\n"
             ))
         assets.append(usb_update)
@@ -131,13 +142,14 @@ def main():
     parser.add_argument("--install", type=Path, default=ROOT / "build" / "install.img")
     parser.add_argument("--cd", type=Path, default=ROOT / "build" / "gemos.iso")
     parser.add_argument("--gpk", type=Path, default=ROOT / "build" / "GEMOS.GPK")
+    parser.add_argument("--richtext", type=Path, default=ROOT / "build" / "RICHTEXT.GPK")
     parser.add_argument("--out", type=Path, default=ROOT / "build" / "release")
     parser.add_argument("--version", required=True)
     args = parser.parse_args()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.version):
         parser.error("version must be safe to use in a file name")
-    package(args.image, args.floppy, args.install, args.cd, args.gpk, args.out,
-            args.version)
+    package(args.image, args.floppy, args.install, args.cd, args.gpk, args.richtext,
+            args.out, args.version)
 
 
 if __name__ == "__main__":

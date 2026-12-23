@@ -676,6 +676,12 @@ def make_data_disk(path, kind):
 BOOT_AREA_SECTORS = 8192
 KERNEL_LBA = 33
 SECTOR = 512
+# Stage 2 has two homes there; the loader record in sector 0 names the one
+# in use. Stage 1 goes up to the disk signature.
+STAGE2_HOMES = (1, 8160)
+STAGE2_SECTORS = 32
+LOADER_RECORD = 424
+STAGE1_SIZE = 440
 
 
 def prepare_system_disk(path, kind, no_fs):
@@ -704,6 +710,17 @@ def boot_area(path):
         return f.read(BOOT_AREA_SECTORS * SECTOR)
 
 
+def boot_sectors(area, lba, count):
+    return bytes(area[lba * SECTOR:(lba + count) * SECTOR])
+
+
+def loader_record(area):
+    """Where stage 2 is and where the one before it is, or None on a disk
+    from before GemOS 1.1.1, whose stage 2 is in the first home."""
+    magic, now, previous = struct.unpack_from("<4sII", area, LOADER_RECORD)
+    return (now, previous) if magic == b"GEML" else None
+
+
 def disk_kernel(path):
     """The kernel image in the boot area of a system disk."""
     with open(path, "rb") as f:
@@ -714,6 +731,16 @@ def disk_kernel(path):
         size = struct.unpack_from("<I", header, 8)[0]
         f.seek(KERNEL_LBA * SECTOR)
         return f.read(size)
+
+
+def disk_version(path):
+    """The version in that kernel's header (kernel/entry.S)."""
+    return disk_kernel(path)[12:36].rstrip(b"\0").decode()
+
+
+def this_version():
+    with open(os.path.join(ROOT_DIR, "VERSION")) as f:
+        return f.read().strip()
 
 
 def copy_disk(source, target):
@@ -1084,8 +1111,7 @@ class Smoke:
                                  package], capture_output=True)
         if result.returncode:
             raise SmokeError(result.stderr.decode(errors="replace").strip())
-        with open(os.path.join(ROOT_DIR, "VERSION")) as f:
-            self.new_version = f.read().strip()
+        self.new_version = this_version()
 
     def upgrade(self):
         """The old system installs this build's GEMOS.GPK from the stick."""
@@ -1114,10 +1140,22 @@ class Smoke:
 
     def check_upgrade_files(self):
         disk = self.disks["data"]
-        kernel_start = KERNEL_LBA * SECTOR
-        self.check(boot_area(disk)[:kernel_start] ==
-                   boot_area(self.args.upgrade_from)[:kernel_start],
-                   "upgrade: both boot loaders and the partition table are unchanged")
+        old, new, now = (boot_area(p) for p in (self.args.upgrade_from,
+                                                self.args.image, disk))
+        # the new kernel puts its loader next to the one that started it
+        before = (loader_record(old) or STAGE2_HOMES)[0]
+        home = STAGE2_HOMES[before == STAGE2_HOMES[0]]
+        self.check(loader_record(now) == (home, before) and
+                   now[:LOADER_RECORD] == new[:LOADER_RECORD] and
+                   boot_sectors(now, home, STAGE2_SECTORS) ==
+                   boot_sectors(new, STAGE2_HOMES[0], STAGE2_SECTORS),
+                   "upgrade: the disk has the new loader in sector %d" % home,
+                   "record %s" % (loader_record(now),))
+        self.check(boot_sectors(now, before, STAGE2_SECTORS) ==
+                   boot_sectors(old, before, STAGE2_SECTORS),
+                   "upgrade: the old stage 2 is still in sector %d" % before)
+        self.check(now[STAGE1_SIZE:SECTOR] == old[STAGE1_SIZE:SECTOR],
+                   "upgrade: the partition table is unchanged")
         self.check(disk_kernel(disk) == disk_kernel(self.args.image),
                    "upgrade: the boot area holds the exact new kernel")
         for path, data in upgrade_files().items():
@@ -1451,6 +1489,7 @@ class Smoke:
                     "-device", "VGA,vgamem_mb=%d" % self.args.vga_mem]
         if self.args.cpu:
             cmd += ["-cpu", self.args.cpu]
+        cmd += getattr(self.args, "qemu_args", [])
         now = time.gmtime()
         base = getattr(self.args, "rtc_base", None)
         if base is None:
