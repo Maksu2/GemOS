@@ -1,0 +1,230 @@
+# English in the code, Polish on the screen. tools/mkwords checks that every
+# T("...") has a line here. % stands for a name or a number.
+Files	Pliki
+Editor	Edytor
+Terminal	Terminal
+Rich Text	Rich Text
+Paint	Paint
+Photos	Zdjęcia
+Tasks	Zadania
+Settings	Ustawienia
+Versions	Wersje
+Log	Dziennik
+Install GemOS	Zainstaluj GemOS
+Search	Szukaj
+Nothing like that here	Nic takiego nie ma
+Shut down	Wyłącz
+Restart	Uruchom ponownie
+You can turn the computer off	Możesz wyłączyć komputer
+Sun,	nd.
+Mon,	pn.
+Tue,	wt.
+Wed,	śr.
+Thu,	czw.
+Fri,	pt.
+Sat,	sob.
+Jan	sty
+Feb	lut
+Mar	mar
+Apr	kwi
+May	maj
+Jun	cze
+Jul	lip
+Aug	sie
+Sep	wrz
+Oct	paź
+Nov	lis
+Dec	gru
+January	styczeń
+February	luty
+March	marzec
+April	kwiecień
+June	czerwiec
+July	lipiec
+August	sierpień
+September	wrzesień
+October	październik
+November	listopad
+December	grudzień
+Look	Wygląd
+Date and time	Data i czas
+Language	Język
+This computer	Ten komputer
+About GemOS	O GemOS
+Colour	Kolor
+Brightness	Jasność
+Light	Jasny
+Dark	Ciemny
+Wallpaper	Tapeta
+Colour only	Sam kolor
+Your picture	Twój obraz
+Another picture	Inny obraz
+This did not reach the disk	To nie trafiło na dysk
+Emerald	Szmaragd
+Sapphire	Szafir
+Ruby	Rubin
+Amethyst	Ametyst
+Amber	Bursztyn
+Onyx	Onyks
+Date	Data
+Time	Godzina
+Set	Ustaw
+The clock keeps going when the computer is off.	Zegar chodzi także po wyłączeniu komputera.
+The clock is set.	Zegar ustawiony.
+Set until the computer is turned off: its clock did not take it.	Ustawiony do wyłączenia: zegar komputera go nie przyjął.
+This computer cannot hold that date.	Ten komputer nie zapamięta takiej daty.
+It changes at once, in every program.	Zmienia się od razu, we wszystkich programach.
+MIT licence	Licencja MIT
+An operating system written from scratch: loader, kernel, file system, drivers and programs.	System operacyjny pisany od zera: loader, jądro, system plików, sterowniki i programy.
+Processor	Procesor
+Memory	Pamięć
+Screen	Ekran
+Disk	Dysk
+Drives	Napędy
+% × %, % bits	% × %, % bity
+% free	% wolne
+% of %	% z %
+% programs	Programy: %
+Processes	Procesy
+Process	Proces
+Load	Wydajność
+End	Zakończ
+End %?	Zakończyć „%”?
+What it has not saved will be lost.	Niezapisane zmiany przepadną.
+Cancel	Anuluj
+GemOS and the desktop	GemOS i pulpit
+Everything	Wszystko
+Errors	Błędy
+Delete	Usuń
+Home	Dom
+System	System
+USB stick	Pendrive
+CD	Płyta CD
+Nothing here yet	Pusto tu
+Open	Otwórz
+Save	Zapisz
+Save as	Zapisz jako
+Replace	Zastąp
+Replace %?	Zastąpić „%”?
+A file with this name is already here.	Plik o tej nazwie już tu jest.
+Rename	Zmień nazwę
+Copy	Kopiuj
+Paste	Wklej
+Open in Paint	Otwórz w Paincie
+Set as wallpaper	Ustaw jako tapetę
+New folder	Nowy folder
+New text	Nowy tekst
+Delete %?	Usunąć „%”?
+Everything in it goes too, for good.	Razem z całą zawartością, na zawsze.
+It will be gone for good.	Zniknie na zawsze.
+That folder is gone	Tego folderu już nie ma
+Copy this file to the disk to open it	Skopiuj ten plik na dysk, żeby go otworzyć
+That folder lies too deep	Ten folder leży za głęboko
+A USB stick can only be read	Pendrive'a można tylko czytać
+Home stays	Dom zostaje
+Programs come in packages: open Versions	Programy są w paczkach: otwórz Wersje
+Copy something first	Najpierw coś skopiuj
+A folder cannot go into itself	Folder nie zmieści się sam w sobie
+There are too many copies of it	Kopii jest już za dużo
+The name is too long	Nazwa jest za długa
+The name % is too long	Nazwa „%” jest za długa
+Something is being copied already	Coś się już kopiuje
+Copying cancelled	Kopiowanie przerwane
+Cancelling…	Przerywam…
+Copying… Esc stops it	Kopiuję… Esc przerywa
+Home keeps its name	Dom zachowuje nazwę
+Install Rich Text in Versions first	Najpierw zainstaluj Rich Text w Wersjach
+% is a program and stays	% to program i zostaje
+Deleted %	Usunięto: %
+% copied	Skopiowano: %
+% is here	Wklejono: %
+% did not open	Nie udało się otworzyć: %
+% did not start	Nie udało się uruchomić: %
+No program opens %	Żaden program nie otwiera: %
+% becomes the wallpaper	Będzie tapetą: %
+That name will not do	Taka nazwa się nie nada
+There is no stick GemOS can read	Nie ma pendrive'a, który GemOS umie czytać
+The stick is not FAT, or is damaged	Pendrive nie jest w FAT albo jest uszkodzony
+The stick changed: open it again	Pendrive się zmienił: otwórz go jeszcze raz
+A name on the stick does not fit here	Jakaś nazwa z pendrive'a tu się nie zmieści
+There is no disk with GemOS	Nie ma dysku z GemOS
+That name is taken	Ta nazwa jest zajęta
+The disk is full	Dysk jest pełny
+It is not there any more	Już tego nie ma
+This belongs to GemOS and stays	To należy do GemOS i zostaje
+That did not work	To się nie udało
+Untitled	Bez nazwy
+Save changes in %?	Zapisać zmiany w „%”?
+Without saving they will be lost.	Bez zapisania przepadną.
+Don't save	Nie zapisuj
+This text is larger than 128 KB	Ten tekst ma więcej niż 128 KB
+This is not a text	To nie jest tekst
+Some characters were changed to fit	Niektóre znaki zostały zamienione
+A text holds 128 KB and this one is full	Tekst mieści 128 KB i ten jest już pełny
+Help	Pomoc
+Clear	Wyczyść
+Close	Zamknij
+This picture is too large	Ten obraz jest za duży
+GemOS cannot read this picture	GemOS nie umie odczytać tego obrazu
+There is not enough memory	Zabrakło pamięci
+New picture	Nowy obraz
+Edit	Edytuj
+No picture is open	Nie ma otwartego obrazu
+This is the wallpaper now	To jest teraz tapeta
+There is no such command	Nie ma takiego polecenia
+Type help to see the commands.	Wpisz help, żeby zobaczyć polecenia.
+Checking the drives…	Sprawdzam napędy…
+This package is damaged	Ta paczka jest uszkodzona
+Install	Zainstaluj
+Update	Aktualizuj
+Check drives	Sprawdź napędy
+The new version starts working after a restart	Nowa wersja zadziała po ponownym uruchomieniu
+Version % is waiting	Czeka wersja %
+You have the newest version	Masz najnowszą wersję
+New versions come on a USB stick or a CD	Nowe wersje przychodzą na pendrivie albo płycie
+On the drives	W napędach
+Installing, leave the drive alone	Instaluję, nie wyjmuj nośnika
+Version %, installed	Wersja %, zainstalowana
+Version %, you have %	Wersja %, masz %
+Version %	Wersja %
+No packages here	Tu nie ma paczek
+There is no USB stick	Nie ma pendrive'a
+There is no CD in the drive	W napędzie nie ma płyty
+There is no floppy in the drive	W stacji nie ma dyskietki
+The USB stick cannot be read	Nie da się odczytać pendrive'a
+The CD cannot be read	Nie da się odczytać płyty
+The floppy cannot be read	Nie da się odczytać dyskietki
+This CD has no files GemOS can read	Na tej płycie nie ma plików, które GemOS umie czytać
+This floppy has no files GemOS can read	Na tej dyskietce nie ma plików, które GemOS umie czytać
+GemOS did not start from its disk	GemOS nie wystartował ze swojego dysku
+The drive is busy	Napęd jest zajęty
+Too small: GemOS needs 16 MB	Za mały: GemOS potrzebuje 16 MB
+Empty	Pusty
+Files of GemOS	Pliki GemOS
+Another system or data	Inny system albo dane
+Take the floppy out and restart the computer.	Wyjmij dyskietkę i uruchom komputer ponownie.
+Take the CD out and restart the computer.	Wyjmij płytę i uruchom komputer ponownie.
+The drive has opened. Take the CD out and restart the computer.	Napęd się otworzył. Wyjmij płytę i uruchom komputer ponownie.
+This disk is too small for GemOS	Ten dysk jest za mały dla GemOS
+GemOS did not start from its CD or floppy	GemOS nie wystartował ze swojej płyty ani dyskietki
+Put the CD or floppy back in	Włóż z powrotem płytę albo dyskietkę
+This is not the CD or floppy GemOS comes on	To nie jest płyta ani dyskietka GemOS
+The disk or the drive did not answer	Dysk albo napęd nie odpowiedział
+There is no hard disk in this computer	W tym komputerze nie ma dysku
+Next	Dalej
+Back	Wróć
+Erase and install	Wymaż i zainstaluj
+Choose a disk. Everything on it will be erased.	Wybierz dysk. Wszystko, co na nim jest, zniknie.
+Erase %?	Wymazać „%”?
+This cannot be undone. Only GemOS will be on it.	Tego nie da się cofnąć. Znajdzie się na nim tylko GemOS.
+Installing GemOS	Instaluję GemOS
+The disk is being prepared and the system copied.	Przygotowuję dysk i kopiuję system.
+It takes a minute or two. Do not turn the computer off.	To potrwa minutę albo dwie. Nie wyłączaj komputera.
+GemOS is installed	GemOS jest zainstalowany
+The document is full	Dokument jest pełny
+This file cannot be read	Nie da się odczytać tego pliku
+This document is too large	Ten dokument jest za duży
+This is not a document GemOS can read	To nie jest dokument, który GemOS umie czytać
+Saving did not work: is the disk full?	Nie udało się zapisać: może dysk jest pełny?
+The typefaces are missing: install Rich Text again	Brakuje krojów pisma: zainstaluj Rich Text jeszcze raz
+New document	Nowy dokument

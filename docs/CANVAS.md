@@ -1,17 +1,16 @@
-# Płótno i Paint w GemOS 0.5
+# Płótno i Paint
 
-Otwórz **Apps → Paint** lub kliknij dwukrotnie plik BMP w **Files**.
-Pasek narzędzi udostępnia pędzel, gumkę, linię, prostokąt, elipsę i wiadro.
-Kształt widać w trakcie przeciągania. Paleta udostępnia też pole **Custom**
-na sześć cyfr RGB i cztery grubości kreski. **Undo** cofa ostatnią zmianę
-obrazu. Strzałki przesuwają widok większego obrazu.
+Paint otwierasz z doku albo z menu obrazu w Files. Po lewej są pędzel,
+gumka, linia, prostokąt, elipsa i wiadro, pod obrazem dwanaście kolorów
+i cztery grubości. Prawy przycisk pobiera kolor z obrazu. Cofanie i
+ponawianie mają po 12 kroków (Ctrl+Z, Ctrl+Y). Nowy, Otwórz, Zapisz i
+Zapisz jako są pod strzałką obok przycisków okna i pod Ctrl+N, Ctrl+O,
+Ctrl+S i Ctrl+Shift+S.
 
-**New**, **Open**, **Save** i **Save As** obsługują pliki BMP. Skróty to
-Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S i Ctrl+Z. Nazwa bez ukośnika jest
-względna wobec `/Home`. Domyślny dokument ma 596×322 piksele. Maksymalny
-obraz ma 1024×768 pikseli. Dekoder przyjmuje nieskompresowany 24-bitowy BMP
-z nagłówkiem Windows o rozmiarze co najmniej 40 bajtów, także z wierszami
-od góry. Zapis używa nagłówka BITMAPINFOHEADER i wierszy od dołu.
+Nowy obraz ma 600×370 pikseli, największy 1024×768. Dekoder BMP przyjmuje
+nieskompresowany 24-bitowy plik z nagłówkiem Windows o rozmiarze co
+najmniej 40 bajtów, także z wierszami od góry. Zapis używa nagłówka
+BITMAPINFOHEADER i wierszy od dołu. PNG i JPEG: [PHOTOS.md](PHOTOS.md).
 
 ## SDK i ABI
 

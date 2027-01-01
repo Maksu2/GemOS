@@ -1,7 +1,9 @@
 #include "primitives.h"
+#include "../ui/palette.h"
 #include "../ui/ui_scale.h"
 
 void gfx_put_pixel(gfx_context_t *ctx, int x, int y, uint32_t color) {
+  color = ui_color(color);
   /* Scaling: A logical pixel is a block of physical pixels */
   int s = (int)ui_scale;
   int sx = (int)(x * ui_scale);
@@ -65,6 +67,7 @@ void gfx_draw_line(gfx_context_t *ctx, int x0, int y0, int x1, int y1,
 
 void gfx_fill_rect(gfx_context_t *ctx, int x, int y, int w, int h,
                    uint32_t color) {
+  color = ui_color(color);
   /* Scale Coordinates */
   int sx = (int)(x * ui_scale);
   int sy = (int)(y * ui_scale);
@@ -108,6 +111,7 @@ void gfx_draw_rect(gfx_context_t *ctx, int x, int y, int w, int h,
 
 void gfx_fill_circle(gfx_context_t *ctx, int cx, int cy, int radius,
                      uint32_t color) {
+  color = ui_color(color);
   /* Scaling */
   int scx = (int)(cx * ui_scale);
   int scy = (int)(cy * ui_scale);
@@ -157,6 +161,8 @@ void gfx_gradient_rect_v(gfx_context_t *ctx, int x, int y, int w, int h,
                          uint32_t top_color, uint32_t bottom_color) {
   if (h <= 0 || w <= 0)
     return;
+  top_color = ui_color(top_color);
+  bottom_color = ui_color(bottom_color);
 
   /* Scale Coordinates */
   int sx = (int)(x * ui_scale);
@@ -207,86 +213,3 @@ void gfx_gradient_rect_v(gfx_context_t *ctx, int x, int y, int w, int h,
   }
 }
 
-/* ========================================================================= */
-/* Icon Blitting                                                             */
-/* ========================================================================= */
-
-void gfx_blit_icon(gfx_context_t *ctx, int x, int y, const icon_t *icon) {
-  if (!icon || !icon->data)
-    return;
-
-  int s = (int)ui_scale;
-  int bytes_per_pixel = ctx->bpp / 8;
-
-  for (int iy = 0; iy < icon->height; iy++) {
-    for (int ix = 0; ix < icon->width; ix++) {
-      uint32_t pixel = icon->data[iy * icon->width + ix];
-
-      /* Extract ARGB components */
-      uint8_t alpha = (pixel >> 24) & 0xFF;
-      uint8_t src_r = (pixel >> 16) & 0xFF;
-      uint8_t src_g = (pixel >> 8) & 0xFF;
-      uint8_t src_b = pixel & 0xFF;
-
-      /* Skip fully transparent pixels */
-      if (alpha == 0)
-        continue;
-
-      /* Calculate physical screen position (scaled) */
-      int base_px = (int)((x + ix) * ui_scale);
-      int base_py = (int)((y + iy) * ui_scale);
-
-      /* Draw scaled pixel block */
-      for (int dy = 0; dy < s; dy++) {
-        for (int dx = 0; dx < s; dx++) {
-          int px = base_px + dx;
-          int py = base_py + dy;
-
-          /* Clip check */
-          if (px < ctx->clip_rect.x ||
-              px >= ctx->clip_rect.x + ctx->clip_rect.w ||
-              py < ctx->clip_rect.y ||
-              py >= ctx->clip_rect.y + ctx->clip_rect.h) {
-            continue;
-          }
-
-          uint32_t offset = py * ctx->pitch + px * bytes_per_pixel;
-          uint8_t *dest = (uint8_t *)ctx->framebuffer + offset;
-
-          if (alpha == 255) {
-            /* Fully opaque - direct write */
-            if (ctx->bpp == 32) {
-              dest[0] = src_b;
-              dest[1] = src_g;
-              dest[2] = src_r;
-              dest[3] = 0xFF;
-            } else if (ctx->bpp == 24) {
-              dest[0] = src_b;
-              dest[1] = src_g;
-              dest[2] = src_r;
-            }
-          } else {
-            /* Alpha blend */
-            uint8_t dst_b = dest[0];
-            uint8_t dst_g = dest[1];
-            uint8_t dst_r = dest[2];
-
-            uint8_t out_r =
-                (uint8_t)((src_r * alpha + dst_r * (255 - alpha)) / 255);
-            uint8_t out_g =
-                (uint8_t)((src_g * alpha + dst_g * (255 - alpha)) / 255);
-            uint8_t out_b =
-                (uint8_t)((src_b * alpha + dst_b * (255 - alpha)) / 255);
-
-            dest[0] = out_b;
-            dest[1] = out_g;
-            dest[2] = out_r;
-            if (ctx->bpp == 32) {
-              dest[3] = 0xFF;
-            }
-          }
-        }
-      }
-    }
-  }
-}

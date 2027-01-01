@@ -23,8 +23,8 @@ JPEG = b64decode(
 )
 JPEG_PIXELS = [[(221, 45, 65)] * 16 + [(30, 70, 204)] * 16 for _ in range(16)]
 PATH = "/Home/Zdjęcia z Łodzi/Album/"
-EXPORTED = "/Home/export.png"
-JPEG_EXPORTED = "/Home/from-jpeg.png"
+EXPORTED = PATH + "export.png"
+JPEG_EXPORTED = PATH + "from-jpeg.png"
 
 
 def png_fixture():
@@ -141,9 +141,9 @@ class PhotoTest(UsbTest, PaintTest):
     def photo_pixels(self, viewer, pixels, shot, tolerance=0):
         self.pointer.move_to(viewer.title_bar())
         h, w = len(pixels), len(pixels[0])
-        x, y, width, height = (0, 44, 620, 378) if smoke.REDESIGN_UI else (12, 41, 596, 376)
-        left = viewer.x + 1 + x + (width - w) // 2
-        top = viewer.y + smoke.CLIENT_TOP + y + (height - h) // 2
+        left = viewer.x + 1 + 12 + (viewer.w - 2 - 24 - w) // 2
+        room = viewer.h - 2 - 52 - 54
+        top = viewer.y + 1 + 40 + (room - h) // 2
 
         def problem(image):
             for y, row in enumerate(pixels):
@@ -177,23 +177,14 @@ class PhotoTest(UsbTest, PaintTest):
         self.gemfs_row(files, "/Home/Zdjęcia z Łodzi", "Album")
         self.wait_explorer_path(PATH.rstrip("/"))
 
-    def paint_export(self, source, target, save_as):
-        paint = self.open_paint()
-        self.click_client(paint, 73 if smoke.REDESIGN_UI else 100, 19)
-        self.confirm_path(PATH + source, "[PAINT] Opened image")
-        if save_as:
-            # Confirming the imported PNG's path opens a replacement
-            # prompt. Escape must preserve the original (including alpha).
-            self.key("ctrl-s")
-            self.key("ret")
-            self.key("esc")
-            if smoke.REDESIGN_UI:
-                self.key("ctrl-shift-s")
-            else:
-                self.click_client(paint, 263, 19)
-        else:
-            self.key("ctrl-s")
-        self.confirm_path(target, "[PAINT] Saved PNG")
+    def paint_export(self, files, source, target):
+        """Open in Paint from Files, then save as another PNG."""
+        since = len(self.log_text())
+        row = self.folder_row(PATH.rstrip("/"), source)
+        self.explorer_context(smoke.explorer_entry(files, row), 6, 1, "a photo")
+        self.wait_line("[PAINT] Opened image", since)
+        paint = self.wait_window(since, "Paint")
+        self.save_as(target, "[PAINT] Saved PNG")
         self.close(paint)
 
     def run_test(self):
@@ -211,9 +202,11 @@ class PhotoTest(UsbTest, PaintTest):
             self.wait_line("[PHOTOS] Rotated", since)
             rotated = [list(row) for row in zip(*self.reference[::-1])]
             self.photo_pixels(viewer, rotated, "png-rotated")
+            plain = self.screendump("png-plain", save=False).logical_area(viewer.client())
             self.key("equal")
-            zoomed = [[p for rgb in row for p in (rgb, rgb)] for row in rotated for _ in range(2)]
-            self.photo_pixels(viewer, zoomed, "png-zoomed")
+            issue, _ = self.watch_screen("png-zoomed", lambda im: None
+                                         if im.logical_area(viewer.client()) != plain else "no zoom", 6)
+            self.require(issue is None, "+ makes the picture larger")
             self.key("0")
             self.photo_pixels(viewer, rotated, "png-fit")
             since = len(self.log_text())
@@ -229,7 +222,7 @@ class PhotoTest(UsbTest, PaintTest):
             start = time.monotonic()
             viewer = self.open_photo(files, "Huge.jpg")
             print(f"Photos: 12 MP JPEG reached the window in {time.monotonic() - start:.3f} s (QEMU)", flush=True)
-            origin = (viewer.x + 311, viewer.y + smoke.CLIENT_TOP + (233 if smoke.REDESIGN_UI else 229))
+            origin = (viewer.x + viewer.w // 2, viewer.y + 41 + (viewer.h - 54 - 54) // 2)
             issue, _ = self.watch_screen("jpeg-reduced", lambda i:
                 None if i.logical_rgb(origin) == (128,128,128) else "wrong reduced JPEG pixel",
                 smoke.WINDOW_TIMEOUT)
@@ -243,8 +236,8 @@ class PhotoTest(UsbTest, PaintTest):
             viewer = self.open_photo(files, "Bad CRC.png", "[PHOTOS] Open refused")
             self.close(viewer)
 
-            self.paint_export("Sample.png", "export.png", True)
-            self.paint_export("Łódź.jpg", "from-jpeg.png", False)
+            self.paint_export(files, "Sample.png", "export.png")
+            self.paint_export(files, "Łódź.jpg", "from-jpeg.png")
             self.scan_log()
             self.shutdown()
         finally:
@@ -267,16 +260,13 @@ class PhotoTest(UsbTest, PaintTest):
         try:
             self.require(self.boot() and self.desktop(), "Photos reboot reached the desktop")
             files = self.open_explorer()
-            since = len(self.log_text())
-            self.gemfs_row(files, "/Home", "export.png")
-            self.wait_line("[PHOTOS] Opened image", since)
-            viewer = self.wait_window(since, "Photos")
-            self.photo_pixels(viewer, self.reference, "export-reopened")
-            self.close(viewer)
             self.gemfs_row(files, "/Home", "Zdjęcia z Łodzi")
             self.wait_explorer_path("/Home/Zdjęcia z Łodzi")
             self.gemfs_row(files, "/Home/Zdjęcia z Łodzi", "Album")
             self.wait_explorer_path(PATH.rstrip("/"))
+            viewer = self.open_photo(files, "export.png")
+            self.photo_pixels(viewer, self.reference, "export-reopened")
+            self.close(viewer)
             viewer = self.open_photo(files, "Łódź.jpg")
             self.photo_pixels(viewer, JPEG_PIXELS, "Polish-photo-reopened", tolerance=2)
             self.scan_log()

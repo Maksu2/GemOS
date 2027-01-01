@@ -16,6 +16,8 @@
 #include "include/gui_loop.h"
 #include "include/heap.h"
 #include "process.h"
+#include "gui/sheet.h"
+#include "ui/palette.h"
 #include "ui/menu.h"
 #include "ui/theme.h"
 #include "../include/gemos/syscall_abi.h"
@@ -33,17 +35,17 @@
 #define CONSOLE_LEGACY_COLS 96U
 #define CONSOLE_SCROLLBACK_LINES 256U
 #define CONSOLE_INPUT_QUEUE_SIZE 64U
-#define CONSOLE_FONT_SIZE 12
-#define CONSOLE_LINE_HEIGHT 15
+#define CONSOLE_FONT_SIZE 13
+#define CONSOLE_LINE_HEIGHT 18
 #define CONSOLE_CHAR_WIDTH 8
 #define CONSOLE_PADDING 8
-#define CONSOLE_BG_COLOR UI_DESKTOP
-#define CONSOLE_TEXT_COLOR UI_PAPER
-#define CONSOLE_ACCENT_COLOR 0xE4A48D
-#define CONSOLE_DIM_COLOR UI_BAR_MUTED
-#define CONSOLE_STATUS_COLOR UI_PAPER
-#define CONSOLE_ERROR_COLOR 0xFF9D8A
-#define CONSOLE_SELECTED_BG 0x7A3E2B /* the rust accent, dark enough for light text */
+#define CONSOLE_BG_COLOR UI_NIGHT
+#define CONSOLE_TEXT_COLOR UI_NIGHT_INK
+#define CONSOLE_ACCENT_COLOR UI_NIGHT_ACCENT
+#define CONSOLE_DIM_COLOR UI_NIGHT_MUTED
+#define CONSOLE_STATUS_COLOR UI_NIGHT_INK
+#define CONSOLE_ERROR_COLOR UI_NIGHT_ERROR
+#define CONSOLE_SELECTED_BG UI_NIGHT_PICK
 /* Graphics windows are never resized smaller than this frame */
 #define CONSOLE_WINDOW_MIN_WIDTH 320
 #define CONSOLE_WINDOW_MIN_HEIGHT 200
@@ -71,6 +73,7 @@ typedef struct {
   gemos_draw_command_t *commands; /* command-list windows */
   uint32_t command_count;
   gemos_window_menu_t *actions;
+  char answer[128]; /* the file chosen in Open or Save as */
   uint32_t *pixels;
   uint32_t pixel_width, pixel_height;
   window_t *window;
@@ -484,10 +487,11 @@ static void console_render(window_t *win) {
     return;
   }
 
-  if (session->pixels) {
+  if (session->commands) {
+    user_draw_render(win, session->commands, session->command_count, session->pixels,
+                     session->pixel_width, session->pixel_height);
+  } else if (session->pixels) {
     console_render_canvas(win, session);
-  } else if (session->commands) {
-    user_draw_render(win, session->commands, session->command_count);
   } else if (session->render_mode == CONSOLE_RENDER_SURFACE) {
     console_render_surface(win, session);
   } else {
@@ -669,6 +673,14 @@ static void console_fs_changed(void) {
   }
 }
 
+void console_colors_changed(void) {
+  for (int i = 0; i < CONSOLE_MAX_SESSIONS; ++i) {
+    console_session_t *session = &console_sessions[i];
+    if (session->in_use && (session->commands || session->pixels))
+      console_push_event(session, (gemos_console_event_t){GEMOS_WINDOW_COLORS, 0, 0, 0});
+  }
+}
+
 void console_init(void) {
   memset(console_sessions, 0, sizeof(console_sessions));
   next_console_handle = 1;
@@ -681,6 +693,11 @@ void console_init(void) {
   console_window_app.request_close = console_request_close;
   console_window_app.close = console_window_close;
   gemfs_set_change_hook(console_fs_changed);
+}
+
+static bool console_bar_control(window_t *win, int x, int y) {
+  const console_session_t *session = win->user_data;
+  return user_draw_hover(win, session->commands, session->command_count, x, y).w != 0;
 }
 
 static rect_t console_client_hover(window_t *win, int x, int y) {
@@ -728,7 +745,7 @@ static int console_create_window(uint32_t owner_pid, const char *title,
     session->pixel_width = cols;
     session->pixel_height = rows;
     for (size_t i = 0; i < count; ++i)
-      session->pixels[i] = UI_PAPER;
+      session->pixels[i] = ui_color(UI_PAPER);
   } else if (graphics) {
     session->commands = kalloc(GEMOS_DRAW_LIMIT * sizeof(*session->commands));
     if (!session->commands) {
@@ -785,15 +802,20 @@ static int console_create_window(uint32_t owner_pid, const char *title,
   if (graphics) {
     rect_t work = wm_work_area();
     width = (int)cols + 2 * WINDOW_BORDER_W;
-    height = (int)rows + WINDOW_TITLE_BAR_H + 2 * WINDOW_BORDER_W;
+    height = (int)rows + (flags & GEMOS_WINDOW_UNIFIED ? 0 : WINDOW_TITLE_BAR_H) + 2 * WINDOW_BORDER_W;
     width = width < work.w ? width : work.w;
     height = height < work.h ? height : work.h;
   }
-  window_init(win, graphics ? 100 : 120, 100, width, height);
+  rect_t area = wm_work_area();
+  window_init(win, (area.w - width) / 2, (area.h - height) / 2, width, height);
   window_set_title(win, session->title);
   if (graphics) {
     win->flags = canvas && (flags & GEMOS_CANVAS_FIXED_WINDOW)
                      ? WINDOW_FLAG_NO_RESIZE : WINDOW_FLAG_NONE;
+    if (flags & GEMOS_WINDOW_UNIFIED) {
+      win->flags |= WINDOW_FLAG_UNIFIED;
+      win->bar_control = console_bar_control;
+    }
     win->min_width = CONSOLE_WINDOW_MIN_WIDTH;
     win->min_height = CONSOLE_WINDOW_MIN_HEIGHT;
   } else if (flags & GEMOS_CONSOLE_FLAG_RESIZABLE) {
@@ -806,14 +828,16 @@ static int console_create_window(uint32_t owner_pid, const char *title,
   } else {
     win->flags = WINDOW_FLAG_NO_RESIZE;
   }
+  if (!graphics) win->flags |= WINDOW_FLAG_NIGHT;
   win->app = &console_window_app;
-  if (session->commands) win->client_hover = console_client_hover;
+  if (graphics) win->client_hover = console_client_hover;
   if (graphics) {
-    win->icon = user_draw_icon(flags & ~(GEMOS_CANVAS_FIXED_WINDOW | GEMOS_WINDOW_UNICODE));
+    /* a program's own sign, not that of what it opens */
+    uint32_t icon = flags & 0xffU;
+    win->icon = icon == GEMOS_ICON_FOLDER ? &icon_files : icon == GEMOS_ICON_TEXT ? &icon_textedit :
+                user_draw_icon(icon);
   } else if (strcmp(session->title, "About GemOS") == 0) {
     win->icon = &icon_about;
-  } else if (strcmp(session->title, "Text Editor") == 0) {
-    win->icon = &icon_textedit;
   }
   win->user_data = session;
 
@@ -885,8 +909,19 @@ int console_present_canvas(uint32_t owner_pid, int handle,
     rect_t client = session->window->client_rect;
     rect_t dirty = {client.x + r.x, client.y + r.y, r.w, r.h};
     rect_t clipped;
-    if (rect_intersect(&dirty, &client, &clipped))
-      kernel_damage(clipped.x, clipped.y, clipped.w, clipped.h);
+    if (!session->commands) {
+      if (rect_intersect(&dirty, &client, &clipped))
+        kernel_damage(clipped.x, clipped.y, clipped.w, clipped.h);
+    }
+    for (uint32_t i = 0; session->commands && i < session->command_count; ++i) {
+      const gemos_draw_command_t *c = &session->commands[i];
+      if (c->kind != GEMOS_DRAW_CANVAS) continue;
+      rect_t part = {(int)(c->color & 0xffffU), (int)(c->color >> 16), c->w, c->h};
+      rect_t changed = {r.x, r.y, r.w, r.h};
+      if (rect_intersect(&changed, &part, &clipped))
+        kernel_damage(client.x + c->x + clipped.x - part.x, client.y + c->y + clipped.y - part.y,
+                      clipped.w, clipped.h);
+    }
   }
   return GEMOS_OK;
 }
@@ -901,6 +936,51 @@ int console_present_window(uint32_t owner_pid, int handle,
   memcpy(session->commands, commands, count * sizeof(*commands));
   session->command_count = count;
   console_damage(session);
+  return GEMOS_OK;
+}
+
+/* Pixels for a window of drawing commands: GEMOS_DRAW_CANVAS shows them. */
+int console_window_pixels(uint32_t owner_pid, int handle, uint32_t width, uint32_t height) {
+  console_session_t *session = console_find_owned(owner_pid, handle);
+  if (!session || !session->commands || !width || !height || width > GEMOS_CANVAS_MAX_WIDTH ||
+      height > GEMOS_CANVAS_MAX_HEIGHT) return GEMOS_ERR_INVAL;
+  uint32_t *pixels = kalloc((size_t)width * height * sizeof(*pixels));
+  if (!pixels) return GEMOS_ERR_NOMEM;
+  memset(pixels, 0xff, (size_t)width * height * sizeof(*pixels));
+  if (session->pixels) kfree(session->pixels);
+  session->pixels = pixels;
+  session->pixel_width = width;
+  session->pixel_height = height;
+  return GEMOS_OK;
+}
+
+static void console_sheet_answer(window_t *owner, uint32_t answer, const char *path) {
+  console_session_t *session = owner->user_data;
+  if (!session) return;
+  strcpy(session->answer, path);
+  console_push_event(session, (gemos_console_event_t){GEMOS_WINDOW_ANSWER, answer, 0, 0});
+}
+
+int console_window_sheet(uint32_t owner_pid, int handle, const gemos_sheet_t *sheet) {
+  console_session_t *session = console_find_owned(owner_pid, handle);
+  if (!session || !session->window) return GEMOS_ERR_INVAL;
+  menu_close_for_window(session->window);
+  if (!sheet) { sheet_close(session->window); return GEMOS_OK; }
+  if (sheet->kind > GEMOS_SHEET_SAVE || sheet->sign >= GEMOS_SIGN_COUNT) return GEMOS_ERR_INVAL;
+  return sheet_open(session->window, sheet, console_sheet_answer);
+}
+
+const char *console_window_answer(uint32_t owner_pid, int handle) {
+  console_session_t *session = console_find_owned(owner_pid, handle);
+  return session ? session->answer : NULL;
+}
+
+int console_window_title(uint32_t owner_pid, int handle, const char *title) {
+  console_session_t *session = console_find_owned(owner_pid, handle);
+  if (!session || !session->window) return GEMOS_ERR_INVAL;
+  window_set_title(session->window, title);
+  window_t *win = session->window;
+  kernel_damage(win->x, win->y, win->width, UI_BAR_HEIGHT);
   return GEMOS_OK;
 }
 
@@ -978,7 +1058,7 @@ bool console_test_contains(uint32_t owner_pid, const char *text) {
   }
   for (uint32_t i = 0; i < session->command_count; ++i) {
     const gemos_draw_command_t *command = &session->commands[i];
-    if (command->kind == GEMOS_DRAW_TEXT && strcmp(command->text, text) == 0) {
+    if ((command->kind == GEMOS_DRAW_TEXT || command->kind == GEMOS_DRAW_LABEL) && strcmp(command->text, text) == 0) {
       return true;
     }
   }

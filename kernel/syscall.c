@@ -26,6 +26,10 @@
 #include "pkg/package.h"
 #include "setup/setup.h"
 #include "gfx/font/font.h"
+#include "include/gui_loop.h"
+#include "ui/choices.h"
+#include "ui/palette.h"
+#include "ui/words.h"
 #include "../include/gemos/console_abi.h"
 #include <gemos/fs_abi.h>
 #include <gemos/memory_abi.h>
@@ -530,7 +534,8 @@ static int syscall_canvas_text(const void *pointer) {
       !request.height || request.height > GEMOS_CANVAS_MAX_HEIGHT ||
       request.stride < request.width || request.stride > GEMOS_CANVAS_MAX_WIDTH ||
       request.x < -2048 || request.x > 2048 || request.y < -2048 || request.y > 2048 ||
-      request.size < 10 || request.size > 24 || request.color > 0xffffffU)
+      (request.size & 255U) < 10 || (request.size & 255U) > 24 || request.size > 511U ||
+      (request.color > 0xffffffU && !ui_is_name(request.color)))
     return GEMOS_ERR_INVAL;
   process_t *process = syscall_current_process();
   size_t span = ((request.height - 1U) * request.stride + request.width) * 4U;
@@ -542,13 +547,7 @@ static int syscall_canvas_text(const void *pointer) {
   gfx_context_t ctx;
   gfx_init_context(&ctx, request.pixels, request.width, request.height,
                    request.stride * 4U, 32);
-  static fpu_state_t process_fpu;
-  static fpu_state_t clean_fpu;
-  fpu_save(&process_fpu);
-  fpu_init_state(&clean_fpu);
-  fpu_restore(&clean_fpu);
   font_draw_pixels(&ctx, request.x, request.y, text, (int)request.size, request.color);
-  fpu_restore(&process_fpu);
   return GEMOS_OK;
 }
 
@@ -572,24 +571,71 @@ static int syscall_window_menu(int handle, const void *request, bool actions) {
                    console_window_menu(owner, handle, &menu);
 }
 
+static int syscall_window_sheet(int handle, const void *user) {
+  static gemos_sheet_t sheet;
+  uint32_t owner = scheduler_get_current_pid();
+  if (!user) return console_window_sheet(owner, handle, NULL);
+  if (!copy_from_user(&sheet, user, sizeof(sheet))) return GEMOS_ERR_FAULT;
+  sheet.title[sizeof(sheet.title) - 1] = sheet.text[sizeof(sheet.text) - 1] = '\0';
+  sheet.path[sizeof(sheet.path) - 1] = sheet.endings[sizeof(sheet.endings) - 1] = '\0';
+  for (unsigned i = 0; i < GEMOS_SHEET_BUTTONS; ++i) sheet.button[i][sizeof(sheet.button[i]) - 1] = '\0';
+  return console_window_sheet(owner, handle, &sheet);
+}
+
+static int syscall_window_answer(int handle, void *user) {
+  const char *path = console_window_answer(scheduler_get_current_pid(), handle);
+  if (!path) return GEMOS_ERR_INVAL;
+  return copy_to_user(user, path, 128) ? GEMOS_OK : GEMOS_ERR_FAULT;
+}
+
+static int syscall_window_title(int handle, const char *user) {
+  char title[GEMOS_CONSOLE_MAX_TITLE + 1];
+  if (!copy_user_string(title, user, sizeof(title))) return GEMOS_ERR_FAULT;
+  return console_window_title(scheduler_get_current_pid(), handle, title);
+}
+
+static int syscall_text_fit(const char *user, uint32_t what, uint32_t width, uint32_t *user_used) {
+  char text[513];
+  uint32_t bytes = what & 0xffffU, size = what >> 16;
+  if (bytes > 512U || (size & 255U) < 10 || (size & 255U) > 24 || size > 511U) return GEMOS_ERR_INVAL;
+  if (!copy_from_user(text, user, bytes)) return GEMOS_ERR_FAULT;
+  text[bytes] = '\0';
+  int used = 0;
+  int fit = font_text_fit(text, (int)bytes, (int)size, width > 8192U ? 8192 : (int)width, &used);
+  uint32_t out = (uint32_t)used;
+  return copy_to_user(user_used, &out, sizeof(out)) ? fit : GEMOS_ERR_FAULT;
+}
+
+#define CLIPBOARD_MAX (128U * 1024U)
+static char *clipboard;
+static uint32_t clipboard_length;
+
+static int syscall_clipboard_put(const char *user, uint32_t length) {
+  if (length > CLIPBOARD_MAX) return GEMOS_ERR_TOO_BIG;
+  char *text = kalloc(length ? length : 1);
+  if (!text) return GEMOS_ERR_NOMEM;
+  if (!copy_from_user(text, user, length)) { kfree(text); return GEMOS_ERR_FAULT; }
+  if (clipboard) kfree(clipboard);
+  clipboard = text;
+  clipboard_length = length;
+  return GEMOS_OK;
+}
+
+static int syscall_clipboard_get(char *user, uint32_t capacity) {
+  uint32_t length = clipboard_length < capacity ? clipboard_length : capacity;
+  if (length && !copy_to_user(user, clipboard, length)) return GEMOS_ERR_FAULT;
+  return (int)clipboard_length;
+}
+
 static int syscall_text_width(const char *text_ptr, uint32_t size) {
   char text[GEMOS_DRAW_TEXT_BYTES];
-  if (size < 10 || size > 24) {
+  if ((size & 255U) < 10 || (size & 255U) > 24 || size > 511U) {
     return GEMOS_ERR_INVAL;
   }
   if (!copy_user_string(text, text_ptr, sizeof(text))) {
     return GEMOS_ERR_FAULT;
   }
-  /* The font engine computes with floats. In a syscall the FPU holds the
-   * process's state: keep it aside and measure from a clean state. */
-  static fpu_state_t process_fpu;
-  static fpu_state_t clean_fpu;
-  fpu_save(&process_fpu);
-  fpu_init_state(&clean_fpu);
-  fpu_restore(&clean_fpu);
-  int width = font_text_width(text, (int)size);
-  fpu_restore(&process_fpu);
-  return width;
+  return font_text_width(text, (int)size);
 }
 
 static int directory_error(int error) {
@@ -942,6 +988,29 @@ void syscall_interrupt_handler(registers_t *regs) {
     regs->eax = syscall_window_menu((int)regs->ebx, (const void *)regs->ecx,
                                     regs->eax == SYS_window_actions);
     break;
+  case SYS_window_sheet:
+    regs->eax = (uint32_t)syscall_window_sheet((int)regs->ebx, (const void *)regs->ecx);
+    break;
+  case SYS_window_answer:
+    regs->eax = (uint32_t)syscall_window_answer((int)regs->ebx, (void *)regs->ecx);
+    break;
+  case SYS_window_title:
+    regs->eax = (uint32_t)syscall_window_title((int)regs->ebx, (const char *)regs->ecx);
+    break;
+  case SYS_text_fit:
+    regs->eax = (uint32_t)syscall_text_fit((const char *)regs->ebx, regs->ecx, regs->edx,
+                                           (uint32_t *)regs->esi);
+    break;
+  case SYS_clipboard_put:
+    regs->eax = (uint32_t)syscall_clipboard_put((const char *)regs->ebx, regs->ecx);
+    break;
+  case SYS_clipboard_get:
+    regs->eax = (uint32_t)syscall_clipboard_get((char *)regs->ebx, regs->ecx);
+    break;
+  case SYS_window_pixels:
+    regs->eax = (uint32_t)console_window_pixels(scheduler_get_current_pid(), (int)regs->ebx,
+                                                regs->ecx, regs->edx);
+    break;
   case SYS_text_width:
     regs->eax = syscall_text_width((const char *)regs->ebx, regs->ecx);
     break;
@@ -981,8 +1050,31 @@ void syscall_interrupt_handler(registers_t *regs) {
     regs->eax = (uint32_t)setup_install(regs->ebx);
     break;
   case SYS_restart:
-    regs->eax = (uint32_t)setup_restart();
+    if (setup_mode() || !package_wants_restart()) regs->eax = (uint32_t)setup_restart();
+    else {
+      kernel_request_restart();
+      regs->eax = GEMOS_OK;
+    }
     break;
+  case SYS_color:
+    regs->eax = ui_color(regs->ebx);
+    break;
+  case SYS_language:
+    if ((int32_t)regs->ebx >= 0) {
+      if (setup_mode()) ui_choose_polish(regs->ebx != 0);
+      else { regs->eax = (uint32_t)GEMOS_ERR_DENIED; break; }
+    }
+    regs->eax = ui_words_polish();
+    break;
+  case SYS_words: {
+    char text[128];
+    if (!copy_user_string(text, (const char *)regs->ebx, sizeof(text))) { regs->eax = (uint32_t)GEMOS_ERR_FAULT; break; }
+    const char *shown = ui_words(text);
+    size_t length = strlen(shown) + 1;
+    regs->eax = length > regs->edx ? (uint32_t)GEMOS_ERR_TOO_BIG :
+                copy_to_user((void *)regs->ecx, shown, length) ? GEMOS_OK : (uint32_t)GEMOS_ERR_FAULT;
+    break;
+  }
   case SYS_memory:
     regs->eax = (uint32_t)syscall_memory(regs->ebx, (uintptr_t)regs->ecx);
     break;

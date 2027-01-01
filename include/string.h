@@ -16,6 +16,8 @@ void *memset(void *ptr, int value, size_t num);
 void *memcpy(void *destination, const void *source, size_t num);
 void *memmove(void *destination, const void *source, size_t num);
 int memcmp(const void *s1, const void *s2, size_t num);
+char *strchr(const char *text, int c);
+char *strstr(const char *text, const char *word);
 char *strcpy(char *destination, const char *source);
 char *strncpy(char *destination, const char *source, size_t num);
 int strcmp(const char *str1, const char *str2);

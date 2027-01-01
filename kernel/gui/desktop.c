@@ -1,11 +1,10 @@
 #include "desktop.h"
 #include "default_wallpaper.h"
-#include "../gfx/primitives.h"
 #include "../include/gui_loop.h"
 #include "../include/heap.h"
-#include "../ui/theme.h"
 #include "../ui/ui_scale.h"
 #include <stdbool.h>
+#include <stddef.h>
 
 /* No extra screen buffer. Keep only the bounded source and precompute the
  * cover crop and its two sample maps when the background changes. */
@@ -20,10 +19,9 @@ void desktop_prepare(unsigned width, unsigned height) {
   screen_height = height;
   wallpaper_supported = width && width <= DESKTOP_MAX_WIDTH &&
                         height && height <= DESKTOP_MAX_HEIGHT;
-  if (wallpaper_supported) {
-    default_wallpaper_prepare(width, height);
-  }
 }
+
+bool desktop_has_picture(void) { return wallpaper != NULL; }
 
 void desktop_set_wallpaper(uint32_t *pixels, uint32_t width, uint32_t height) {
   if (wallpaper) {
@@ -48,12 +46,7 @@ void desktop_set_wallpaper(uint32_t *pixels, uint32_t width, uint32_t height) {
 }
 
 void desktop_draw(gfx_context_t *ctx) {
-  if (!wallpaper_supported) {
-    gfx_fill_rect(ctx, 0, 0, (int)(ctx->width / ui_scale),
-                  (int)(ctx->height / ui_scale), UI_DESKTOP);
-    return;
-  }
-  if (!wallpaper) {
+  if (!wallpaper || !wallpaper_supported) {
     default_wallpaper_draw(ctx);
     return;
   }
@@ -65,5 +58,17 @@ void desktop_draw(gfx_context_t *ctx) {
       target[x] = source[horizontal[x]] & 0x00ffffffU;
     }
     target += ctx->pitch / 4U;
+  }
+}
+
+void desktop_draw_small(gfx_context_t *ctx, rect_t r) {
+  rect_t box = {r.x * ui_scale, r.y * ui_scale, r.w * ui_scale, r.h * ui_scale}, clip;
+  if (!wallpaper || !rect_intersect(&box, &ctx->clip_rect, &clip)) return;
+  for (int y = clip.y; y < clip.y + clip.h; ++y) {
+    const uint32_t *source = wallpaper +
+        vertical[(unsigned)(y - box.y) * screen_height / (unsigned)box.h] * image_width;
+    uint32_t *row = ctx->framebuffer + y * (int)(ctx->pitch / 4U);
+    for (int x = clip.x; x < clip.x + clip.w; ++x)
+      row[x] = source[horizontal[(unsigned)(x - box.x) * screen_width / (unsigned)box.w]] & 0xffffffU;
   }
 }

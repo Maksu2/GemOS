@@ -132,21 +132,20 @@ KERNEL_C_SOURCES := kernel/kernel.c kernel/boot_log.c kernel/console.c kernel/gd
                     kernel/gfx/rect.c kernel/gfx/context.c kernel/gfx/primitives.c \
                     kernel/gfx/icons.c \
                     kernel/gfx/font/font.c \
-                    kernel/gui/desktop.c kernel/gui/default_wallpaper.c kernel/gui/wallpaper.c kernel/gui/user_draw.c kernel/gui/window/window.c \
+                    kernel/gui/desktop.c kernel/gui/default_wallpaper.c kernel/gui/wallpaper.c kernel/gui/user_draw.c kernel/gui/sheet.c kernel/gui/window/window.c \
                     kernel/gui/wm/wm.c kernel/gui/topbar/topbar.c kernel/ui/round.c \
                     kernel/ui/ui_scale.c kernel/ui/menu.c kernel/ui/dock/dock.c \
                     kernel/ui/cursor.c kernel/ui/focus.c kernel/ui/textcon.c \
-                    kernel/app/app_manager.c kernel/fs/disk_work.c kernel/fs/copy_job.c apps/testapp/testapp.c \
-                    apps/about/uabout_launcher.c apps/system/system_ui.c apps/system/date_time.c \
-                    apps/system/hardware_info.c apps/system/task_manager.c apps/system/wallpaper_settings.c \
+                    kernel/app/app_manager.c kernel/fs/disk_work.c kernel/fs/copy_job.c \
+                    apps/system/zones.c apps/system/task_manager.c apps/system/settings.c \
                     apps/terminal/terminal.c apps/terminal/uterm_launcher.c \
                     apps/textedit/utextedit_launcher.c \
                     apps/explorer/explorer.c apps/versions/versions.c apps/paint/paint.c apps/photos/photos.c \
                     kernel/fs/gemfs.c kernel/fs/crc32.c kernel/fs/fat12.c \
                     kernel/fs/iso9660.c kernel/fs/fat.c kernel/fs/usb_files.c \
                     kernel/pkg/package.c kernel/setup/setup.c \
-                    kernel/font/aa.c kernel/font/truetype.c kernel/font/scanline.c \
-                    kernel/font/font_cache.c kernel/font/font_mem.c
+                    kernel/gfx/blend.c kernel/ui/palette.c kernel/ui/words.c \
+                    kernel/ui/kit.c kernel/ui/choices.c
 
 # Self-test image (make selftest): the kernel runs kernel/selftest.c, which
 # starts the programs in userland/selftest/. Built into build/selftest/.
@@ -182,9 +181,7 @@ ABOUT_SOURCES := $(USERLAND_DIR)/about/main.c \
                  $(USERLAND_DIR)/about/about_state.c \
                  $(USERLAND_DIR)/about/about_render.c
 UTEXTEDIT_SOURCES := $(USERLAND_DIR)/textedit/main.c \
-                     $(USERLAND_DIR)/textedit/textedit_document.c \
-                     $(USERLAND_DIR)/textedit/textedit_state.c \
-                     $(USERLAND_DIR)/textedit/textedit_render.c
+                     $(USERLAND_DIR)/textedit/textedit_document.c
 
 # =============================================================================
 # Objects (build/obj mirrors the source tree)
@@ -226,7 +223,10 @@ endif
 # Binary blobs linked into the kernel. objcopy derives the symbol names from
 # the file name (e.g. _binary_uterm_image_bin_start), and kernel/kernel.c,
 # kernel/process.c and kernel/selftest.c refer to those names.
-FONT_BLOB := $(OBJ_DIR)/blobs/font.ttf.o
+FONT_BLOB := $(OBJ_DIR)/blobs/ui.gfb.o
+WORDS_TABLE := $(BUILD_DIR)/words/words_table.h
+# Every T("...") and t!("...") in these needs its Polish in assets/words.tsv
+WORDS_SOURCES := $(shell find kernel apps userland -name '*.c' -o -name '*.h' -o -name '*.rs')
 USER_BLOBS := $(OBJ_DIR)/blobs/usrsmoke.elf.o \
               $(OBJ_DIR)/blobs/uterm_image.bin.o \
               $(OBJ_DIR)/blobs/about_image.bin.o \
@@ -311,7 +311,7 @@ $(BUILD_DIR)/uterm.elf: $(USER_CRT0_OBJ) $(UTERM_OBJS) $(USER_LDSCRIPT)
 $(BUILD_DIR)/about.elf: $(USER_CRT0_OBJ) $(ABOUT_OBJS) $(USER_LDSCRIPT)
 	$(link-user)
 
-$(BUILD_DIR)/utextedit.elf: $(USER_CRT0_OBJ) $(UTEXTEDIT_OBJS) $(USER_LDSCRIPT)
+$(BUILD_DIR)/utextedit.elf: $(USER_CRT0_OBJ) $(UTEXTEDIT_OBJS) $(USER_MALLOC_OBJ) $(call obj,lib/string.c) $(USER_LDSCRIPT)
 	$(link-user)
 
 $(BUILD_DIR)/paint.elf: $(USER_CRT0_OBJ) $(PAINT_OBJS) $(CANVAS_OBJS) $(IMAGE_OBJS) $(USER_MALLOC_OBJ) $(call obj,lib/string.c) $(USER_LDSCRIPT)
@@ -320,9 +320,9 @@ $(BUILD_DIR)/paint.elf: $(USER_CRT0_OBJ) $(PAINT_OBJS) $(CANVAS_OBJS) $(IMAGE_OB
 $(BUILD_DIR)/photos.elf: $(USER_CRT0_OBJ) $(PHOTOS_OBJS) $(CANVAS_OBJS) $(IMAGE_OBJS) $(USER_MALLOC_OBJ) $(call obj,lib/string.c) $(USER_LDSCRIPT)
 	$(link-user)
 
-$(RUST_BUILD_DIR)/theme.rs: kernel/ui/theme.h Makefile
+$(RUST_BUILD_DIR)/theme.rs: kernel/ui/theme.h include/gemos/signs.h Makefile
 	@mkdir -p $(@D)
-	awk '$$1 == "#define" && $$2 ~ /^UI_/ && NF == 3 { sub(/^UI_/, "", $$2); sub(/^UI_/, "", $$3); print "pub const " $$2 ": u32 = " $$3 ";" }' $< > $@
+	awk '{ sub(/ *\/\*.*/, "") } $$1 == "#define" && $$2 ~ /^UI_/ && NF == 3 { sub(/^UI_/, "", $$2); sub(/^UI_/, "", $$3); print "pub const " $$2 ": u32 = " $$3 ";" } $$2 ~ /^GEMOS_SIGN_/ && NF == 3 { sub(/^GEMOS_/, "", $$2); print "pub const " $$2 ": u32 = " $$3 ";" }' $< include/gemos/signs.h > $@
 
 $(RUST_SDK): $(RUST_DIR)/gemos.rs $(RUST_DIR)/window.rs $(RUST_DIR)/fs.rs $(RUST_DIR)/canvas.rs \
              $(RUST_DIR)/package.rs $(RUST_DIR)/setup.rs $(RUST_DIR)/memory.rs \
@@ -416,15 +416,22 @@ $(BUILD_DIR)/filetest.elf: $(USER_CRT0_OBJ) $(FILETEST_OBJS) $(USER_LDSCRIPT)
 $(BUILD_DIR)/longio.elf: $(USER_CRT0_OBJ) $(LONGIO_OBJS) $(USER_LDSCRIPT)
 	$(link-user)
 
-$(BUILD_DIR)/taskload.elf: $(USER_CRT0_OBJ) $(call obj,$(USERLAND_DIR)/selftest/task_load.c) $(USER_LDSCRIPT)
-	$(link-user)
-
 $(BUILD_DIR)/memtest.elf: $(USER_CRT0_OBJ) $(MEMTEST_OBJS) $(USER_LDSCRIPT)
 	$(link-user)
 
+# What the interface says, in Polish
+$(WORDS_TABLE): assets/words.tsv tools/mkwords $(WORDS_SOURCES)
+	@mkdir -p $(@D)
+	tools/mkwords $< --check $(WORDS_SOURCES)
+	tools/mkwords $< $@
+
+$(call obj,kernel/ui/words.c): $(WORDS_TABLE)
+$(call obj,kernel/ui/words.c): CFLAGS += -I$(BUILD_DIR)/words
+$(call obj,apps/system/settings.c): CFLAGS += -DGEMOS_VERSION='"$(GEMOS_VERSION)"'
+
 # Blobs. The font is converted from inside assets/ so its symbols stay
-# _binary_font_ttf_start/_end.
-$(FONT_BLOB): assets/font.ttf
+# _binary_ui_gfb_start/_end.
+$(FONT_BLOB): assets/ui.gfb
 	@mkdir -p $(@D)
 	cd $(<D) && $(OBJCOPY) -I binary -O elf32-i386 -B i386 $(<F) $(abspath $@)
 

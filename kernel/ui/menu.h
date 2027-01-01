@@ -8,6 +8,7 @@
 
 #define MAX_MENU_ITEMS 16
 #define MENU_ITEM_HEIGHT 28
+#define MENU_PAD 6
 #define MENU_WIDTH 200
 
 typedef void (*menu_action_t)(void);
@@ -40,6 +41,8 @@ void menu_init(void);
 menu_t *menu_create(void);
 void menu_set_title(menu_t *menu, const char *title);
 void menu_add_item(menu_t *menu, const char *label, menu_action_t action);
+/* As wide as its longest label */
+int menu_width(const menu_t *menu);
 void menu_show(menu_t *menu, int x, int y);
 void menu_hide(void);
 bool menu_is_active(void);

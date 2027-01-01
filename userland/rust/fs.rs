@@ -64,6 +64,19 @@ impl DirectoryPage {
                info: [DirectoryInfo::EMPTY; PAGE_ENTRIES] }
     }
 
+    /// Start a page put together by the program, as for a search.
+    pub fn clear(&mut self) { self.count = 0; self.total = 0; }
+
+    pub fn add(&mut self, entry: DirectoryEntry, info: DirectoryInfo) -> bool {
+        let at = self.count as usize;
+        if at == PAGE_ENTRIES { return false; }
+        self.entries[at] = entry;
+        self.info[at] = info;
+        self.count += 1;
+        self.total = self.count;
+        true
+    }
+
     pub fn info(&self, index: usize) -> Option<DirectoryInfo> {
         self.entries().get(index).map(|_| self.info[index])
     }

@@ -24,12 +24,6 @@ static void utextedit_copy_bytes(char *to, const char *from, uint32_t length) {
   }
 }
 
-static void utextedit_document_reset_preferred_col(
-    utextedit_document_t *document) {
-  document->preferred_visual_col = 0U;
-  document->preferred_visual_col_valid = 0U;
-}
-
 /* -- text without history --------------------------------------------------- */
 
 static void utextedit_raw_insert(utextedit_document_t *document,
@@ -166,7 +160,6 @@ void utextedit_document_reset(utextedit_document_t *document) {
   document->length = 0U;
   document->cursor = 0U;
   document->anchor = 0U;
-  utextedit_document_reset_preferred_col(document);
   document->state = ++document->next_group;
   document->saved_state = document->state;
   utextedit_history_clear(document);
@@ -181,7 +174,6 @@ void utextedit_document_loaded(utextedit_document_t *document,
   document->length = length;
   document->cursor = 0U;
   document->anchor = 0U;
-  utextedit_document_reset_preferred_col(document);
   document->state = ++document->next_group;
   document->saved_state = document->state;
   utextedit_history_clear(document);
@@ -351,7 +343,6 @@ int utextedit_document_insert(utextedit_document_t *document,
   }
   document->anchor = document->cursor;
   document->typing = UTEXTEDIT_RUN_NONE;
-  utextedit_document_reset_preferred_col(document);
   return 1;
 }
 
@@ -384,7 +375,6 @@ int utextedit_document_type(utextedit_document_t *document, uint32_t ch) {
   utextedit_raw_insert(document, document->cursor, bytes, n);
   document->cursor += n;
   document->anchor = document->cursor;
-  utextedit_document_reset_preferred_col(document);
   return 1;
 }
 
@@ -434,7 +424,6 @@ int utextedit_document_backspace(utextedit_document_t *document) {
   document->cursor = utextedit_previous(document, document->cursor);
   utextedit_remove_char(document, document->cursor, UTEXTEDIT_RUN_BACKSPACE);
   document->anchor = document->cursor;
-  utextedit_document_reset_preferred_col(document);
   return 1;
 }
 
@@ -449,7 +438,6 @@ int utextedit_document_delete(utextedit_document_t *document) {
     return 0;
   }
   utextedit_remove_char(document, document->cursor, UTEXTEDIT_RUN_DELETE);
-  utextedit_document_reset_preferred_col(document);
   return 1;
 }
 
@@ -483,7 +471,6 @@ int utextedit_document_undo(utextedit_document_t *document) {
                         ? utextedit_base_state
                         : document->steps[document->applied - 1U].group;
   utextedit_document_break_typing(document);
-  utextedit_document_reset_preferred_col(document);
   return 1;
 }
 
@@ -510,7 +497,6 @@ int utextedit_document_redo(utextedit_document_t *document) {
   document->anchor = document->cursor;
   document->state = group;
   utextedit_document_break_typing(document);
-  utextedit_document_reset_preferred_col(document);
   return 1;
 }
 
@@ -552,7 +538,6 @@ static uint32_t utextedit_line_end(const utextedit_document_t *document,
 int utextedit_document_move_left(utextedit_document_t *document, int extend) {
   uint32_t start;
 
-  utextedit_document_reset_preferred_col(document);
   if (!extend && utextedit_document_selection(document, &start, NULL)) {
     return utextedit_move_to(document, start, 0);
   }
@@ -563,7 +548,6 @@ int utextedit_document_move_left(utextedit_document_t *document, int extend) {
 int utextedit_document_move_right(utextedit_document_t *document, int extend) {
   uint32_t end;
 
-  utextedit_document_reset_preferred_col(document);
   if (!extend && utextedit_document_selection(document, NULL, &end)) {
     return utextedit_move_to(document, end, 0);
   }
@@ -583,7 +567,6 @@ int utextedit_document_move_word_left(utextedit_document_t *document,
     else if (word) break;
     offset = previous;
   }
-  utextedit_document_reset_preferred_col(document);
   return utextedit_move_to(document, offset, extend);
 }
 
@@ -599,156 +582,33 @@ int utextedit_document_move_word_right(utextedit_document_t *document,
     else if (after_word) break;
     offset = next;
   }
-  utextedit_document_reset_preferred_col(document);
   return utextedit_move_to(document, offset, extend);
 }
 
 int utextedit_document_move_home(utextedit_document_t *document, int extend) {
-  utextedit_document_reset_preferred_col(document);
   return utextedit_move_to(document,
                            utextedit_line_start(document, document->cursor),
                            extend);
 }
 
 int utextedit_document_move_end(utextedit_document_t *document, int extend) {
-  utextedit_document_reset_preferred_col(document);
   return utextedit_move_to(document,
                            utextedit_line_end(document, document->cursor),
                            extend);
 }
 
 int utextedit_document_move_start(utextedit_document_t *document, int extend) {
-  utextedit_document_reset_preferred_col(document);
   return utextedit_move_to(document, 0U, extend);
 }
 
 int utextedit_document_move_finish(utextedit_document_t *document, int extend) {
-  utextedit_document_reset_preferred_col(document);
   return utextedit_move_to(document, document->length, extend);
 }
 
 /* -- the wrapped text ------------------------------------------------------- */
 
-void utextedit_document_visual_position(const utextedit_document_t *document,
-                                        uint32_t offset, uint32_t wrap_cols,
-                                        uint32_t *row, uint32_t *col) {
-  uint32_t current_row = 0U;
-  uint32_t current_col = 0U;
-
-  for (uint32_t index = 0U; index < offset && index < document->length;) {
-    uint32_t cp;
-    index = utextedit_next(document, index, &cp);
-    if (cp == '\n') {
-      current_row++;
-      current_col = 0U;
-    } else if (++current_col >= wrap_cols) {
-      current_row++;
-      current_col = 0U;
-    }
-  }
-  if (row != NULL) {
-    *row = current_row;
-  }
-  if (col != NULL) {
-    *col = current_col;
-  }
-}
-
-void utextedit_document_cursor_visual_position(
-    const utextedit_document_t *document, uint32_t wrap_cols, uint32_t *row,
-    uint32_t *col) {
-  utextedit_document_visual_position(document, document->cursor, wrap_cols,
-                                     row, col);
-}
-
-uint32_t utextedit_document_total_visual_rows(
-    const utextedit_document_t *document, uint32_t wrap_cols) {
-  uint32_t row;
-
-  utextedit_document_visual_position(document, document->length, wrap_cols,
-                                     &row, NULL);
-  return row + 1U;
-}
-
-/* The offset shown at (row, col), or the last one of that row; past the
- * last row, the end of the text. */
-static uint32_t utextedit_offset_at(const utextedit_document_t *document,
-                                    uint32_t wrap_cols, uint32_t target_row,
-                                    uint32_t target_col) {
-  uint32_t row = 0U;
-  uint32_t col = 0U;
-
-  for (uint32_t offset = 0U; offset < document->length;) {
-    uint32_t cp;
-    uint32_t next = utextedit_next(document, offset, &cp);
-    if (row == target_row && col == target_col) {
-      return offset;
-    }
-    if (cp == '\n') {
-      if (row == target_row) {
-        return offset; /* the end of a shorter line */
-      }
-      row++;
-      col = 0U;
-    } else if (++col >= wrap_cols) {
-      if (row == target_row) {
-        return next == document->length ? next : offset;
-      }
-      row++;
-      col = 0U;
-    }
-    offset = next;
-  }
-  return document->length;
-}
-
-static int utextedit_move_rows(utextedit_document_t *document,
-                               uint32_t wrap_cols, uint32_t rows, int down,
-                               int extend) {
-  uint32_t row;
-  uint32_t col;
-  uint32_t total = utextedit_document_total_visual_rows(document, wrap_cols);
-
-  utextedit_document_cursor_visual_position(document, wrap_cols, &row, &col);
-  if (!document->preferred_visual_col_valid) {
-    document->preferred_visual_col = col;
-    document->preferred_visual_col_valid = 1U;
-  }
-  if (down) {
-    if (row + 1U >= total) {
-      return utextedit_move_to(document, document->length, extend);
-    }
-    row = row + rows < total ? row + rows : total - 1U;
-  } else {
-    if (row == 0U) {
-      return utextedit_move_to(document, 0U, extend);
-    }
-    row = row > rows ? row - rows : 0U;
-  }
-  return utextedit_move_to(
-      document,
-      utextedit_offset_at(document, wrap_cols, row,
-                          document->preferred_visual_col),
-      extend);
-}
-
-int utextedit_document_move_up(utextedit_document_t *document,
-                               uint32_t wrap_cols, uint32_t rows, int extend) {
-  return utextedit_move_rows(document, wrap_cols, rows, 0, extend);
-}
-
-int utextedit_document_move_down(utextedit_document_t *document,
-                                 uint32_t wrap_cols, uint32_t rows, int extend) {
-  return utextedit_move_rows(document, wrap_cols, rows, 1, extend);
-}
-
-int utextedit_document_move_to_visual(utextedit_document_t *document,
-                                      uint32_t wrap_cols, uint32_t row,
-                                      uint32_t col, int extend) {
-  utextedit_document_reset_preferred_col(document);
-  return utextedit_move_to(document,
-                           utextedit_offset_at(document, wrap_cols, row, col),
-                           extend);
+int utextedit_document_move_to(utextedit_document_t *document, uint32_t offset, int extend) {
+  return utextedit_move_to(document, offset > document->length ? document->length : offset, extend);
 }
 
 /* -- find ------------------------------------------------------------------ */
@@ -794,7 +654,6 @@ int utextedit_document_find(utextedit_document_t *document,
         document->anchor = offset;
         document->cursor = offset + length;
         utextedit_document_break_typing(document);
-        utextedit_document_reset_preferred_col(document);
         return 1;
       }
       uint32_t cp;

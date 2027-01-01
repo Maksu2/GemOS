@@ -155,3 +155,19 @@ char *strrchr(const char *s, int c) {
   } while (*s++ != '\0');
   return (char *)last;
 }
+
+char *strchr(const char *text, int c) {
+  for (;; ++text) {
+    if (*text == (char)c) return (char *)(uintptr_t)text;
+    if (!*text) return NULL;
+  }
+}
+
+char *strstr(const char *text, const char *word) {
+  size_t n = strlen(word);
+  for (; *text || !n; ++text) {
+    if (!strncmp(text, word, n)) return (char *)(uintptr_t)text;
+    if (!*text) break;
+  }
+  return NULL;
+}

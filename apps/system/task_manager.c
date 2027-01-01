@@ -1,29 +1,24 @@
-#include "system_ui.h"
+#include "zones.h"
 #include "../../drivers/ata.h"
 #include "../../drivers/pit.h"
 #include "../../drivers/serial.h"
 #include "../../kernel/app/app_manager.h"
 #include "../../kernel/fs/gemfs.h"
 #include "../../kernel/gfx/icons.h"
-#include "../../kernel/gfx/font/font.h"
 #include "../../kernel/gui/wm/wm.h"
 #include "../../kernel/include/heap.h"
 #include "../../kernel/memory/pmm.h"
 #include "../../kernel/process.h"
-#include "../../kernel/ui/theme.h"
-#include "../../kernel/ui/round.h"
+#include "../../kernel/gfx/primitives.h"
+#include "../../kernel/include/gui_loop.h"
 #include <gemos/console_abi.h>
+#include "../../kernel/ui/palette.h"
+#include "../../kernel/ui/ui_scale.h"
 #include <string.h>
 
-#define ROWS 11
-#define ROW_START 98
-#define ROW_HEIGHT 21
 #define NO_SELECTION 0xffffffffU
 #define HISTORY 60
 #define NO_PERCENT 255U
-#define CHART_READ 0x295D83
-#define CHART_WRITE 0xA04B32
-#define CHART_RAM 0x386B52
 
 typedef struct {
   process_info_t rows[MAX_PROCESSES];
@@ -49,12 +44,11 @@ static snapshot_t view;
 static sample_t history[HISTORY];
 static unsigned first, count;
 static bool tracking, performance;
-enum { RESOURCE_CPU, RESOURCE_RAM, RESOURCE_DISK, RESOURCE_FS, RESOURCE_COUNT };
-static unsigned resource;
 static uint32_t selected = NO_SELECTION, confirmation;
-static unsigned page;
+static unsigned scroll;
 static char target_name[56];
-static const char *status;
+static zones_t zones;
+enum { TAB = 1, END = 3, ROW = 10 };
 
 static const process_info_t *find(uint32_t pid) {
   for (int i = 0; i < view.count; ++i) {
@@ -131,7 +125,6 @@ static bool refresh(void) {
   }
   view = next;
   tracking = true;
-  if (page * ROWS > (unsigned)view.count) page = (unsigned)view.count / ROWS;
   return true;
 }
 
@@ -155,284 +148,186 @@ static bool changed(void) {
 }
 
 static char *percent_text(char *end, uint8_t value) {
-  if (value == NO_PERCENT) return system_append(end, "--");
+  if (value == NO_PERCENT) return system_append(end, "–");
   return system_append(system_number(end, value, 10, 1), "%");
 }
 
-static void text_size(window_t *w, int x, int y, const char *text, int size,
-                      uint32_t color, int width) {
-  font_draw_text_fit(&w->ctx, w->client_rect.x + x, w->client_rect.y + y,
-                     text, size, color, width);
+/* Programs by their file: the same sign and name as in the dock */
+static void known(const process_info_t *p, const icon_t **icon, const char **name) {
+  static const struct { const char *file, *name; const icon_t *icon; } list[] = {
+      {"EXPLORER.ELF", T("Files"), &icon_files}, {"UTEXTEDIT.ELF", T("Editor"), &icon_textedit},
+      {"UTERM.ELF", T("Terminal"), &icon_terminal}, {"RICHTEXT.ELF", T("Rich Text"), &icon_richtext},
+      {"PAINT.ELF", T("Paint"), &icon_paint}, {"PHOTOS.ELF", T("Photos"), &icon_photos},
+      {"VERSIONS.ELF", T("Versions"), &icon_versions}, {"SETUP.ELF", T("Install GemOS"), &icon_setup}};
+  const char *leaf = strrchr(p->name, '/');
+  leaf = leaf ? leaf + 1 : p->name;
+  *icon = &icon_package;
+  *name = p->name;
+  for (unsigned i = 0; i < sizeof(list) / sizeof(list[0]); ++i)
+    if (!strcmp(leaf, list[i].file)) { *icon = list[i].icon; *name = list[i].name; }
 }
 
-static void round(window_t *w, rect_t r, int radius, uint32_t color) {
-  r.x += w->client_rect.x;
-  r.y += w->client_rect.y;
-  ui_round_fill(&w->ctx, r, radius, color);
+static unsigned rows_that_fit(const window_t *w) {
+  int room = w->frame_rect.h - 48 - 24 - 52;
+  return room > 32 ? (unsigned)room / 32U : 1U;
 }
 
-static void draw_tabs(window_t *w) {
-  system_fill(w, 0, 0, w->client_rect.w, UI_COMMAND_HEIGHT,
-              wm_get_focused_window() == w ? UI_CHROME : UI_CHROME_OFF);
-  round(w, (rect_t){8, 3, 224, 32}, UI_PILL_RADIUS, UI_HOVER);
-  round(w, (rect_t){performance ? 110 : 10, 5, performance ? 120 : 98, UI_PILL_ITEM_HEIGHT},
-        UI_GHOST_RADIUS, UI_PAPER);
-  system_text(w, 22, 10, "Processes", performance ? UI_MUTED : UI_INK);
-  system_text(w, 122, 10, "Performance", performance ? UI_INK : UI_MUTED);
-}
-
-static void draw_row(window_t *w, int y, uint32_t pid,
-                     const char *name, const char *state, uint32_t kib, uint8_t cpu) {
-  uint32_t ink = UI_INK, muted = UI_MUTED;
-  if (pid == selected) {
-    round(w, (rect_t){12, y, w->client_rect.w - 24, ROW_HEIGHT}, 6, UI_SELECTION);
-    ink = muted = UI_SELECTION_INK;
-  } else if ((y - ROW_START) / ROW_HEIGHT % 2) {
-    system_fill(w, 12, y, w->client_rect.w - 24, ROW_HEIGHT, UI_PAPER_SHADED);
-  }
-  char number[22];
-  system_number(number, pid, 10, 1);
-  system_text(w, 16, y + 2, number, ink);
-  text_size(w, 88, y + 2, name, 14, ink, 243);
-  system_text(w, 343, y + 2, state, muted);
-  percent_text(number, cpu);
-  system_text(w, 461, y + 2, number, ink);
-  if (pid) {
-    system_number(number, kib, 10, 1);
-    system_text(w, 533, y + 2, number, ink);
-  }
+static void draw_row(window_t *w, int y, uint32_t pid, const icon_t *icon, const char *name,
+                     uint32_t kib, uint8_t cpu, int zone) {
+  gfx_context_t *ctx = &w->ctx;
+  rect_t f = w->frame_rect, r = {f.x + 10, y, f.w - 20, 30};
+  bool lit = pid && pid == selected;
+  ui_row(ctx, r, lit ? GEMOS_LOOK_CHOSEN : 0, zone ? zones_add(&zones, zone, r) : 0);
+  icon_draw(ctx, r.x + 10, y + 5, 20, icon);
+  font_label(ctx, (rect_t){r.x + 40, y, f.w - 290, 30}, name, lit ? UI_STRONG : UI_TEXT, UI_INK, 0);
+  char text[24];
+  if (pid) system_number(text, pid, 10, 1);
+  else strcpy(text, "–");
+  font_label(ctx, (rect_t){f.x + f.w - 302, y, 90, 30}, text, UI_TEXT, UI_MUTED, 2);
+  percent_text(text, cpu);
+  font_label(ctx, (rect_t){f.x + f.w - 214, y, 90, 30}, text, UI_TEXT, UI_INK, 2);
+  system_size(text, kib);
+  font_label(ctx, (rect_t){f.x + f.w - 120, y, 90, 30}, text, UI_TEXT, UI_INK, 2);
 }
 
 static void draw_processes(window_t *w) {
-  char line[80];
-  char *end = percent_text(system_append(line, "CPU  "), view.cpu_percent);
-  end = system_append(end, "     Usable RAM  ");
-  end = percent_text(end, share(view.ram_used, view.ram_total, 100));
-  end = system_append(end, "     Processes  ");
-  system_number(end, (unsigned)view.count, 10, 1);
-  system_text(w, 16, 48, line, UI_MUTED);
-  system_fill(w, 12, 70, w->client_rect.w - 24, 25, UI_PAPER_SHADED);
-  system_text(w, 16, 75, "PID", UI_MUTED);
-  system_text(w, 88, 75, "Program", UI_MUTED);
-  system_text(w, 343, 75, "State", UI_MUTED);
-  system_text(w, 461, 75, "CPU", UI_MUTED);
-  system_text(w, 533, 75, "RAM (KiB)", UI_MUTED);
-  for (unsigned row = 0; row < ROWS; ++row) {
-    unsigned index = page * ROWS + row;
-    if (index > (unsigned)view.count) break;
-    int y = ROW_START + (int)row * ROW_HEIGHT;
-    if (index == 0) {
-      draw_row(w, y, 0, "GemOS kernel and desktop", "Protected", 0, view.kernel_percent);
-    } else {
-      const process_info_t *p = &view.rows[index - 1];
-      const char *state = p->stop_protected ? "Protected" :
-                          p->state == PROC_BLOCKED ? "Waiting" : "Runnable";
-      draw_row(w, y, p->pid, p->name, state, p->user_kib, view.row_cpu[index - 1]);
-    }
-  }
-  if (confirmation) {
-    char prompt[120];
-    end = system_append(prompt, "End ");
-    end = system_append(end, target_name);
-    end = system_append(end, " (PID ");
-    end = system_number(end, confirmation, 10, 1);
-    system_append(end, ")? Unsaved work may be lost.");
-    system_text(w, 16, 347, prompt, UI_ERROR);
-    system_button(w, 16, 372, 110, "Confirm end");
-    system_button(w, 136, 372, 86, "Cancel");
-  } else {
-    system_text(w, 16, 347, status, UI_MUTED);
-    system_button(w, 16, 372, 110, "End process");
-    if (page) system_button(w, 365, 372, 74, "Previous");
-    if ((page + 1) * ROWS <= (unsigned)view.count) system_button(w, 449, 372, 62, "Next");
-  }
-}
-
-typedef enum { PLOT_CPU, PLOT_RAM, PLOT_READ, PLOT_WRITE } series_t;
-
-static void draw_chart_line(window_t *w, rect_t plot, series_t series,
-                            uint32_t top, uint32_t color) {
-  bool have_previous = false;
-  int last_x = 0, last_y = 0;
-  plot.x += w->client_rect.x;
-  plot.y += w->client_rect.y;
-  for (unsigned i = 0; i < count; ++i) {
-    const sample_t *s = &history[(first + i) % HISTORY];
-    if (series >= PLOT_READ && !s->disk) {
-      have_previous = false;
+  gfx_context_t *ctx = &w->ctx;
+  rect_t f = w->frame_rect;
+  int y = f.y + 48;
+  font_label(ctx, (rect_t){f.x + 20, y, 160, 22}, T("Process"), UI_SMALL, UI_MUTED, 0);
+  font_label(ctx, (rect_t){f.x + f.w - 302, y, 90, 22}, "PID", UI_SMALL, UI_MUTED, 2);
+  font_label(ctx, (rect_t){f.x + f.w - 214, y, 90, 22}, "CPU", UI_SMALL, UI_MUTED, 2);
+  font_label(ctx, (rect_t){f.x + f.w - 120, y, 90, 22}, T("Memory"), UI_SMALL, UI_MUTED, 2);
+  unsigned fit = rows_that_fit(w), total = (unsigned)view.count + 1U;
+  if (scroll + fit > total) scroll = total > fit ? total - fit : 0;
+  y += 24;
+  for (unsigned i = scroll; i < total && i < scroll + fit; ++i, y += 32) {
+    if (!i) {
+      uint32_t programs = 0;
+      for (int n = 0; n < view.count; ++n) programs += view.rows[n].user_kib;
+      draw_row(w, y, 0, &icon_system, T("GemOS and the desktop"),
+               view.ram_used > programs ? view.ram_used - programs : 0, view.kernel_percent, 0);
       continue;
     }
-    uint32_t value = series == PLOT_CPU ? s->cpu : series == PLOT_RAM ? s->ram :
-                     series == PLOT_READ ? s->read_rate : s->write_rate;
-    int x = plot.x + (int)(HISTORY - count + i) * (plot.w - 1) / (HISTORY - 1);
-    int y = plot.y + plot.h - 1 - (int)share(value, top, plot.h - 1);
-    gfx_draw_line(&w->ctx, have_previous ? last_x : x, have_previous ? last_y : y,
-                  x, y, color);
-    last_x = x;
-    last_y = y;
-    have_previous = true;
+    const process_info_t *p = &view.rows[i - 1];
+    const icon_t *icon;
+    const char *name;
+    known(p, &icon, &name);
+    draw_row(w, y, p->pid, icon, name, p->user_kib, view.row_cpu[i - 1], ROW + (int)i);
+  }
+  const process_info_t *p = find(selected);
+  int width = ui_button_width(T("End"));
+  rect_t r = {f.x + f.w - 18 - width, f.y + f.h - 44, width, UI_CONTROL_HEIGHT};
+  bool off = !p || p->stop_protected;
+  ui_button(ctx, r, T("End"), GEMOS_LOOK_ASKS | (off ? GEMOS_LOOK_OFF : 0),
+            off ? 0 : zones_add(&zones, END, r));
+}
+
+typedef enum { PLOT_CPU, PLOT_RAM, PLOT_DISK } series_t;
+
+static uint32_t value_of(const sample_t *s, series_t series) {
+  return series == PLOT_CPU ? s->cpu : series == PLOT_RAM ? s->ram : s->read_rate + s->write_rate;
+}
+
+/* A line over a wash, a second a step, now at the right */
+static void plot(window_t *w, rect_t box, series_t series, uint32_t top) {
+  gfx_context_t part = w->ctx;
+  rect_t px = {box.x * ui_scale, box.y * ui_scale, box.w * ui_scale, box.h * ui_scale};
+  ui_round_fill(&w->ctx, box, 9, UI_SIDE);
+  if (count < 2 || !rect_intersect(&px, &w->ctx.clip_rect, &part.clip_rect)) return;
+  rect_t clip = part.clip_rect;
+  uint32_t ink = ui_color(UI_ACCENT);
+  int floor = px.y + px.h, height = px.h - 24 * ui_scale, steps = HISTORY - 1, half = ui_scale;
+  int from = (int)(HISTORY - count), before = -1;
+  for (int x = clip.x; x < clip.x + clip.w; ++x) {
+    int at = (x - px.x) * steps * 64 / (px.w - 1), i = at >> 6;
+    if (i < from) continue;
+    if (i >= steps) { i = steps - 1; at = steps * 64; }
+    const sample_t *a = &history[(first + (unsigned)(i - from)) % HISTORY];
+    const sample_t *b = &history[(first + (unsigned)(i + 1 - from)) % HISTORY];
+    int va = (int)share(value_of(a, series), top, 1024), vb = (int)share(value_of(b, series), top, 1024);
+    int y = floor - 2 * ui_scale - (va * 64 + (vb - va) * (at - i * 64)) / 64 * height / 1024;
+    int y0 = before >= 0 && before < y ? before : y, y1 = before > y ? before : y;
+    before = y;
+    for (int j = y0 - half; j < floor; ++j)
+      aa_blend_pixel(&part, x, j, ink, j <= y1 + half - 1 ? 255 : 36);
   }
 }
 
-static void chart_grid(window_t *w, rect_t r) {
-  round(w, (rect_t){r.x - 1, r.y - 1, r.w + 2, r.h + 2}, 8, UI_RULE);
-  round(w, r, 7, UI_PAPER);
-  for (int row = 1; row < 4; ++row)
-    system_fill(w, r.x + 1, r.y + row * r.h / 4, r.w - 2, 1, UI_HOVER);
-  for (int col = 1; col < 6; ++col)
-    system_fill(w, r.x + col * r.w / 6, r.y + 1, 1, r.h - 2, UI_PAPER_SHADED);
-}
-
-static uint32_t disk_ceiling(void) {
-  uint32_t top = 64;
-  for (unsigned i = 0; i < count; ++i) {
-    const sample_t *s = &history[(first + i) % HISTORY];
-    uint32_t max = s->read_rate > s->write_rate ? s->read_rate : s->write_rate;
-    while (top < max) top = top <= UINT32_MAX / 2U ? top * 2U : UINT32_MAX;
-  }
-  return top;
-}
-
-static void mib_pair(char text[82], uint32_t used, uint32_t capacity) {
-  char *end = system_mib(text, used);
-  end = system_mib(system_append(end, " / "), capacity);
-  system_append(end, " MiB");
-}
-
-static void draw_performance(window_t *w) {
-  static const char *const names[] = {"CPU", "Memory", "Disk (ATA)", "GemFS"};
-  static const char *const units[] = {"Time outside idle", "Usable RAM", "Transfer", "Allocated capacity"};
-  char text[82];
-  int height = w->client_rect.h;
-  int width = w->client_rect.w;
-  uint32_t top = disk_ceiling();
-  unsigned ram = share(view.ram_used, view.ram_total, 100);
-  unsigned fs = share(view.disk_used, view.disk_total, 100);
-
-  system_fill(w, 0, UI_COMMAND_HEIGHT, 214, height - UI_COMMAND_HEIGHT, UI_PAPER_SHADED);
-  for (unsigned i = 0; i < RESOURCE_COUNT; ++i) {
-    int y = 52 + (int)i * 66;
-    if (i == resource) {
-      round(w, (rect_t){8, y, 198, 62}, 8, UI_HOVER);
-      round(w, (rect_t){12, y + 20, 3, 22}, 1, UI_ACCENT);
+static void draw_load(window_t *w) {
+  gfx_context_t *ctx = &w->ctx;
+  rect_t f = w->frame_rect;
+  int height = (f.h - 58) / 3;
+  uint32_t ceiling = 256;
+  for (unsigned i = 0; i < count; ++i)
+    while (ceiling < value_of(&history[(first + i) % HISTORY], PLOT_DISK) && ceiling < 1U << 30) ceiling *= 2;
+  static const char *const names[] = {T("Processor"), T("Memory"), T("Disk")};
+  for (int i = 0; i < 3; ++i) {
+    char big[40], small[64], amount[16], all[16];
+    int y = f.y + 46 + i * height;
+    small[0] = '\0';
+    if (i == 0) {
+      percent_text(big, view.cpu_percent);
+      system_number(system_append(small, T("% programs") "\2"), (unsigned)view.count, 10, 1);
+    } else if (i == 1) {
+      percent_text(big, (uint8_t)share(view.ram_used, view.ram_total, 100));
+      system_size(amount, view.ram_used);
+      system_size(all, view.ram_total);
+      system_append(system_append(system_append(system_append(small, T("% of %") "\2"), amount), "\2"), all);
+    } else {
+      if (view.rates_ready) system_append(system_number(big, view.read_rate + view.write_rate, 10, 1), " KB/s");
+      else strcpy(big, "–");
+      system_size(amount, view.disk_total - view.disk_used);
+      if (view.disk_total) system_append(system_append(small, T("% free") "\2"), amount);
     }
-    text_size(w, 22, y + 8, names[i], 15, UI_INK, 112);
-    rect_t mini = {135, y + 14, 62, 33};
-    round(w, mini, 6, UI_PAPER);
-    switch (i) {
-    case RESOURCE_CPU:
-      percent_text(text, view.cpu_percent);
-      draw_chart_line(w, mini, PLOT_CPU, 100, UI_ACCENT);
-      break;
-    case RESOURCE_RAM:
-      mib_pair(text, view.ram_used, view.ram_total);
-      draw_chart_line(w, mini, PLOT_RAM, 100, CHART_RAM);
-      break;
-    case RESOURCE_DISK:
-      if (view.rates_ready)
-        system_append(system_number(text, view.read_rate + view.write_rate, 10, 1), " KiB/s");
-      else strcpy(text, view.disk < 0 ? "Unavailable" : "Sampling");
-      draw_chart_line(w, mini, PLOT_READ, top, CHART_READ);
-      draw_chart_line(w, mini, PLOT_WRITE, top, CHART_WRITE);
-      break;
-    default:
-      if (view.disk_total) mib_pair(text, view.disk_used, view.disk_total);
-      else strcpy(text, "Unavailable");
-      round(w, (rect_t){mini.x + 4, mini.y + 13, (int)fs * 54 / 100, 8}, 3, UI_ACCENT);
-      break;
-    }
-    text_size(w, 22, y + 30, text, 12, UI_MUTED, 110);
+    font_label(ctx, (rect_t){f.x + 22, y + 6, 150, 20}, names[i], UI_STRONG, UI_MUTED, 0);
+    font_label(ctx, (rect_t){f.x + 22, y + 28, 170, 28}, big, UI_HEAD, UI_INK, 0);
+    font_label(ctx, (rect_t){f.x + 22, y + 58, 172, 18}, small, UI_SMALL, UI_MUTED, 0);
+    plot(w, (rect_t){f.x + 196, y + 4, f.w - 214, height - 16}, (series_t)i, i == 2 ? ceiling : 100);
   }
-
-  int x = 234;
-  text_size(w, x, 54, names[resource], 23, UI_INK, 160);
-  system_text(w, x, 89, units[resource], UI_MUTED);
-  if (resource == RESOURCE_DISK) system_append(system_number(text, top, 10, 1), " KiB/s");
-  else strcpy(text, "100%");
-  text_size(w, width - 95, 89, text, 13, UI_MUTED, 83);
-
-  int graph_height = height - 220;
-  rect_t plot = {x, 113, width - x - 18, graph_height};
-  chart_grid(w, plot);
-  ++plot.x; ++plot.y; plot.w -= 2; plot.h -= 2;
-  switch (resource) {
-  case RESOURCE_CPU: draw_chart_line(w, plot, PLOT_CPU, 100, UI_ACCENT); break;
-  case RESOURCE_RAM: draw_chart_line(w, plot, PLOT_RAM, 100, CHART_RAM); break;
-  case RESOURCE_DISK:
-    draw_chart_line(w, plot, PLOT_READ, top, CHART_READ);
-    draw_chart_line(w, plot, PLOT_WRITE, top, CHART_WRITE);
-    break;
-  default:
-    if (view.disk_total)
-      round(w, (rect_t){plot.x + 12, plot.y + plot.h / 2 - 9,
-                        (plot.w - 24) * (int)fs / 100, 18}, 6, UI_ACCENT);
-    break;
-  }
-  int y = 119 + graph_height;
-  if (resource != RESOURCE_FS)
-    system_text(w, x, y, "60 s ago", UI_MUTED);
-  if (resource == RESOURCE_CPU) {
-    percent_text(text, view.cpu_percent);
-    text_size(w, x, y + 20, text, 24, UI_INK, 90);
-    system_append(system_number(text, (unsigned)view.count, 10, 1), " processes");
-    system_text(w, x + 96, y + 27, text, UI_MUTED);
-  } else if (resource == RESOURCE_RAM) {
-    char *end = system_mib(system_append(text, "Used "), view.ram_used);
-    end = system_mib(system_append(end, " / "), view.ram_total);
-    end = system_append(end, " MiB (");
-    end = percent_text(end, ram);
-    system_append(end, ")");
-    system_text(w, x, y + 18, text, UI_INK);
-    system_append(system_mib(system_append(text, "Free "), view.ram_total - view.ram_used), " MiB");
-    system_text(w, x, y + 36, text, UI_MUTED);
-  } else if (resource == RESOURCE_DISK && view.rates_ready) {
-    system_append(system_number(system_append(text, "Read    "), view.read_rate, 10, 1), " KiB/s");
-    system_text(w, x, y + 18, text, CHART_READ);
-    system_append(system_number(system_append(text, "Write   "), view.write_rate, 10, 1), " KiB/s");
-    system_text(w, x, y + 36, text, CHART_WRITE);
-  } else if (resource == RESOURCE_FS && view.disk_total) {
-    mib_pair(text, view.disk_used, view.disk_total);
-    system_text(w, x, y + 18, text, UI_INK);
-  } else {
-    system_text(w, x, y + 18, "Unavailable", UI_MUTED);
-  }
-  system_fill(w, 0, height - UI_STATUS_HEIGHT, width, UI_STATUS_HEIGHT,
-              wm_get_focused_window() == w ? UI_CHROME : UI_CHROME_OFF);
-  system_text(w, 12, height - UI_STATUS_HEIGHT + 5,
-              "History: up to 60 samples, about 1 s apart", UI_MUTED);
 }
 
 static void render(window_t *w) {
-  system_fill(w, 0, 0, w->client_rect.w, w->client_rect.h, UI_PAPER);
-  draw_tabs(w);
-  if (performance) draw_performance(w);
+  gfx_context_t *ctx = &w->ctx;
+  rect_t f = w->frame_rect;
+  zones_begin(&zones, w);
+  gfx_fill_rect(ctx, f.x, f.y, f.w, f.h, UI_PAPER);
+  font_label(ctx, (rect_t){f.x + 20, f.y, 120, UI_BAR_HEIGHT}, T("Tasks"), UI_STRONG, UI_MUTED, 0);
+  rect_t tabs = {f.x + (f.w - 200) / 2, f.y + 6, 200, UI_CONTROL_HEIGHT};
+  ui_round_fill(ctx, tabs, UI_CONTROL_RADIUS, UI_BUTTON);
+  for (int i = 0; i < 2; ++i) {
+    rect_t r = {tabs.x + i * 100, tabs.y, 100, tabs.h};
+    ui_segment(ctx, r, i ? T("Load") : T("Processes"), performance == (i == 1) ? GEMOS_LOOK_CHOSEN : 0,
+               zones_add(&zones, TAB + i, r));
+  }
+  if (performance) draw_load(w);
   else draw_processes(w);
+  if (confirmation) {
+    char title[96];
+    system_append(system_append(title, T("End %?") "\2"), ui_words(target_name));
+    system_question(&zones, GEMOS_SIGN_WARN, true, title, T("What it has not saved will be lost."), T("End"));
+  }
 }
 
 static void ask_to_stop(void) {
   const process_info_t *p = find(selected);
-  if (selected == 0 || (p && p->stop_protected)) {
-    status = "This process is protected.";
-    serial_print("[TASKS] Protected process\n");
-  } else if (p) {
-    confirmation = p->pid;
-    memcpy(target_name, p->name, sizeof(target_name));
-    serial_print("[TASKS] Confirmation requested for PID=");
-    serial_print_dec(confirmation);
-    serial_print("\n");
-  } else {
-    status = "Select a running process first.";
-  }
+  if (!p || p->stop_protected) return;
+  const icon_t *icon;
+  const char *name;
+  known(p, &icon, &name);
+  confirmation = p->pid;
+  strncpy(target_name, name, sizeof(target_name) - 1U);
+  serial_print("[TASKS] Confirmation requested for PID=");
+  serial_print_dec(confirmation);
+  serial_print("\n");
 }
 
 static void confirm_stop(void) {
   if (process_request_stop(confirmation)) {
-    status = "Stop requested.";
     serial_print("[TASKS] Stop requested for PID=");
     serial_print_dec(confirmation);
     serial_print("\n");
   } else {
-    status = "That process is no longer available.";
     serial_print("[TASKS] Confirmed process is gone\n");
   }
   confirmation = 0;
@@ -440,55 +335,47 @@ static void confirm_stop(void) {
 }
 
 static void handle(window_t *w, event_t *event) {
-  int x, y;
-  if (event->type == EVENT_KEY_PRESS && confirmation &&
-      event->data.key.character == GEMOS_KEY_ESC) {
-    confirmation = 0;
-  } else if (!system_click(w, event, &x, &y)) {
-    return;
-  } else if (!confirmation && y >= 9 && y < 40 && x >= 12 && x < 230) {
-    performance = x >= 111;
-  } else if (performance) {
-    if (x < 8 || x >= 206 || y < 52 || y >= 52 + RESOURCE_COUNT * 66) return;
-    resource = (unsigned)(y - 52) / 66;
-  } else if (y >= 372 && y < 402) {
-    if (x >= 16 && x < 126) {
-      if (confirmation) confirm_stop();
-      else ask_to_stop();
-    } else if (confirmation && x >= 136 && x < 222) {
-      confirmation = 0;
-    } else if (!confirmation && x >= 365 && x < 439 && page) {
-      --page;
-    } else if (!confirmation && x >= 449 && x < 511 &&
-               (page + 1) * ROWS <= (unsigned)view.count) {
-      ++page;
-    }
-  } else if (!confirmation && x >= 12 && x < w->client_rect.w - 12 &&
-             y >= ROW_START && y < ROW_START + ROWS * ROW_HEIGHT) {
-    unsigned index = page * ROWS + (unsigned)(y - ROW_START) / ROW_HEIGHT;
-    selected = index == 0 ? 0 : index <= (unsigned)view.count
-                                   ? view.rows[index - 1].pid : NO_SELECTION;
-    status = "";
-  }
+  int hit = zones_event(&zones, event);
+  if (event->type == EVENT_KEY_PRESS) {
+    uint32_t key = event->data.key.character;
+    if (confirmation) {
+      if (key == GEMOS_KEY_ESC) confirmation = 0;
+      else if (key == GEMOS_KEY_ENTER) confirm_stop();
+      else return;
+    } else if (key == GEMOS_KEY_DELETE) ask_to_stop();
+    else if (key == GEMOS_KEY_PAGE_DOWN) scroll += rows_that_fit(w);
+    else if (key == GEMOS_KEY_PAGE_UP) scroll = scroll > rows_that_fit(w) ? scroll - rows_that_fit(w) : 0;
+    else if (key == GEMOS_KEY_UP || key == GEMOS_KEY_DOWN) {
+      int i = 0;
+      while (i < view.count && view.rows[i].pid != selected) ++i;
+      if (i == view.count) i = key == GEMOS_KEY_UP ? 1 : -1;
+      i += key == GEMOS_KEY_UP ? -1 : 1;
+      if (i < 0 || i >= view.count) return;
+      selected = view.rows[i].pid;
+      if ((unsigned)i + 1U < scroll) scroll = (unsigned)i + 1U;
+      if ((unsigned)i + 2U > scroll + rows_that_fit(w)) scroll = (unsigned)i + 2U - rows_that_fit(w);
+    } else return;
+  } else if (!hit) return;
+  else if (hit == ZONE_YES) confirm_stop();
+  else if (hit == ZONE_NO) confirmation = 0;
+  else if (hit == END) ask_to_stop();
+  else if (hit < END) performance = hit == TAB + 1;
+  else if (hit - ROW <= view.count) selected = view.rows[hit - ROW - 1].pid;
   wm_damage_app_clients(&manager);
 }
+
+static bool bar_control(window_t *w, int x, int y) { (void)w; return zones_bar_control(&zones, x, y); }
 
 static void open(void) {
   if (!window) {
     selected = NO_SELECTION;
     confirmation = 0;
-    page = 0;
+    scroll = 0;
     performance = tracking = false;
-    resource = RESOURCE_CPU;
-    status = "Select a process to end it.";
     refresh();
   }
-  system_open(&manager, &window, 628, 450);
-  if (window) {
-    window->flags &= ~WINDOW_FLAG_NO_RESIZE;
-    window->min_width = 564;
-    window->min_height = 447;
-  }
+  window_t *w = system_open(&manager, &window, T("Tasks"), 540, 420, WINDOW_FLAG_UNIFIED);
+  if (w) w->bar_control = bar_control;
 }
 
 static void close(window_t *w) { window = NULL; kfree(w); }

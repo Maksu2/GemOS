@@ -137,6 +137,7 @@ void serial_set_mirror(void (*mirror)(char c)) { serial_mirror = mirror; }
 
 /* Write a single character */
 void serial_putc(char c) {
+  if (c == 1 || c == 2) return; /* marks of a text to translate (ui/words.h) */
   serial_wait_tx_ready();
   outb(COM1 + DATA_REG, c);
   klog_putc(c); /* Also store in ring buffer */

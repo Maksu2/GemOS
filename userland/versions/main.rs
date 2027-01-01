@@ -8,20 +8,15 @@
 use core::cmp::Ordering;
 use core::ffi::c_char;
 use gemos::package::{self, LIST_MAX, PackageInfo, Source};
-use gemos::window::{Event, Frame, Icon, Key, Rect, Window, text_width};
+use gemos::t;
+use gemos::theme::*;
+use gemos::window::{Align, Event, Frame, Icon, Key, Rect, Window, look, phrase, text_width};
 use gemos::{Result, debug_write};
 
-const FIRST_WIDTH: i32 = 540;
-const FIRST_HEIGHT: i32 = 400;
-const FONT: u32 = 13;
-const TOOLBAR: i32 = COMMAND_HEIGHT as i32;
-const HEADER: i32 = 25;
-const ROW: i32 = 26;
-const FOOTER: i32 = STATUS_HEIGHT as i32;
-
-use gemos::theme::{ACCENT, COMMAND_HEIGHT, ERROR, GHOST_HEIGHT, GHOST_RADIUS,
-                   HOVER, INK, MUTED, PAPER_SHADED, RULE, SELECTION, SELECTION_INK, STATUS_HEIGHT};
-const GOOD: u32 = 0x3f6b3a;
+const FIRST_WIDTH: i32 = 538;
+const FIRST_HEIGHT: i32 = 416;
+const CARD: i32 = 54;
+const PACE: i32 = 60;
 
 /// Short text built in place (no heap in GemOS programs).
 #[derive(Clone, Copy)]
@@ -149,7 +144,6 @@ impl Offer {
 }
 
 struct Manager {
-    frame: Frame,
     installed: [PackageInfo; LIST_MAX],
     installed_count: usize,
     /// The stick's packages first, then the CD's, then the floppy's.
@@ -160,8 +154,10 @@ struct Manager {
     cd_problem: Option<i32>,
     floppy_problem: Option<i32>,
     selected: Option<usize>,
+    first: usize,
     /// GemOS version installed by this window: it runs after a restart.
     restart_version: Text,
+    working: Option<usize>,
     status: Text,
     status_error: bool,
     width: i32,
@@ -171,7 +167,6 @@ struct Manager {
 impl Manager {
     const fn new() -> Self {
         Self {
-            frame: Frame::new(),
             installed: [PackageInfo::EMPTY; LIST_MAX],
             installed_count: 0,
             found: [PackageInfo::EMPTY; FOUND_MAX],
@@ -181,7 +176,9 @@ impl Manager {
             cd_problem: None,
             floppy_problem: None,
             selected: None,
+            first: 0,
             restart_version: Text::EMPTY,
+            working: None,
             status: Text::EMPTY,
             status_error: false,
             width: FIRST_WIDTH,
@@ -212,11 +209,9 @@ impl Manager {
         }
     }
 
-    fn set_status(&mut self, error: bool, parts: &[&[u8]]) {
+    fn say(&mut self, error: bool, text: &[u8]) {
         self.status = Text::EMPTY;
-        for part in parts {
-            self.status.push(part);
-        }
+        self.status.push(text);
         self.status_error = error;
     }
 
@@ -259,7 +254,7 @@ impl Manager {
     }
 
     fn check_drives(&mut self, window: &Window) {
-        self.set_status(false, &[b"Reading the USB stick, the CD and the floppy..."]);
+        self.say(false, t!("Checking the drives…"));
         self.found_count = 0;
         self.selected = None;
         let _ = self.render(window);
@@ -270,17 +265,7 @@ impl Manager {
         let ready = self.ready(0);
         let mut line = Text::EMPTY;
         line.push(b"Packages: ").number(count).push(b", ").number(ready).push(b" to install");
-        if count == 0 && self.usb_problem.is_some() && self.cd_problem.is_some() &&
-            self.floppy_problem.is_some()
-        {
-            self.set_status(false, &[b"Plug in a USB stick with packages, then Check drives."]);
-        } else if count == 0 {
-            self.set_status(false, &[b"No packages on the drives."]);
-        } else if ready == 0 {
-            self.set_status(false, &[b"Everything on the drives is installed."]);
-        } else {
-            self.set_status(false, &[b"Choose Install or Update, or press Enter."]);
-        }
+        self.say(false, b"");
         self.selected = self.first_installable().or(if count > 0 { Some(0) } else { None });
         line.log();
     }
@@ -291,20 +276,18 @@ impl Manager {
             return;
         }
         let source = source_of(&package);
-        self.set_status(false, &[b"Installing ", package.title(), b" ", package.version(), b"..."]);
+        self.say(false, b"");
+        self.working = Some(index);
         let _ = self.render(window);
         let mut line = Text::EMPTY;
-        match package::install(source, package.file()) {
+        let result = package::install(source, package.file());
+        self.working = None;
+        match result {
             Ok(()) => {
                 line.push(b"Installed ").push(package.file());
                 if package.kind == package::SYSTEM {
                     self.restart_version = Text::EMPTY;
                     self.restart_version.push(package.version());
-                    self.set_status(false, &[b"GemOS ", package.version(),
-                                             b" is installed. Restart the computer to use it."]);
-                } else {
-                    self.set_status(false, &[b"Installed ", package.title(), b" ",
-                                             package.version(), b". It is in the Apps menu."]);
                 }
                 self.load_installed();
                 if let Some(next) = self.first_installable() {
@@ -313,19 +296,49 @@ impl Manager {
             }
             Err(error) => {
                 let reason: &[u8] = if error.0 == package::FORMAT {
-                    b"The package is damaged."
+                    t!("This package is damaged")
                 } else {
                     problem_text(source, error.0)
                 };
                 line.push(b"Could not install ").push(package.file()).push(b": ").push(reason);
-                self.set_status(true, &[b"Could not install ", package.title(), b": ", reason]);
+                self.say(true, reason);
             }
         }
         line.log();
     }
 
-    fn layout(&self) -> Layout {
-        Layout::new(self.width, self.height, self.installed_count)
+    /// The card of a found package; None when it lies below the window.
+    fn card(&self, index: usize) -> Option<Rect> {
+        let y = 140 + (index.checked_sub(self.first)?) as i32 * PACE;
+        (y + CARD < self.height - 50).then(|| Rect::new(16, y, self.width - 32, CARD))
+    }
+
+    fn action(&self, index: usize) -> Option<Rect> {
+        let label = match self.offer(&self.found[index]) {
+            Offer::Install => t!("Install"),
+            Offer::Update => t!("Update"),
+            _ => return None,
+        };
+        let card = self.card(index)?;
+        let width = button_width(label);
+        Some(Rect::new(card.x + card.w - 14 - width, card.y + 13, width, 28))
+    }
+
+    fn check_button(&self) -> Rect {
+        let width = button_width(t!("Check drives"));
+        Rect::new(self.width - 18 - width, self.height - 44, width, 28)
+    }
+
+    fn restart_button(&self) -> Rect {
+        let width = button_width(t!("Restart"));
+        Rect::new(self.check_button().x - 8 - width, self.height - 44, width, 28)
+    }
+
+    fn keep_in_view(&mut self) {
+        if let Some(index) = self.selected {
+            if index < self.first { self.first = index; }
+            while self.card(index).is_none() && self.first < index { self.first += 1; }
+        }
     }
 
     fn event(&mut self, event: Event, window: &Window) -> bool {
@@ -355,119 +368,136 @@ impl Manager {
                     self.install(index, window);
                 }
             }
-            Event::Key { key: Key::Byte(b'r' | b'R'), control: false, alt: false } => {
+            Event::Key { key: Key::Byte(b'r' | b'R'), control: false, alt: false, .. } => {
                 self.check_drives(window);
             }
             Event::LeftPress(pointer) => {
-                let layout = self.layout();
-                if layout.check.contains(pointer.x, pointer.y) {
+                if self.check_button().contains(pointer.x, pointer.y) {
                     self.check_drives(window);
-                } else if let Some(index) = layout.found_row_at(pointer.y) {
-                    if index < self.found_count {
-                        self.selected = Some(index);
-                        if layout.action(index).contains(pointer.x, pointer.y) {
-                            self.install(index, window);
-                        }
+                } else if self.restart_version.len > 0 && self.restart_button().contains(pointer.x, pointer.y) {
+                    debug_write("[VERSIONS] Restarting\n");
+                    if let Err(error) = gemos::setup::restart() {
+                        self.say(true, problem_text(Source::Installed, error.0));
+                    }
+                } else if let Some(index) = (0..self.found_count)
+                    .find(|&i| self.card(i).is_some_and(|card| card.contains(pointer.x, pointer.y)))
+                {
+                    self.selected = Some(index);
+                    if self.action(index).is_some_and(|button| button.contains(pointer.x, pointer.y)) {
+                        self.install(index, window);
                     }
                 }
             }
             _ => return false,
         }
+        self.keep_in_view();
         true
     }
 
     fn render(&mut self, window: &Window) -> Result<()> {
-        let layout = self.layout();
-        let offers: [Offer; FOUND_MAX] = core::array::from_fn(|i| {
-            if i < self.found_count { self.offer(&self.found[i]) } else { Offer::Broken }
-        });
-        let frame = &mut self.frame;
+        // One thread runs in the process, and a frame is larger than its stack likes.
+        let frame = unsafe { &mut *(&raw mut FRAME) };
+        self.draw(frame, window)
+    }
+
+    fn draw(&self, frame: &mut Frame, window: &Window) -> Result<()> {
+        let mut buffer = [0; 128];
         frame.clear();
+        frame.fill(Rect::new(0, 0, self.width, self.height), PAPER);
+        frame.label(Rect::new(20, 0, self.width - 130, 40), STRONG, Align::Left, MUTED, t!("Versions"));
 
-        frame.chrome(Rect::new(0, 0, layout.width, TOOLBAR));
-        // toolbar: GemOS and its version, Check drives
+        // GemOS itself
+        frame.sign(24, 52, 46, SIGN_GEM, ACCENT);
         let mut heading = Text::EMPTY;
-        if let Some(system) = self.installed[..self.installed_count].first() {
-            heading.push(b"GemOS ").push(system.version());
+        heading.push(b"GemOS");
+        if let Some(system) = self.installed().first() {
+            heading.push(b" ").push(system.version());
         }
-        frame.icon(12, 10, Icon::System, ACCENT);
-        frame.text(36, 10, layout.check.x - 44, 14, INK, heading.get());
-        icon_button(frame, layout.check, Icon::Usb, b"Check drives", INK);
+        frame.label(Rect::new(88, 48, self.width - 100, 30), HEAD, Align::Left, INK, heading.get());
+        let waiting = self.found[..self.found_count].iter()
+            .find(|p| p.kind == package::SYSTEM && self.offer(p) == Offer::Update);
+        let state = if self.restart_version.len > 0 {
+            t!("The new version starts working after a restart")
+        } else if let Some(package) = waiting {
+            phrase(t!("Version % is waiting"), package.version(), &mut buffer)
+        } else if self.found_count > 0 {
+            t!("You have the newest version")
+        } else {
+            t!("New versions come on a USB stick or a CD")
+        };
+        frame.label(Rect::new(88, 76, self.width - 100, 22), TEXT, Align::Left, MUTED, state);
 
-        section(frame, &layout, layout.installed_header, None, b"Installed", b"Version");
-        for (i, info) in self.installed[..self.installed_count].iter().enumerate() {
-            let row = layout.installed_row(i);
-            if row.y + ROW > layout.found_header.y {
-                break;
-            }
-            let kind: &[u8] = if info.kind == package::SYSTEM { b"System" } else { b"App" };
-            frame.icon(12, row.y + 5, kind_icon(info), INK);
-            frame.text(38, row.y + 5, layout.version_x - 184, FONT, INK, info.title());
-            frame.text(layout.version_x - 140, row.y + 5, 132, FONT, MUTED, kind);
-            frame.text(layout.version_x, row.y + 5, layout.width - layout.version_x - 8, FONT,
-                       INK, info.version());
-            frame.fill(Rect::new(10, row.y + ROW - 1, layout.width - 20, 1), PAPER_SHADED);
-        }
-
-        section(frame, &layout, layout.found_header, Some(Icon::Usb),
-                b"On the USB stick, the CD and the floppy", b"Version");
-        if self.found_count == 0 {
-            let mut note = Text::EMPTY;
-            if let Some(code) = self.usb_problem {
-                note.push(problem_text(Source::Usb, code)).push(b" ");
-            }
-            if let Some(code) = self.cd_problem {
-                note.push(problem_text(Source::Cd, code)).push(b" ");
-            }
-            if let Some(code) = self.floppy_problem {
-                note.push(problem_text(Source::Floppy, code));
-            }
-            if note.len == 0 {
-                note.push(b"No packages.");
-            }
-            frame.text(38, layout.found_header.y + HEADER + 6, layout.width - 52, FONT, MUTED,
-                       note.get());
-        }
-        for i in 0..self.found_count {
-            let row = layout.found_row(i);
-            if row.y + ROW > layout.footer.y {
-                break;
-            }
+        frame.label(Rect::new(24, 114, self.width - 48, 20), SMALL, Align::Left, MUTED, t!("On the drives"));
+        for i in self.first..self.found_count {
+            let Some(card) = self.card(i) else { break };
             let info = &self.found[i];
-            let selected = self.selected == Some(i);
-            let ink = if selected { SELECTION_INK } else { INK };
-            let muted = if selected { SELECTION_INK } else { MUTED };
-            if selected { frame.round(row, 6, SELECTION); }
+            let offer = self.offer(info);
+            frame.round(card, 9, if self.selected == Some(i) { PICK } else { SIDE });
+            frame.picture(card.x + 12, card.y + 13, 28, sign_of(info));
             let name = if info.valid != 0 { info.title() } else { info.file() };
-            frame.icon(12, row.y + 5, kind_icon(info), if info.valid != 0 { ink } else { muted });
-            frame.text(38, row.y + 5, layout.version_x - 72, FONT, ink, name);
-            let medium = match source_of(info) {
-                Source::Usb => Icon::Usb,
-                Source::Cd => Icon::Cd,
-                _ => Icon::Floppy,
+            frame.label(Rect::new(card.x + 54, card.y + 9, card.w - 200, 19), STRONG, Align::Left, INK, name);
+            let current = self.installed().iter().find(|p| p.name() == info.name());
+            let mut both = Text::EMPTY;
+            let detail = if self.working == Some(i) {
+                t!("Installing, leave the drive alone")
+            } else {
+                match (offer, current) {
+                    (Offer::Broken, _) => t!("This package is damaged"),
+                    (Offer::AfterRestart, _) => t!("The new version starts working after a restart"),
+                    (Offer::Installed, _) => phrase(t!("Version %, installed"), info.version(), &mut buffer),
+                    (_, Some(mine)) => {
+                        both.push(info.version()).push(b"\x02").push(mine.version());
+                        phrase(t!("Version %, you have %"), both.get(), &mut buffer)
+                    }
+                    _ => phrase(t!("Version %"), info.version(), &mut buffer),
+                }
             };
-            frame.icon(layout.version_x - 26, row.y + 5, medium, muted);
-            frame.text(layout.version_x, row.y + 5, layout.action_x - layout.version_x - 8,
-                       FONT, ink, if info.valid != 0 { info.version() } else { b"" });
-            let action = layout.action(i);
-            match offers[i] {
-                Offer::Install => button(frame, action, b"Install", ACCENT),
-                Offer::Update => button(frame, action, b"Update", ACCENT),
-                Offer::Installed => note(frame, action, b"Installed", if selected { ink } else { GOOD }),
-                Offer::Older => note(frame, action, b"Older", muted),
-                Offer::AfterRestart => note(frame, action, b"Restart", if selected { ink } else { ACCENT }),
-                Offer::Broken => note(frame, action, b"Not a package", if selected { ink } else { ERROR }),
+            let color = if offer == Offer::Broken { ERROR } else { MUTED };
+            frame.label(Rect::new(card.x + 54, card.y + 27, card.w - 200, 18), SMALL, Align::Left, color, detail);
+            if self.working == Some(i) {
+                frame.progress(Rect::new(card.x + card.w - 134, card.y + 24, 120, 6), 500);
+            } else if let Some(button) = self.action(i) {
+                frame.button(button, look::MAIN, if offer == Offer::Update { t!("Update") } else { t!("Install") });
+            } else if matches!(offer, Offer::Installed | Offer::AfterRestart) {
+                frame.sign(card.x + card.w - 36, card.y + 17, 20, SIGN_DONE, ACCENT);
             }
-            frame.fill(Rect::new(10, row.y + ROW - 1, layout.width - 20, 1), PAPER_SHADED);
+            let medium = match source_of(info) {
+                Source::Usb => SIGN_USB,
+                Source::Cd => SIGN_CD,
+                _ => SIGN_DRIVE,
+            };
+            frame.sign(card.x + card.w - 160, card.y + 19, 16, medium, MUTED);
         }
-
-        frame.chrome(layout.footer);
-        if self.status_error {
-            frame.fill(Rect::new(0, layout.footer.y + 1, 2, FOOTER - 1), ERROR);
+        if self.found_count == 0 {
+            let card = Rect::new(16, 140, self.width - 32, 3 * 24 + 16);
+            frame.round(card, 9, SIDE);
+            let drives = [(Source::Usb, SIGN_USB, self.usb_problem), (Source::Cd, SIGN_CD, self.cd_problem),
+                          (Source::Floppy, SIGN_DRIVE, self.floppy_problem)];
+            for (i, (source, sign, problem)) in drives.into_iter().enumerate() {
+                let y = card.y + 8 + i as i32 * 24;
+                frame.sign(card.x + 14, y + 4, 16, sign, MUTED);
+                let text = problem.map_or(t!("No packages here"), |code| problem_text(source, code));
+                frame.label(Rect::new(card.x + 42, y, card.w - 56, 24), TEXT, Align::Left, MUTED, text);
+            }
         }
-        frame.text(10, layout.footer.y + 4, layout.width - 20, FONT,
-                   if self.status_error { ERROR } else { INK }, self.status.get());
+        frame.label(Rect::new(24, self.height - 44, self.restart_button().x - 34, 28), TEXT, Align::Left,
+                    if self.status_error { ERROR } else { MUTED }, self.status.get());
+        frame.button(self.check_button(), 0, t!("Check drives"));
+        if self.restart_version.len > 0 {
+            frame.button(self.restart_button(), look::MAIN, t!("Restart"));
+        }
         window.present(frame)
+    }
+}
+
+fn button_width(label: &[u8]) -> i32 { (text_width(label, STRONG) + 26).max(64) }
+
+fn sign_of(info: &PackageInfo) -> u32 {
+    match (info.valid, info.kind) {
+        (0, _) => SIGN_TEXT,
+        (_, package::SYSTEM) => SIGN_VERSIONS,
+        _ if info.name() == b"rich-text" => SIGN_RICH,
+        _ => SIGN_PACK,
     }
 }
 
@@ -489,124 +519,31 @@ fn medium_name(source: Source) -> &'static [u8] {
 
 fn problem_text(source: Source, code: i32) -> &'static [u8] {
     match (code, source) {
-        (package::NO_DISK, Source::Usb) => b"No USB stick.",
-        (package::NO_DISK, Source::Cd) => b"No CD in the drive.",
-        (package::NO_DISK, _) => b"No disk in drive A.",
-        (package::IO, Source::Usb) => b"The USB stick could not be read.",
-        (package::IO, Source::Cd) => b"The CD could not be read.",
-        (package::IO, _) => b"The floppy could not be read.",
-        (package::FORMAT, Source::Usb) => b"Not a FAT USB stick, or a damaged package.",
-        (package::FORMAT, Source::Cd) => b"Not a data CD, or a damaged package.",
-        (package::FORMAT, _) => b"Not a FAT12 floppy, or a damaged package.",
-        (package::DENIED, _) => b"GemOS does not start from the disk it would change.",
-        (-4, _) => b"Not enough free space on the disk.",
-        (-9, _) => b"There is no GemOS disk to install to.",
-        (-5, Source::Usb) => b"The USB stick is busy.",
-        (-5, Source::Cd) => b"The CD drive is busy.",
-        (-5, _) => b"The floppy drive is busy.",
-        _ => b"Something went wrong.",
+        (package::NO_DISK, Source::Usb) => t!("There is no USB stick"),
+        (package::NO_DISK, Source::Cd) => t!("There is no CD in the drive"),
+        (package::NO_DISK, _) => t!("There is no floppy in the drive"),
+        (package::IO, Source::Usb) => t!("The USB stick cannot be read"),
+        (package::IO, Source::Cd) => t!("The CD cannot be read"),
+        (package::IO, _) => t!("The floppy cannot be read"),
+        (package::FORMAT, Source::Usb) => t!("The stick is not FAT, or is damaged"),
+        (package::FORMAT, Source::Cd) => t!("This CD has no files GemOS can read"),
+        (package::FORMAT, _) => t!("This floppy has no files GemOS can read"),
+        (package::DENIED, _) => t!("GemOS did not start from its disk"),
+        (-4, _) => t!("The disk is full"),
+        (-9, _) => t!("There is no disk with GemOS"),
+        (-5, Source::Usb) => t!("The drive is busy"),
+        (-5, Source::Cd) => t!("The drive is busy"),
+        (-5, _) => t!("The drive is busy"),
+        _ => t!("That did not work"),
     }
-}
-
-struct Layout {
-    width: i32,
-    check: Rect,
-    installed_header: Rect,
-    found_header: Rect,
-    footer: Rect,
-    version_x: i32,
-    action_x: i32,
-}
-
-impl Layout {
-    fn new(width: i32, height: i32, installed: usize) -> Self {
-        let installed_header = Rect::new(0, TOOLBAR, width, HEADER);
-        let rows = installed.max(1) as i32;
-        let found_y = (TOOLBAR + HEADER + rows * ROW + 8).min(height - FOOTER - HEADER);
-        Self {
-            width,
-            check: Rect::new(width - 132, 3, 124, GHOST_HEIGHT as i32),
-            installed_header,
-            found_header: Rect::new(0, found_y, width, HEADER),
-            footer: Rect::new(0, height - FOOTER, width, FOOTER),
-            version_x: (width - 220).max(160),
-            action_x: width - 110,
-        }
-    }
-
-    fn installed_row(&self, index: usize) -> Rect {
-        Rect::new(0, self.installed_header.y + HEADER + index as i32 * ROW, self.width, ROW)
-    }
-
-    fn found_row(&self, index: usize) -> Rect {
-        Rect::new(0, self.found_header.y + HEADER + index as i32 * ROW, self.width, ROW)
-    }
-
-    fn found_row_at(&self, y: i32) -> Option<usize> {
-        let top = self.found_header.y + HEADER;
-        if y < top || y >= self.footer.y {
-            return None;
-        }
-        Some(((y - top) / ROW) as usize)
-    }
-
-    fn action(&self, index: usize) -> Rect {
-        let row = self.found_row(index);
-        Rect::new(self.action_x, row.y + 2, 100, ROW - 4)
-    }
-}
-
-/// The icon of a package: the GemOS gem, a parcel for an app, a plain file
-/// for something that is not a package.
-fn kind_icon(info: &PackageInfo) -> Icon {
-    match (info.valid, info.kind) {
-        (0, _) => Icon::File,
-        (_, package::SYSTEM) => Icon::System,
-        _ => Icon::Package,
-    }
-}
-
-fn section(frame: &mut Frame, layout: &Layout, area: Rect, icon: Option<Icon>, title: &[u8],
-           column: &[u8]) {
-    frame.fill(area, PAPER_SHADED);
-    let x = match icon {
-        Some(icon) => {
-            frame.icon(12, area.y + 4, icon, MUTED);
-            36
-        }
-        None => 12,
-    };
-    frame.text(x, area.y + 5, layout.version_x - x - 8, FONT, MUTED, title);
-    frame.text(layout.version_x, area.y + 5, 100, FONT, MUTED, column);
-    frame.fill(Rect::new(0, area.y + area.h - 1, layout.width, 1), RULE);
-}
-
-fn button(frame: &mut Frame, area: Rect, label: &[u8], color: u32) {
-    frame.round(area, GHOST_RADIUS, HOVER);
-    let width = text_width(label, FONT);
-    frame.text(area.x + (area.w - width) / 2, area.y + (area.h - 15) / 2, area.w - 8, FONT,
-               color, label);
-}
-
-/// A button with an icon to the left of its label.
-fn icon_button(frame: &mut Frame, area: Rect, icon: Icon, label: &[u8], color: u32) {
-    frame.ghost(area);
-    let width = 16 + 6 + text_width(label, FONT);
-    let x = area.x + (area.w - width) / 2;
-    frame.icon(x, area.y + (area.h - 16) / 2, icon, color);
-    frame.text(x + 22, area.y + (area.h - 15) / 2, area.w - (x - area.x) - 26, FONT, color,
-               label);
-}
-
-fn note(frame: &mut Frame, area: Rect, label: &[u8], color: u32) {
-    frame.text(area.x + 6, area.y + (area.h - 15) / 2, area.w - 8, FONT, color, label);
 }
 
 // The drawing list and the package lists live outside the 8 KiB stack.
+static mut FRAME: Frame = Frame::new();
 static mut MANAGER: Manager = Manager::new();
 
 fn run() -> Result<()> {
-    let window = Window::open(c"Version Manager", FIRST_WIDTH as u32, FIRST_HEIGHT as u32,
+    let window = Window::open_whole(c"\x01Versions", FIRST_WIDTH as u32, FIRST_HEIGHT as u32,
                               Icon::Versions)?;
     // GemOS starts one thread in the process. Only this loop uses the state.
     let manager = unsafe { &mut *(&raw mut MANAGER) };

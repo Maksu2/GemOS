@@ -1,6 +1,6 @@
 # GemOS — roadmapa
 
-Stan na 21 grudnia 2026: wydane jest 1.1.0, trwa 1.1.1 (same poprawki), a następny duży krok autor wybierze po nim. Zastępuje kolejność prac z [audytu](AUDIT-2026-09.md) (§8.2): jego etapy 0–5 są zrobione. Każdy etap dostaje przed startem osobny, szczegółowy plan i rusza dopiero po akceptacji autora.
+Stan na 1 stycznia 2027: wydane jest 1.1.0, 1.1.1 (same poprawki) jest na `main`, a [2.0](#20--wygląd-od-zera) działa na Toshibie i idzie na `main`. Zastępuje kolejność prac z [audytu](AUDIT-2026-09.md) (§8.2): jego etapy 0–5 są zrobione. Każdy etap dostaje przed startem osobny, szczegółowy plan i rusza dopiero po akceptacji autora.
 
 ## Dokąd idziemy
 
@@ -52,7 +52,19 @@ Zasady:
 
 Na Toshibie w grudniu działała wersja 1.0 albo nowsza. Punkty „Na Toshibie” z etapów 0.7–1.1 nie mają jeszcze zapisanych wyników.
 
-## 1.1.1 — poprawki (teraz)
+## 2.0 — wygląd od zera
+
+**Cel:** cały system w nowym, spokojnym wyglądzie, po polsku i angielsku. Wzorzec to [makiety przyjęte przez autora](design/README.md).
+
+**Stan (1 stycznia 2027):** gotowe, po testach w QEMU. Autor zainstalował 2.0 na Toshibie: działa i wygląda dobrze. Zrobione: pulpit, wszystkie programy, Ustawienia, instalator, polski i angielski, jeden schowek i arkusze Otwórz/Zapisz. Jak to działa, opisuje [INTERFACE.md](INTERFACE.md).
+
+**Inaczej niż w planie:** kontrolki rysuje i podświetla jądro, ale programy same układają swoje okna; osobnego silnika układu nie ma.
+
+**Uwagi z Toshiby:** start trwa długo, a w jego trakcie na ekranie są surowe logi. Ekran startu z klejnotem i bieżącym krokiem był w planie 2.0 i nie powstał; jest pierwszy w [poczekalni](#poczekalnia).
+
+Potem nowa strona: jedna, z GemOS-em działającym w przeglądarce.
+
+## 1.1.1 — poprawki
 
 **Cel:** Toshiba startuje z pendrive'em w porcie, litery nie mają dziur, a CI pilnuje wszystkiego, co już działa.
 
@@ -61,6 +73,7 @@ Na Toshibie w grudniu działała wersja 1.0 albo nowsza. Punkty „Na Toshibie�
 - **Loader** nie czeka w nieskończoność na kontroler klawiatury, naprawdę sprawdza A20 i pisze nazwę każdego kroku, zanim go zacznie.
 - **Loader jedzie z aktualizacją.** Do tej pory paczka podmieniała tylko jądro. Nowy loader trafia obok starego i przełącza się jednym zapisem ([PACKAGES.md](PACKAGES.md#the-loader)). Shift przy starcie uruchamia poprzedni.
 - **Dysk** działa dalej po sektorze, którego nie da się odczytać. Wcześniej jeden taki sektor blokował go do restartu.
+- **Pierwsze kliknięcia** po starcie nie giną. Zegar zapychał kolejkę zdarzeń, gdy start trwał dłużej niż 2,5 sekundy.
 - **Zegar w QEMU** nie zwalnia, gdy jądro na coś czeka. Szukanie pendrive'a za dwoma hubami trwało przez to kilkanaście sekund i czasem się nie udawało, teraz trwa ćwierć sekundy. Znalazł to nowy test w CI.
 - **Litery** z nachodzących na siebie kresek (A, D, K, t, 4 i inne) nie mają już szpar na złączach, a w Terminalu i edytorze przy 800×600 wracają poprzeczki w „t”, „f” i „z”.
 - **Testy** dziewięciu funkcji, uruchamiane dotąd ręcznie, chodzą w CI, a z nimi aktualizacja z 1.0.0-rc1 i z 1.1.0.
@@ -196,7 +209,7 @@ Fonty leżą jako pliki na GemFS, a nie w jądrze, więc dawny limit dyskietki g
 
 ### 1.1 — redesign interfejsu
 
-**Status:** wydane 11 grudnia jako 1.1.0. Stan i sposób weryfikacji są w [REDESIGN.md](REDESIGN.md).
+**Status:** wydane 11 grudnia jako 1.1.0. Wygląd 1.1 zastąpiło 2.0.
 
 **Cel:** ujednolicić interfejs GemOS wokół dolnego paska zadań i czytelnych, płaskich okien na DSTN 800×600, z tym samym układem w pozostałych trybach.
 
@@ -236,12 +249,12 @@ Fonty leżą jako pliki na GemFS, a nie w jądrze, więc dawny limit dyskietki g
 
 Pomysły bez miejsca w planie. Wracają przy przeglądzie roadmapy albo na prośbę autora.
 
+- **Ładny start:** klejnot i bieżący krok zamiast logów, a logi pod klawiszem i przy błędzie. Najpierw zmierzyć na Toshibie, na co idzie czas, i skrócić, co się da.
 - Klawiatura i mysz USB oraz EHCI (USB 2.0).
 - DMA na IDE (szybszy dysk), LBA48 (dyski ponad 128 GiB).
 - Szybszy zapis do pamięci ekranu (write-combining), jeśli pomiar z Toshiby pokaże, że to on hamuje.
-- Wspólny schowek dla wszystkich programów (dziś każdy ma własny).
 - Warstwy, zaznaczanie i przycinanie w Paincie.
 - Powłoka w userlandzie, GUI w userlandzie.
-- Alternatywne palety oraz opcjonalne przeciąganie okien obrysem po pomiarach na fizycznym sprzęcie.
+- Opcjonalne przeciąganie okien obrysem po pomiarach na fizycznym sprzęcie.
 - Wycofanie dyskietek z wydań (zostaje obraz w płycie).
 - Nie planujemy: SMP, 64 bity, RAM ponad 2 GB, sloty A/B jądra (autor odrzucił 28.11).

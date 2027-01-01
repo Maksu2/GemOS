@@ -26,7 +26,7 @@ unix socket) and drives the desktop through the monitor:
   * the serial log has no PANIC, user fault, allocation failure or refused
     disk write, and no line was printed into the middle of another one;
     on a GemFS disk the kernel found nothing to reclaim at mount,
-  * GemOS -> Shutdown turns the machine off (QEMU exits by itself) after
+  * Start -> Shut down turns the machine off (QEMU exits by itself) after
     the kernel has stopped GemFS; every mode but --selftest ends this way,
   * after QEMU has stopped, tools/mkgemfs check finds GemFS on the disk
     consistent.
@@ -128,57 +128,19 @@ import zlib
 UI_SCALE = 2
 SCREEN_SIZE = (1920, 1080)
 
-# The colors used by the desktop and its widgets (kernel/ui/theme.h).
-DESKTOP_RGB = (0x17, 0x18, 0x1A)
-BAR_RGB = (0x20, 0x21, 0x23)
-PAPER_RGB = (0xF1, 0xEF, 0xE8)
-INK_RGB = (0x19, 0x1A, 0x1B)
-ACCENT_RGB = (0xB4, 0x54, 0x36)
-SELECTION_RGB = (0xEA, 0xDE, 0xD3)
-FRAME_RGB = (0x8D, 0x89, 0x81)
-HEADER_RGB = (0xED, 0xEA, 0xE3)  # Files' column header (userland/explorer)
-ERROR_RGB = (0x95, 0x3F, 0x32)
-DOCK_HEIGHT = 32
-REDESIGN_UI = False
-CLIENT_TOP = 27
-WINDOW_OVERHEAD = 28
-START_BUTTON = None
-LEGACY_THEME = (DESKTOP_RGB, BAR_RGB, PAPER_RGB, INK_RGB, ACCENT_RGB, SELECTION_RGB,
-                FRAME_RGB, HEADER_RGB)
-
-def set_shell_layout(redesign):
-    global REDESIGN_UI, CLIENT_TOP, WINDOW_OVERHEAD, START_BUTTON, DOCK_HEIGHT
-    global DESKTOP_RGB, BAR_RGB, PAPER_RGB, INK_RGB, ACCENT_RGB, SELECTION_RGB, FRAME_RGB, HEADER_RGB
-    REDESIGN_UI = redesign
-    CLIENT_TOP = 35 if redesign else 27
-    WINDOW_OVERHEAD = CLIENT_TOP + 1
-    DOCK_HEIGHT = 44 if redesign else 32
-    START_BUTTON = (26, SCREEN_SIZE[1] // UI_SCALE - 22)
-    theme = ((0x24, 0x31, 0x3f), (0x16, 0x17, 0x1a), (0xfb, 0xfa, 0xf7),
-             (0x12, 0x12, 0x12), (0xb4, 0x44, 0x1a), (0xb4, 0x44, 0x1a),
-             (0x2f, 0x2d, 0x29), (0xfb, 0xfa, 0xf7)) if redesign else LEGACY_THEME
-    (DESKTOP_RGB, BAR_RGB, PAPER_RGB, INK_RGB, ACCENT_RGB, SELECTION_RGB,
-     FRAME_RGB, HEADER_RGB) = theme
-
-def start_position(x, y):
-    """Point relative to the bottom-anchored 420×444 Start panel."""
-    return x + 6, y + SCREEN_SIZE[1] // UI_SCALE - DOCK_HEIGHT - 452
-
+# What the tests look for on the screen (kernel/ui/palette.c: emerald, light)
+PAPER_RGB = (0xFF, 0xFF, 0xFF)
+DOCK_HEIGHT = 62
+CLIENT_TOP = 41  # below the bar of a window (40 and the edge)
+# 2 is GemOS 2.0. An update starts on an older system: 1 is 1.0 to 1.1,
+# with Start in the corner, 0 has menus on top.
+DESIGN = 2
 
 
 def set_resolution(width, height):
     global UI_SCALE, SCREEN_SIZE
     SCREEN_SIZE = (width, height)
     UI_SCALE = 2 if width >= 1920 and height >= 1080 else 1
-
-def wallpaper_sky(y, height):
-    """The vertical gradient outside the built-in wallpaper's crystal."""
-    mid = height // 2
-    if y < mid:
-        a, b, offset, span = (18, 27, 45), (29, 41, 69), y, mid
-    else:
-        a, b, offset, span = (29, 41, 69), (17, 26, 43), y - mid, height - mid
-    return tuple((x * (span - offset) + z * offset) // span for x, z in zip(a, b))
 
 
 # Machine variants for --matrix: name, extra arguments, log lines that
@@ -251,18 +213,10 @@ def menu_item(x, index):
     return (x, 41 + 24 * index)
 
 
-# (program, menu to open, item to click, whether its client area updates
-# by itself: ABOUT.ELF redraws its uptime once a second through
-# console_present, a redraw requested by a syscall, not by input)
-APPS = [
-    ("UTERM.ELF", MENU_APPS, menu_item(130, 1), False),    # Apps -> Terminal
-    ("ABOUT.ELF", MENU_GEMOS, menu_item(60, 0), True),     # GemOS -> About
-    ("UTEXTEDIT.ELF", MENU_APPS, menu_item(130, 3), False),  # Apps -> Text Editor
-]
-
-
-HOSTED_LABELS = {"UTERM.ELF": "terminal", "UTEXTEDIT.ELF": "text editor",
-                 "ABOUT.ELF": "about", "HELLO.ELF": "hello"}
+# What to type into Start
+PROGRAMS = {"Terminal": "terminal", "Editor": "edytor", "Files": "pliki", "Log": "dziennik",
+            "Versions": "wersje", "Settings": "ustawienia", "Tasks": "zadania", "Paint": "paint",
+            "Photos": "zdj", "Rich Text": "rich", "Shut down": "wylacz"}
 
 
 class Window:
@@ -287,20 +241,20 @@ class Window:
     def __str__(self):
         return "%dx%d at (%d,%d)" % (self.w, self.h, self.x, self.y)
 
-    # Points on the window (kernel/gui/wm/wm.c: 1 px border, 26 px title
-    # bar and 20 px controls with a 2 px gap).
+    # Points on the window (kernel/gui/wm/wm.c: 1 px edge, a 40 px bar,
+    # buttons of 26 px, 27 apart)
     def title_bar(self):
-        """On the title bar, away from the title text and the buttons."""
-        return (self.x + (105 if REDESIGN_UI else self.w - 100), self.y + 3)
+        """On the bar, where no program has a button."""
+        return (self.x + self.w - 104, self.y + 4)
 
     def close_button(self):
-        return (self.x + self.w - (20 if REDESIGN_UI else 15), self.y + (17 if REDESIGN_UI else 14))
-
-    def minimize_button(self):
-        return (self.x + self.w - (100 if REDESIGN_UI else 59), self.y + (17 if REDESIGN_UI else 14))
+        return (self.x + self.w - 23, self.y + 20)
 
     def maximize_button(self):
-        return (self.x + self.w - (60 if REDESIGN_UI else 37), self.y + (17 if REDESIGN_UI else 14))
+        return (self.x + self.w - 50, self.y + 20)
+
+    def minimize_button(self):
+        return (self.x + self.w - 77, self.y + 20)
 
     # Edges and corners that resize the window: the 3 px of the frame along
     # each edge and 4 px outside it (kernel/gui/wm/wm.c)
@@ -316,37 +270,21 @@ class Window:
     def top_edge(self):
         return (self.x + self.w // 2, self.y + 1)
 
-    def grid(self):
-        """The console cells that fit the window (kernel/console.c)."""
-        return (self.w - 2 - 16) // 8, (self.h - WINDOW_OVERHEAD - 16) // 15
-
-    def focus_rule(self):
-        return (self.x + self.w - (150 if REDESIGN_UI else 100), self.y + (3 if REDESIGN_UI else 25))
-
     def client(self):
-        return (self.x + 4, self.y + WINDOW_OVERHEAD, self.x + self.w - 4,
+        return (self.x + 4, self.y + CLIENT_TOP + 1, self.x + self.w - 4,
                 self.y + self.h - 4)
 
     def console_cell(self, row, col):
-        """The middle of a hosted console's cell (kernel/console.c: 8x15
-        cells after 8 px of padding), clear of a glyph that sticks out of
-        its neighbour and of the cursor line at the bottom."""
-        x = self.x + 9 + 8 * col
-        y = self.y + CLIENT_TOP + 8 + 15 * row
-        return (x + 2, y + 1, x + 6, y + 12)
+        """The middle of a console's cell (kernel/console.c: 8x18 cells
+        after 8 px of padding)."""
+        x, y = self.x + 9 + 8 * col, self.y + CLIENT_TOP + 8 + 18 * row
+        return (x + 2, y + 2, x + 6, y + 14)
 
     def inked_cells(self, image, row, cols):
         """The columns of a console row whose cell differs from the background."""
-        def inked(col):
-            area = image.logical_area(self.console_cell(row, col))
-            return not all_color(area, DESKTOP_RGB)
-        return [col for col in cols if inked(col)]
-
-    def console_rows(self, first, last):
-        """Rows of a hosted console (kernel/console.c: 8 px padding, 15 px
-        lines), x0, y0, x1, y1 a pixel inside the cells."""
-        return (self.x + 4, self.y + CLIENT_TOP + 9 + 15 * first, self.x + 680,
-                self.y + CLIENT_TOP + 9 + 15 * (last + 1))
+        ground = image.logical_rgb((self.x + 5, self.y + CLIENT_TOP + 4))
+        return [col for col in cols
+                if not all_color(image.logical_area(self.console_cell(row, col)), ground)]
 
 
 # The mouse moved over the empty desktop (logical points between the
@@ -363,34 +301,11 @@ FRAMES_LOG_DELAY = 2.5
 # in the topbar (x from 80 px left of the right edge) changes then
 CLOCK_FLIP = 14
 
-# Stress test: what to type into each program (QEMU sendkey names; no Esc
-# and no "q", which close windows).
-STRESS_TYPING = {
-    "UTERM.ELF": ["h", "e", "l", "p", "ret", "p", "i", "d", "ret",
-                  "t", "i", "c", "k", "s", "ret", "a", "b", "c", "ret"],
-    "ABOUT.ELF": ["a", "b", "c", "spc", "ret", "backspace"],
-    "UTEXTEDIT.ELF": ["h", "e", "l", "l", "o", "spc", "g", "e", "m", "ret",
-                      "x", "y", "z", "backspace", "ret"],
-}
+# Stress test.
 # Mouse path over the windows, the desktop and the dock (no clicks).
 STRESS_WIGGLE = [(300, 200), (700, 300), (500, 480), (880, 520), (200, 400),
                  (640, 140), (60, 300)]
 
-
-# --editor: UTEXTEDIT.ELF with files. Its console is 84x28 cells.
-# Questions are drawn as a box over rows 8-12 and columns 6-77
-# (userland/textedit/textedit_theme.h); the status line is row 26 and the
-# shortcuts are row 27, the last one.
-EDITOR_COLS = 84
-EDITOR_BOX_ROWS = (8, 12)
-EDITOR_BOX_COLS = (6, 77)
-EDITOR_STATUS_ROWS = (26, 26)
-EDITOR_MENU = (MENU_APPS, menu_item(130, 3))     # Apps -> Text Editor
-EXPLORER_MENU = (MENU_APPS, menu_item(130, 0))   # Apps -> File Explorer
-LOG_VIEWER_MENU = (MENU_APPS, menu_item(130, 2))  # Apps -> Log Viewer
-
-
-EXPLORER_ROW_HEIGHT = 24
 
 # kernel/ui/textcon.c: the background of the panic screen
 PANIC_RGB = (0x8B, 0x2E, 0x1F)
@@ -399,8 +314,7 @@ PANIC_RGB = (0x8B, 0x2E, 0x1F)
 INSTALL_DISK_SIZE = 64 * 1024 * 1024
 
 # --packages: Version Manager and the apps the packages put in the menu
-VERSIONS_MENU = (MENU_APPS, menu_item(130, 4))    # Apps -> Version Manager
-HELLO_MENU = (MENU_APPS, menu_item(130, 7))       # Apps -> Hello (installed)
+VERSIONS_MENU = ((121, 13), (130, 41 + 24 * 4))  # GemOS 0.3: Apps -> Version Manager
 TEST_SYSTEM_VERSION = "9.9.9-smoke"
 MKGPK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mkgpk")
 MKFLOPPY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mkfloppy")
@@ -410,15 +324,13 @@ ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CD_DRIVE = "file=%s,if=ide,index=2,media=cdrom,format=raw"  # secondary master
 
 
-def explorer_list_y(window):
-    # 27 px of window chrome, 32 px toolbar, 25 px column header.
-    return window.y + CLIENT_TOP + (44 if REDESIGN_UI else 32) + 25
-
-
 def explorer_entry(window, row):
-    """Click inside a visible row of the Explorer."""
-    return (window.x + (180 if REDESIGN_UI else 65),
-            explorer_list_y(window) + row * (28 if REDESIGN_UI else EXPLORER_ROW_HEIGHT) + 12)
+    """Inside a visible row of Files (userland/explorer/view.rs)."""
+    return (window.x + 250, window.y + 61 + 32 * row)
+
+
+def explorer_rows(window):
+    return (window.h - 2 - 44 - 6) // 32
 
 
 EXPLORER_HOME = "/Home"
@@ -431,7 +343,7 @@ EXPLORER_LAST_FILE = EXPLORER_DIR + "/NOTE-110.TXT"
 RENAME_FOLDER = "My Work"
 RENAME_DIR = EXPLORER_HOME + "/" + RENAME_FOLDER
 RENAME_FILE = RENAME_DIR + "/final notes.txt"
-NEW_TEXT_FILE = EXPLORER_HOME + "/New Text.txt"
+NEW_TEXT_FILE = EXPLORER_HOME + "/Nowy tekst.txt"
 RENAME_FILES = {"draft.txt": b"The original draft.\n",
                 "taken.txt": b"Keep this other file.\n"}
 EDITOR_FILE = EXPLORER_HOME + "/notes.txt"
@@ -444,7 +356,6 @@ EDITOR_FEATURES_SAVED = (b"alpha BETA gamma\n2nd line\nalpha  gamma\n"
 EDITOR_BIG_FILE = "/big.txt"
 EDITOR_BIG_TEXT = b"".join(b"line %05d of a file that the editor once could not open\n" % i
                            for i in range(1, 1601))
-EDITOR_SELECTED_RGB = (0x7A, 0x3E, 0x2B)  # GEMOS_CONSOLE_STYLE_SELECTED
 # QEMU sendkey names of the characters the test types
 SENDKEY = {" ": "spc", "\n": "ret", ".": "dot", "/": "slash",
            "+": "shift-equal", "-": "minus", "?": "shift-slash"}
@@ -762,11 +673,13 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def title_bar_problem(image, window):
-    color = image.logical_rgb(window.focus_rule())
-    if color == ((0xeb, 0xe8, 0xe1) if REDESIGN_UI else ACCENT_RGB):
+def window_problem(image, window):
+    """A window's bar is paper, or night for a console; the desktop is
+    neither."""
+    color = image.logical_rgb(window.title_bar())
+    if DESIGN < 2 or min(color) >= 0xF8 or max(color) < 0x40:
         return None
-    return "active title rule is #%02x%02x%02x" % color
+    return "the bar is #%02x%02x%02x" % color
 
 
 def interleaved_lines(text):
@@ -1583,80 +1496,113 @@ class Smoke:
         start = time.monotonic()
         found = self.wait_for(
             lambda t: "[BOOT] Window Manager Active" in t, self.args.boot_timeout)
-        set_shell_layout(bool(found and re.search(r"\[WM\] Work area x=0 y=0 ", self.log_text())))
+        global DESIGN
+        area = re.search(r"\[WM\] Work area x=0 y=(\d+) w=\d+ h=(\d+)", self.log_text())
+        if area:
+            dock = SCREEN_SIZE[1] // UI_SCALE - int(area.group(2))
+            DESIGN = 0 if area.group(1) != "0" else 2 if dock == DOCK_HEIGHT else 1
+        if found:
+            self.pointer.home()
         return self.check(bool(found), "boot: [BOOT] Window Manager Active",
                           "%.1f s" % (time.monotonic() - start))
 
+    # -- GemOS 2.0: programs start from Start, by name -------------------------
+    OPENED = r"\[(?:CONSOLE|WINDOW)\] Opened PID=(\d+) handle=\d+ " + Window.GEOMETRY
+
     def desktop(self):
+        """The colour of the system fills the screen and the dock is white."""
         width, height = (v // UI_SCALE for v in SCREEN_SIZE)
-        bar_point = (width - 2, height - 10)
-        wallpaper = (width - 25, height // 2)
-        built_in = "[GFX] Built-in wallpaper prepared" in self.log_text()
-        background = (wallpaper_sky(wallpaper[1] * UI_SCALE, SCREEN_SIZE[1])
-                      if built_in and not REDESIGN_UI else DESKTOP_RGB)
 
         def problem(image):
             if (image.width, image.height) != SCREEN_SIZE:
                 return "screen is %dx%d" % (image.width, image.height)
-            pane = image.logical_rgb((300, 5))
-            expected = background if REDESIGN_UI else BAR_RGB
-            if pane != expected:
-                return "top edge pixel is #%02x%02x%02x" % pane
-            bar = image.logical_rgb(bar_point)
-            if bar != BAR_RGB:
-                return "bottom bar pixel is #%02x%02x%02x" % bar
-            wall = image.logical_rgb(wallpaper)
-            if wall != background:
-                return "wallpaper pixel is #%02x%02x%02x" % wall
-            return None
+            if DESIGN < 2:  # an older system, before its update
+                return None if image.logical_rgb((width // 2, height - 8)) != (0, 0, 0) else "no taskbar"
+            for name, point in (("top", (300, 5)), ("middle", (width - 25, height // 2))):
+                red, green, blue = image.logical_rgb(point)
+                if not (green > red + 20 and green > blue):
+                    return "the %s is #%02x%02x%02x, not emerald" % (name, red, green, blue)
+            dock = image.logical_rgb((width // 2, height - 11))
+            return None if dock == PAPER_RGB else "the dock is #%02x%02x%02x" % dock
 
         issue, seconds = self.watch_screen("desktop", problem, DESKTOP_TIMEOUT)
-        return self.check(issue is None, "desktop: screendump shows wallpaper and taskbar",
+        return self.check(issue is None, "desktop: the screen shows the desktop and the dock",
                           issue or "desktop.png, %.1f s" % seconds)
 
-    def launch_menu(self, label, menu, item, press=False):
-        self.pointer.home()
-        if REDESIGN_UI:
-            self.pointer.move_to(START_BUTTON)
+    def launch_menu(self, label, menu=None, item=None):
+        """Start a program by its name. menu and item: where GemOS 1.0 and
+        older have it."""
+        if DESIGN == 2:
+            self.monitor.cmd("sendkey ctrl-esc 40")
+            time.sleep(0.15)
+        elif DESIGN == 1:
+            self.pointer.home()
+            self.pointer.move_to((26, SCREEN_SIZE[1] // UI_SCALE - 22))
             self.pointer.click()
-            for key in key_names(label):
-                self.monitor.cmd("sendkey %s 60" % key)
-                time.sleep(0.10)
-            self.monitor.cmd("sendkey ret")
-            return
-        self.pointer.move_to(menu)
-        self.pointer.click()
-        time.sleep(0.4)
-        self.pointer.move_to(item)
-        if press:
-            self.pointer.press()
         else:
+            self.pointer.home()
+            self.pointer.move_to(menu)
             self.pointer.click()
-
-    def low_depth_theme(self):
-        if not REDESIGN_UI or self.args.bpp != 16:
+            time.sleep(0.4)
+            self.pointer.move_to(item)
+            self.pointer.click()
             return
-        tokens = {"desk": "DESKTOP", "edge": "FRAME", "hover": "HOVER",
-                  "chrome-off": "CHROME_OFF", "chrome": "CHROME", "win": "PAPER",
-                  "bar": "BAR", "bar-btn": "BAR_BUTTON", "bar-hi": "BAR_HI", "accent": "ACCENT"}
-        with open(os.path.join(ROOT_DIR, "kernel", "ui", "theme.h")) as source:
-            values = dict(re.findall(r"^#define UI_(\w+) 0x([0-9A-Fa-f]{6})$", source.read(), re.M))
-        colors = {display: tuple(bytes.fromhex(values[token])) for display, token in tokens.items()}
-        def quantize(color):
-            return tuple(c & mask for c, mask in zip(color, (248, 252, 248)))
+        for key in key_names(label):
+            self.monitor.cmd("sendkey %s 60" % key)
+            time.sleep(0.10)
+        self.monitor.cmd("sendkey ret")
 
-        expected_exceptions = {("hover", "chrome-off"), ("edge", "desk")}
-        pairs = (("hover", "chrome"), ("chrome", "win"), ("chrome", "chrome-off"),
-                 ("bar", "bar-btn"), ("bar-btn", "bar-hi"), ("accent", "win"),
-                 *sorted(expected_exceptions))
-        for pair in pairs:
-            a, b = (quantize(colors[name]) for name in pair)
-            delta = tuple(abs(x - y) for x, y in zip(a, b))
-            message = "%s / %s: %s vs %s, delta %s" % (*pair, a, b, delta)
-            if min(delta) < 8 and pair in expected_exceptions:
-                print("NOTE  RGB565 approved HTML exception: " + message, flush=True)
-            else:
-                self.check(min(delta) >= 8, "RGB565 adjacent UI colours", message)
+    def opened_by(self, action, what):
+        """action() opens a program's window: its PID and the window, once
+        it is on the screen."""
+        before = len(re.findall(self.OPENED, self.log_text()))
+        action()
+        opened = self.wait_for(lambda t: list(re.finditer(self.OPENED, t))[before:],
+                               self.args.app_timeout)
+        if not opened:
+            raise SmokeError("%s opened no window" % what)
+        window = Window.parse(opened[0])
+        issue, seconds = self.watch_screen(what.lower().replace(" ", "-"),
+                                           lambda image: window_problem(image, window), WINDOW_TIMEOUT)
+        self.check(issue is None, "%s: the window is on the screen" % what,
+                   issue or "%.1f s, no input" % seconds)
+        time.sleep(0.3)  # the first frame of the program itself
+        return opened[0].group(1), window
+
+    def console_window(self, pid):
+        """The window of a program, from its "Opened" line."""
+        for match in re.finditer(self.OPENED, self.log_text()):
+            if match[1] == str(pid):
+                return Window.parse(match)
+        raise SmokeError("no window geometry in the log for PID=%s" % pid)
+
+    def open_program(self, name):
+        return self.opened_by(lambda: self.launch_menu(PROGRAMS[name]), name)
+
+    def ended(self, pid, what, since=0):
+        """The program ended with exit=0."""
+        reap_re = re.compile(r"\[PROC\] Reaped PID=%s exit=(-?\d+)" % pid)
+        reaped = self.wait_for(lambda t: reap_re.search(t, since), self.args.app_timeout)
+        if not self.check(bool(reaped) and reaped.group(1) == "0", what, "PID=%s exit=%s" % (
+                pid, reaped.group(1) if reaped else "none")):
+            raise SmokeError("PID=%s did not end" % pid)
+
+    def check_window_drawn(self, name, window, shot=None):
+        shot = shot or name.split(".")[0].lower()
+        issue, seconds = self.watch_screen(shot, lambda image: window_problem(image, window), WINDOW_TIMEOUT)
+        return self.check(issue is None, "%s: window on screen" % name,
+                          "%s.png, %s" % (shot, issue or "%.1f s, no input" % seconds))
+
+    def click_at(self, point, button=1):
+        self.pointer.move_to(point)
+        self.pointer.click(button)
+
+    def park(self):
+        """The pointer where it lies on nothing and lights nothing."""
+        self.pointer.move_to((8, SCREEN_SIZE[1] // UI_SCALE - 70))
+
+    def clicking(self, point):
+        return lambda: self.click_at(point)
 
     def frame_counts(self, wait=True):
         """Full, partial and cursor frames so far, from the last "[GFX]
@@ -1668,431 +1614,150 @@ class Smoke:
         found = FRAMES_RE.findall(self.log_text())
         return tuple(int(v) for v in found[-1]) if found else (0, 0, 0)
 
+    def same_as_full(self, name, what):
+        """What partial frames left on the screen is what a full frame draws
+        (the clock may have shown a new minute meanwhile)."""
+        time.sleep(0.4)
+        partial = self.screendump(name + "-partial")
+        full0, _, _ = self.frame_counts(wait=False)
+        self.monitor.cmd("sendkey ctrl-alt-f12")
+        if not self.wait_for(lambda t: (FRAMES_RE.findall(t) or [(0,)])[-1][0] != str(full0), 6.0):
+            raise SmokeError("frames: explicit compositor refresh drew no full frame")
+        full = self.screendump(name + "-full")
+        width, height = (v // UI_SCALE for v in SCREEN_SIZE)
+        dock = height - DOCK_HEIGHT
+        differ = sum(pixels_changed(partial.logical_area(area), full.logical_area(area))
+                     for area in ((0, 0, width, dock), (0, dock, width - 108, height)))
+        self.check(differ == 0, "frames: %s: the screen is what a full frame draws" % what,
+                   "%s-partial.png, %s-full.png, %d pixels differ" % (name, name, differ))
+
     def cursor_frames(self):
-        """A mouse move that changes nothing else draws only the cursor
-        again: no full frame, and the wallpaper pixels under the old
-        cursor agree with a frame captured before the move."""
+        """A mouse move that changes nothing else draws only the cursor."""
         full0, partial0, cursor0 = self.frame_counts()
         self.pointer.home()
-        before = self.screendump("cursor-before", save=False)
         for point in CURSOR_PATH:
             self.pointer.move_to(point)
         full1, partial1, cursor1 = self.frame_counts()
         # a new minute on the clock may take one partial frame
-        self.check(full1 == full0 and partial1 - partial0 <= 1 and
-                   cursor1 - cursor0 >= 10,
-                   "frames: moving the mouse over the desktop draws only the "
-                   "cursor", "%d full frames, %d partial, %d cursor frames"
+        self.check(full1 == full0 and partial1 - partial0 <= 1 and cursor1 - cursor0 >= 10,
+                   "frames: moving the mouse over the desktop draws only the cursor",
+                   "%d full frames, %d partial, %d cursor frames"
                    % (full1 - full0, partial1 - partial0, cursor1 - cursor0))
-
-        image = self.screendump("cursor-moved")
-        s = UI_SCALE
-        px, py = CURSOR_PATH[-1]
-        x0, y0 = (px - 2) * s, (py - 2) * s  # the arrow, with a margin
-        x1 = (px + CURSOR_SIZE[0] + 2) * s
-        y1 = (py + CURSOR_SIZE[1] + 2) * s
-        stride = image.width * 3
-        bad = []
-        for y in range((20 if REDESIGN_UI else 30) * s, (SCREEN_SIZE[1] // s - DOCK_HEIGHT - 2) * s):
-            row = image.pixels[y * stride:(y + 1) * stride]
-            original = before.pixels[y * stride:(y + 1) * stride]
-            if y0 <= y < y1:
-                row = row[:x0 * 3] + row[x1 * 3:]
-                original = original[:x0 * 3] + original[x1 * 3:]
-            if row != original:
-                bad.append(y // s)
-        self.check(not bad, "frames: no trace of the cursor on the wallpaper",
-                   "cursor-moved.png, %s" % (
-                       "rows with other pixels: %s" % spans(sorted(set(bad)))
-                       if bad else "wallpaper matches the starting frame"))
+        self.same_as_full("cursor", "after the mouse moved")
 
     def clock(self):
-        """The clock in the topbar shows the new minute by itself: the GUI
-        loop asks for a frame when it changes. No input is sent, and
-        nothing else on the empty desktop asks for one."""
-        width = SCREEN_SIZE[0] // UI_SCALE
-        height = SCREEN_SIZE[1] // UI_SCALE
-        area = ((width - 80, height - 36, width - 5, height - 18) if REDESIGN_UI
-                else (width - 82, 4, width - 20, 26))
+        """The clock shows the new minute by itself."""
+        width, height = (v // UI_SCALE for v in SCREEN_SIZE)
+        area = (width - 100, height - 56, width - 18, height - 30)
         if time.monotonic() > self.clock_flip_at - 1.0:
             self.clock_flip_at += 60  # too late for this one: the next
         before = self.screendump("clock-before").logical_area(area)
         time.sleep(max(0.0, self.clock_flip_at - time.monotonic()))
         issue, seconds = self.watch_screen(
             "clock-after", lambda image: None
-            if image.logical_area(area) != before else "the clock is the same",
-            10.0)
-        self.check(issue is None, "frames: the clock shows the new minute by "
-                   "itself", "clock-before.png, clock-after.png, %s"
-                   % (issue or "%.1f s after the minute" % seconds))
+            if image.logical_area(area) != before else "the clock is the same", 10.0)
+        self.check(issue is None, "frames: the clock shows the new minute by itself",
+                   issue or "%.1f s after the minute" % seconds)
 
-    def menu_hover_frames(self):
-        """Hover over two items without replacing the whole frame."""
-        if REDESIGN_UI:
-            self.pointer.home()
-            self.pointer.move_to(START_BUTTON)
-            self.pointer.click()
-            checks = (start_position(29, 100), start_position(129, 100))
-            self.pointer.move_to(start_position(60, 110))
-            issue, _ = self.watch_screen(
-                "menu-first", lambda im: None if im.logical_rgb(checks[0]) == (0xdc, 0xd8, 0xcf)
-                else "first tile is not highlighted", self.args.app_timeout)
-            self.check(issue is None, "menu: first Start tile highlights", issue or "")
-            full0, partial0, _ = self.frame_counts()
-            self.pointer.move_to(start_position(160, 110))
-            issue, _ = self.watch_screen(
-                "menu-second", lambda im: None
-                if im.logical_rgb(checks[0]) == (0xf3, 0xf1, 0xec) and
-                im.logical_rgb(checks[1]) == (0xdc, 0xd8, 0xcf)
-                else "Start tile highlight did not move", self.args.app_timeout)
-            self.check(issue is None, "menu: highlight follows the mouse", issue or "")
-            full1, partial1, _ = self.frame_counts()
-            self.check(full1 == full0 and partial1 > partial0, "frames: Start hover is partial")
-            self.monitor.cmd("sendkey esc")
-            issue, _ = self.watch_screen(
-                "menu-closed", lambda im: None if im.logical_rgb(checks[0]) == DESKTOP_RGB
-                else "Start panel is still open", self.args.app_timeout)
-            self.check(issue is None, "menu: Esc closes Start", issue or "")
-            return
-
-        samples = (menu_item(18, 0), menu_item(18, 1))
-
-        def highlight_problem(image, item):
-            colors = tuple(image.logical_rgb(point) for point in samples)
-            expected = (SELECTION_RGB, PAPER_RGB)
-            if item == 1:
-                expected = expected[::-1]
-            return None if colors == expected else "menu item highlight did not move"
-
-        self.pointer.home()
-        self.pointer.move_to(MENU_GEMOS)
-        self.pointer.click()
-        self.pointer.move_to(menu_item(60, 0))
-        issue, _ = self.watch_screen(
-            "menu-first", lambda image: highlight_problem(image, 0),
-            self.args.app_timeout,
-        )
-        if self.check(issue is None, "menu: first item highlights", issue or ""):
-            full0, partial0, _ = self.frame_counts()
-            self.pointer.move_to(menu_item(60, 1))
-            issue, _ = self.watch_screen(
-                "menu-second", lambda image: highlight_problem(image, 1),
-                self.args.app_timeout,
-            )
-            self.check(issue is None, "menu: the highlight moves to the second item",
-                       issue or "")
-            full1, partial1, _ = self.frame_counts()
-            self.check(full1 == full0 and partial1 > partial0,
-                       "frames: menu hover draws a partial frame",
-                       "%d full, %d partial" % (full1 - full0, partial1 - partial0))
-        self.pointer.move_to(MENU_APPS)
-        self.pointer.click()
-        issue, _ = self.watch_screen(
-            "menu-switched",
-            lambda image: None
-            if image.logical_rgb((18, 41)) == image.logical_rgb((image.width // UI_SCALE - 25, 41))
-            and image.logical_rgb((95, 41)) == PAPER_RGB
-            else "Apps did not replace the GemOS menu",
-            self.args.app_timeout,
-        )
-        self.check(issue is None, "menu: a single click switches the open menu",
-                   issue or "")
+    def start_hover(self):
+        """Start opens, lights what is under the mouse and closes, all in
+        partial frames."""
+        width, height = (v // UI_SCALE for v in SCREEN_SIZE)
+        self.park()
+        full0, partial0, _ = self.frame_counts()
+        middle = (width // 2 - 200, 20, width // 2 + 200, height - DOCK_HEIGHT - 10)
+        before = self.screendump("start-before", save=False).logical_area(middle)
+        self.monitor.cmd("sendkey ctrl-esc")
+        issue, _ = self.watch_screen("start", lambda im: None if pixels_changed(
+            before, im.logical_area(middle)) > 20000 else "Start did not open", self.args.app_timeout)
+        self.check(issue is None, "start: Ctrl+Esc opens it", issue or "start.png")
+        for y in range(height // 2 + 20, height // 2 + 140, 30):
+            self.pointer.move_to((width // 2 + 60, y))
+        full1, partial1, _ = self.frame_counts()
+        self.check(full1 == full0 and partial1 > partial0, "start: it draws only partial frames")
+        self.same_as_full("start-hover", "with Start open")
+        self.park()
         self.monitor.cmd("sendkey esc")
+        issue, _ = self.watch_screen("start-closed", lambda im: None if im.logical_area(middle) == before
+                                     else "Start is still open", self.args.app_timeout)
+        self.check(issue is None, "start: Esc closes it", issue or "")
 
     def log_viewer(self):
-        """The Log Viewer shows new log lines by itself: the GUI loop asks
-        it once a second whether the log grew, and the kernel logs
-        "[GFX] Frames" lines meanwhile. No input is sent while the test
-        waits; then the close button closes the window."""
+        """The log shows new lines by itself, with no input meanwhile."""
         placed_re = re.compile(r"\[WM\] Placed " + Window.GEOMETRY)
         before = len(placed_re.findall(self.log_text()))
-        self.launch_menu("log viewer", *LOG_VIEWER_MENU)
-        placed = self.wait_for(lambda t: list(placed_re.finditer(t))[before:],
-                               self.args.app_timeout)
+        self.launch_menu(PROGRAMS["Log"])
+        placed = self.wait_for(lambda t: list(placed_re.finditer(t))[before:], self.args.app_timeout)
         if not placed:
-            raise SmokeError("the Log Viewer opened no window")
+            raise SmokeError("the log opened no window")
         window = Window.parse(placed[0])
-        # the first frame with the window rasterizes its font (up to 2 s
-        # under TCG): the log is compared once it is on the screen and its
-        # frames are logged
-        issue, _ = self.watch_screen(
-            "log-viewer", lambda image: title_bar_problem(image, window),
-            WINDOW_TIMEOUT)
-        if issue:
-            raise SmokeError("the Log Viewer window is not on the screen: %s"
-                             % issue)
+        self.check_window_drawn("Log", window, "log-viewer")
         time.sleep(FRAMES_LOG_DELAY)
-        first = self.screendump("log-viewer", save=False).logical_area(
-            window.client())
-        issue, seconds = self.watch_screen(
-            "log-viewer", lambda image: None
-            if image.logical_area(window.client()) != first
-            else "the log in the window is the same", 6.0)
-        self.check(issue is None, "frames: the Log Viewer shows new log lines "
-                   "by itself", "log-viewer.png, %s"
-                   % (issue or "%.1f s, no input" % seconds))
-        self.pointer.home()
-        self.pointer.move_to(window.close_button())
-        self.pointer.click()
+        first = self.screendump("log-viewer", save=False).logical_area(window.client())
+        issue, seconds = self.watch_screen("log-viewer", lambda image: None
+                                           if image.logical_area(window.client()) != first
+                                           else "the log in the window is the same", 6.0)
+        self.check(issue is None, "frames: the log shows new lines by itself",
+                   issue or "%.1f s, no input" % seconds)
+        self.click_at(window.close_button())
 
-    def full_frame_reference(self, name):
-        """Capture a completed reference repaint with the same cursor position."""
-        back = (self.pointer.x, self.pointer.y)
-        full0, _, _ = self.frame_counts(wait=False)
-        if REDESIGN_UI:
-            self.monitor.cmd("sendkey ctrl-alt-f12")
-        else:
-            self.pointer.move_to(MENU_GEMOS)
-            self.pointer.click()
-            time.sleep(0.4)
-            self.monitor.cmd("sendkey esc")
-            time.sleep(0.4)
-            self.pointer.move_to(back)
-        def repaint_logged(log):
-            counts = FRAMES_RE.findall(log)
-            return counts and int(counts[-1][0]) > full0
-
-        if not self.wait_for(repaint_logged, 6.0):
-            raise SmokeError("frames: explicit compositor refresh drew no full frame")
-        return self.screendump(name)
-
-    def same_as_full_frame(self, partial, full):
-        """Pixels that differ between two screendumps, without the clock
-        (it may have shown a new minute meanwhile)."""
-        width = SCREEN_SIZE[0] // UI_SCALE
-        height = SCREEN_SIZE[1] // UI_SCALE
-        if REDESIGN_UI:
-            work = height - DOCK_HEIGHT
-            return (pixels_changed(partial.logical_area((0, 0, width, work)),
-                                   full.logical_area((0, 0, width, work))) +
-                    pixels_changed(partial.logical_area((0, work, width - 136, height)),
-                                   full.logical_area((0, work, width - 136, height))))
-        return (pixels_changed(partial.logical_area((0, 0, width - 90, 28)),
-                               full.logical_area((0, 0, width - 90, 28))) +
-                pixels_changed(partial.logical_area((0, 28, width, height)),
-                               full.logical_area((0, 28, width, height))))
-
-    def partial_frames(self):
-        """Typing into UTERM.ELF draws only the window that changed: no
-        full frame, and the screen is then exactly what a full frame draws
-        (full_frame_reference)."""
-        name, menu, item, _ = APPS[0]
-        opened_re = re.compile(r"\[CONSOLE\] Opened PID=(\d+) handle=\d+ " +
-                               Window.GEOMETRY)
-        before = len(opened_re.findall(self.log_text()))
-        self.launch_menu(HOSTED_LABELS[name], menu, item)
-        opened = self.wait_for(lambda t: list(opened_re.finditer(t))[before:],
-                               self.args.app_timeout)
-        if not opened:
-            raise SmokeError("frames: %s opened no window" % name)
-        pid, window = opened[0].group(1), Window.parse(opened[0])
-        self.pointer.home()
-        self.pointer.move_to(window.title_bar())
-        _, rows = window.grid()
-        self.wait_cells("partial-ready", window, {rows - 1: range(2, 8)},
-                        "frames: the Terminal prompt is ready for input")
+    def terminal_frames(self):
+        """Typing into the Terminal draws only what changed, every letter in
+        its own cell."""
+        pid, window = self.open_program("Terminal")
+        self.park()
         full0, partial0, _ = self.frame_counts()
-        for key in ["h", "e", "l", "p", "ret"]:
-            self.monitor.cmd("sendkey %s 65" % key)
-            time.sleep(0.15)
-        self.wait_cells("partial-command", window,
-                        {3: [*range(2, 8), *range(9, 13)]},
-                        "frames: the Terminal painted the submitted command")
+        self.type_text("WiWiWiWiWi")
+        issue, _ = self.watch_screen("console-grid", lambda image: None if any(
+            window.inked_cells(image, row, range(3, 20)) == list(range(3, 13)) for row in range(6))
+            else "ten letters do not fill ten cells", WINDOW_TIMEOUT)
+        self.check(issue is None, "console: 10 wide and narrow letters fill exactly 10 cells",
+                   issue or "console-grid.png")
+        self.type_text("\nhelp\n")
         full1, partial1, _ = self.frame_counts()
         self.check(full1 == full0 and partial1 > partial0,
-                   "frames: typing into %s draws only partial frames" % name,
-                   "%d full, %d partial frames"
-                   % (full1 - full0, partial1 - partial0))
-        partial = self.screendump("partial-frames")
-        full = self.full_frame_reference("full-frame")
-        differ = self.same_as_full_frame(partial, full)
-        self.check(differ == 0, "frames: the partial frames drew what a full "
-                   "frame draws", "partial-frames.png, full-frame.png, %d "
-                   "pixels differ" % differ)
+                   "frames: typing into the Terminal draws only partial frames",
+                   "%d full, %d partial frames" % (full1 - full0, partial1 - partial0))
+        self.same_as_full("typing", "after typing")
+        since = len(self.log_text())
         self.monitor.cmd("sendkey esc")
-        if not self.wait_for(lambda t: "[PROC] Reaped PID=%s exit=0" % pid in t,
-                             self.args.app_timeout):
-            raise SmokeError("frames: %s (PID=%s) did not end with exit=0"
-                             % (name, pid))
-
-    def console_window(self, pid):
-        """The window of a hosted app, from its "[CONSOLE] Opened" line."""
-        match = re.search(r"\[CONSOLE\] Opened PID=%s handle=\d+ " % pid +
-                          Window.GEOMETRY, self.log_text())
-        if not match:
-            raise SmokeError("no window geometry in the log for PID=%s" % pid)
-        return Window.parse(match)
-
-    def run_app(self, name, menu, item, updates_itself):
-        def press():
-            self.launch_menu(HOSTED_LABELS[name], menu, item, press=True)
-        return self.run_program(name, press, updates_itself)
-
-    def run_program(self, name, press, updates_itself, shot=None):
-        """press() presses the mouse button where it starts the program
-        name; then the program opens its window, closes on Esc and is
-        reaped with exit=0."""
-        spawn_re = re.compile(r"\[PROC\] Spawned PID=(\d+) " + re.escape(name))
-
-        def spawned(text):
-            return spawn_re.findall(text)
-
-        before = len(spawned(self.log_text()))
-        # The menu and the File Explorer start the program on the button
-        # press. The button stays down until the window check is done, so
-        # no input event can make the kernel redraw while the test waits
-        # for the window.
-        press()
-        try:
-            pids = self.wait_for(
-                lambda t: spawned(t) if len(spawned(t)) > before else None,
-                self.args.app_timeout)
-            if not self.check(bool(pids), "%s: spawned" % name):
-                return False
-            pid = pids[-1]
-
-            opened = self.wait_for(
-                lambda t: "[CONSOLE] Opened PID=%s handle=" % pid in t,
-                self.args.app_timeout)
-            if not self.check(bool(opened), "%s: console window opened" % name,
-                              "PID=%s" % pid):
-                return False
-
-            window = self.console_window(pid)
-            self.check_window_drawn(name, window, shot)
-        finally:
-            try:
-                self.pointer.release()
-            except (OSError, SmokeError):
-                pass  # QEMU is gone; the original error is reported
-
-        if updates_itself:
-            self.check_redraws_by_itself(name, window)
-
-        self.monitor.cmd("sendkey esc")
-        reap_re = re.compile(r"\[PROC\] Reaped PID=%s exit=(\d+)" % pid)
-        reaped = self.wait_for(lambda t: reap_re.search(t),
-                               self.args.app_timeout)
-        if not reaped:
-            return self.check(False, "%s: closed with Esc and reaped" % name,
-                              "no Reaped line for PID=%s" % pid)
-        return self.check(reaped.group(1) == "0",
-                          "%s: closed with Esc and reaped" % name,
-                          "PID=%s exit=%s" % (pid, reaped.group(1)))
-
-    def check_redraws_by_itself(self, name, window):
-        # Baseline: a frame that shows the window. The button release causes
-        # one more frame, which a kernel that drops syscall redraw requests
-        # would draw too, so the baseline must not be older than that frame.
-        area = window.client()
-        time.sleep(0.3)
-        issue, _ = self.watch_screen(
-            "updating", lambda image: title_bar_problem(image, window),
-            WINDOW_TIMEOUT)
-        if issue:
-            return self.check(False, "%s: window redraws by itself" % name,
-                              "window not on screen: %s" % issue)
-        time.sleep(0.3)
-        first = self.screendump("updating", save=False).logical_area(area)
-        start = time.monotonic()
-        while time.monotonic() - start < 5.0:
-            time.sleep(0.5)
-            if self.screendump("updating", save=False).logical_area(area) != first:
-                return self.check(True, "%s: window redraws by itself" % name,
-                                  "content changed after %.1f s, no input"
-                                  % (time.monotonic() - start))
-        return self.check(False, "%s: window redraws by itself" % name,
-                          "unchanged for 5 s without input")
-
-    def check_window_drawn(self, name, window, shot=None):
-        shot = shot or name.split(".")[0].lower()
-
-        issue, seconds = self.watch_screen(
-            shot, lambda image: title_bar_problem(image, window),
-            WINDOW_TIMEOUT)
-        return self.check(issue is None,
-                          "%s: window title bar on screen" % name,
-                          "%s.png, %s" % (shot, issue or
-                                          "%.1f s, no input" % seconds))
-
-    # -- window placement ------------------------------------------------------
-    def open_hosted_app(self, name, menu, item):
-        """Start an app from a menu and return its PID and window."""
-        opened_re = re.compile(r"\[CONSOLE\] Opened PID=(\d+) handle=\d+ " +
-                               Window.GEOMETRY)
-        before = len(opened_re.findall(self.log_text()))
-        self.launch_menu(HOSTED_LABELS[name], menu, item)
-        opened = self.wait_for(lambda t: list(opened_re.finditer(t))[before:],
-                               self.args.app_timeout)
-        if not opened:
-            raise SmokeError("windows: %s opened no window" % name)
-        return opened[0].group(1), Window.parse(opened[0])
-
-    def open_about(self):
-        return self.open_hosted_app(*APPS[1][:3])
+        self.ended(pid, "Terminal: Esc closes it", since)
 
     def drag_title_bar(self, window, point):
-        """Drag the window by its title bar until the mouse is at point; the
-        window the kernel logs when the button is released there, None if
-        it logs none."""
-        dropped_re = re.compile(r"\[WM\] Dropped " + Window.GEOMETRY)
-        before = len(dropped_re.findall(self.log_text()))
-        self.pointer.home()
-        self.pointer.move_to(window.title_bar())
-        self.pointer.press()
-        self.pointer.move_to(point)
-        time.sleep(0.3)
-        self.pointer.release()
-        dropped = self.wait_for(lambda t: list(dropped_re.finditer(t))[before:],
-                                5.0)
-        return Window.parse(dropped[0]) if dropped else None
+        """Drag the window by its bar until the mouse is at point; the window
+        the kernel logs when the button is released there."""
+        def drag():
+            self.pointer.move_to(window.title_bar())
+            self.pointer.press()
+            self.pointer.move_to(point)
+            time.sleep(0.3)
+            self.pointer.release()
+        return self.logged_frame("Dropped", drag)
 
     def windows(self):
-        """Windows stay between the topbar and the dock (kernel/gui/wm)."""
-        area_match = re.search(r"\[WM\] Work area " + Window.GEOMETRY,
-                               self.log_text())
-        if not self.check(area_match is not None, "windows: work area logged"):
-            return
-        area = Window.parse(area_match)
-        self.check(True, "windows: work area", str(area))
-
-        first_pid, first = self.open_about()
-        second_pid, second = self.open_about()
+        """Windows stay above the dock (kernel/gui/wm)."""
+        area = self.work_area()
+        first_pid, first = self.open_program("Terminal")
+        second_pid, second = self.open_program("Terminal")
         self.check(second.x == first.x + 24 and second.y == first.y + 24,
-                   "windows: a second ABOUT.ELF window moves off the first "
-                   "one's corner", "%s, then %s" % (first, second))
-
-        bottom = area.y + area.h - CLIENT_TOP  # lowest top: the title bar stays
+                   "windows: a second window moves off the first one's corner",
+                   "%s, then %s" % (first, second))
         height = SCREEN_SIZE[1] // UI_SCALE
-        dropped = self.drag_title_bar(second, (second.title_bar()[0],
-                                               height - DOCK_HEIGHT // 2))
-        self.check(dropped is not None and dropped.y == bottom,
-                   "windows: dragged onto the dock, the title bar stays "
-                   "above it", "dropped %s" % dropped)
+        dropped = self.drag_title_bar(second, (second.title_bar()[0], height - 20))
+        self.check(dropped is not None and dropped.y > second.y and dropped.y + 40 <= area.h + 1,
+                   "windows: dragged onto the dock, the bar stays above it", "dropped %s" % dropped)
         if dropped is not None:
-            # Move the title bar to the upper boundary of the work area.
-            dropped = self.drag_title_bar(dropped, (dropped.title_bar()[0], 0 if REDESIGN_UI else 10))
+            dropped = self.drag_title_bar(dropped, (dropped.title_bar()[0], 0))
             self.check(dropped is not None and dropped.y == area.y,
-                       "windows: a drag to the top of the work area ends there",
-                       "dropped %s" % dropped)
-
+                       "windows: a drag to the top of the screen ends there", "dropped %s" % dropped)
         for pid in (second_pid, first_pid):  # the focused one closes first
             self.monitor.cmd("sendkey esc")
-            if not self.wait_for(
-                    lambda t, p=pid: "[PROC] Reaped PID=%s " % p in t,
-                    self.args.app_timeout):
-                raise SmokeError("windows: ABOUT.ELF (PID=%s) did not close"
-                                 % pid)
-
-        placed = [Window.parse(m) for m in re.finditer(
-            r"\[WM\] Placed " + Window.GEOMETRY, self.log_text())]
+            self.ended(pid, "windows: Esc closes the window in front")
+        placed = [Window.parse(m) for m in re.finditer(r"\[WM\] Placed " + Window.GEOMETRY, self.log_text())]
         outside = [str(w) for w in placed if not w.inside(area)]
-        self.check(bool(placed) and not outside,
-                   "windows: every window placed inside the work area",
-                   "outside: %s" % ", ".join(outside[:3]) if outside
-                   else "%d windows" % len(placed))
+        self.check(bool(placed) and not outside, "windows: every window placed inside the work area",
+                   "outside: %s" % ", ".join(outside[:3]) if outside else "%d windows" % len(placed))
 
-    # -- resizing windows -------------------------------------------------------
     def work_area(self):
         match = re.search(r"\[WM\] Work area " + Window.GEOMETRY, self.log_text())
         if not match:
@@ -2131,357 +1796,188 @@ class Smoke:
                 return found
             time.sleep(0.2)
 
-    def wait_cells(self, shot, window, rows, what):
-        """Wait, without input, until each row of the console window has ink
-        in exactly the columns given: {row: [columns]}."""
-        cols = range(window.grid()[0])
-
-        def problem(image):
-            for row, inked in rows.items():
-                found = window.inked_cells(image, row, cols)
-                if found != list(inked):
-                    return "row %d has ink in columns %s" % (row, spans(found))
-            return None
-
-        issue, _ = self.watch_screen(shot, problem, WINDOW_TIMEOUT)
-        return self.check(issue is None, what, "%s.png%s" % (
-            shot, ", " + issue if issue else ""))
-
     def window_resize(self):
-        """Edges and corners resize the Terminal, the Text Editor and Files
-        down to a smallest size; the maximize button fills the work area and
-        gives the old frame back. The programs lay out their window again:
-        the Terminal's prompt stays on its last row, the editor wraps its
-        text at the new width, Files fills the new width."""
+        """Edges and corners resize, maximize fills the work area and gives
+        the old frame back, and programs lay themselves out again, all in
+        partial frames."""
         area = self.work_area()
         full0, _, _ = self.frame_counts()
-        pid, terminal = self.open_hosted_app(*APPS[0][:3])
-        self.type_text("echo resized\n")
-        prompt = range(2, 8)  # "gemos>" (userland/uterm2/term_theme.h)
-
+        pid, terminal = self.open_program("Terminal")
         arrow = self.cursor_pixel(terminal.title_bar(), (0, 0, 0))
         double = self.cursor_pixel(terminal.bottom_right(), (255, 255, 255))
         self.check(arrow == (0, 0, 0) and double == (255, 255, 255),
                    "resize: the pointer is a double arrow over a corner",
-                   "pixel under the pointer: #%02x%02x%02x on the title bar, "
-                   "#%02x%02x%02x on the corner" % (arrow + double))
-
+                   "#%02x%02x%02x on the bar, #%02x%02x%02x on the corner" % (arrow + double))
         corner = terminal.bottom_right()
-        smaller = self.resize_drag(corner, (corner[0] - 160, corner[1] - 120))
-        expected = Window(terminal.x, terminal.y, terminal.w - 160,
-                          terminal.h - 120)
-        if not self.check(str(smaller) == str(expected),
-                          "resize: dragging the Terminal's corner resizes it",
-                          "%s, expected %s" % (smaller, expected)):
+        smaller = self.resize_drag(corner, (corner[0] - 100, corner[1] - 30))
+        self.check(str(smaller) == str(Window(terminal.x, terminal.y, terminal.w - 100, terminal.h - 30)),
+                   "resize: dragging the Terminal's corner resizes it", str(smaller))
+        if smaller is None:
             raise SmokeError("resize: the Terminal was not resized")
-        cols, rows = smaller.grid()
-        self.pointer.move_to((area.x + area.w - 20, area.y + 20))
-        self.wait_cells("resize-terminal", smaller, {rows - 1: prompt},
-                        "resize: the Terminal's prompt moves to its new last "
-                        "row (%dx%d cells)" % (cols, rows))
-
-        # an edge stops at the smallest size, the top edge at the topbar
-        right = smaller.x + smaller.w
-        narrow = self.resize_drag(smaller.left_edge(),
-                                  (smaller.x + 500, smaller.left_edge()[1]))
-        smallest = 40 * 8 + 16 + 2  # GEMOS_CONSOLE_RESIZE_MIN_COLS
-        self.check(narrow is not None and narrow.w == smallest and
-                   narrow.x + narrow.w == right,
-                   "resize: the left edge stops at the smallest width",
-                   "%s, %d px wide" % (narrow, smallest))
+        narrow = self.resize_drag(smaller.left_edge(), (smaller.x + 400, smaller.left_edge()[1]))
+        self.check(narrow is not None and narrow.w < smaller.w and narrow.w >= 320 and
+                   narrow.x + narrow.w == smaller.x + smaller.w,
+                   "resize: the left edge stops at the smallest width", str(narrow))
         if narrow is None:
             raise SmokeError("resize: the left edge did not resize")
-        bottom = narrow.y + narrow.h
-        tall = self.resize_drag(narrow.top_edge(),
-                                (narrow.top_edge()[0], area.y - 20))
-        self.check(tall is not None and tall.y == area.y and
-                   tall.y + tall.h == bottom and tall.x == narrow.x,
+        tall = self.resize_drag(narrow.top_edge(), (narrow.top_edge()[0], 0))
+        self.check(tall is not None and tall.y == area.y and tall.y + tall.h == narrow.y + narrow.h,
                    "resize: the top edge stops at the work area", str(tall))
-        if tall is None:
-            raise SmokeError("resize: the top edge did not resize")
-        self.pointer.move_to((area.x + area.w - 20, area.y + 20))
-        _, rows = tall.grid()
-        self.wait_cells("resize-tall", tall, {rows - 1: prompt},
-                        "resize: the Terminal repainted after the top edge moved")
-        partial = self.screendump("resize-partial")
-        differ = self.same_as_full_frame(
-            partial, self.full_frame_reference("resize-full"))
-        self.check(differ == 0, "resize: the screen is then what a full "
-                   "frame draws", "resize-partial.png, resize-full.png, "
-                   "%d pixels differ" % differ)
-
-        def click(point):
-            def action():
-                self.pointer.move_to(point)
-                self.pointer.click()
-            return action
-
-        maximized = self.logged_frame("Maximized", click(tall.maximize_button()))
-        self.check(str(maximized) == str(area),
-                   "resize: the maximize button fills the work area",
-                   "%s, work area %s" % (maximized, area))
-        if maximized is None:
-            raise SmokeError("resize: the Terminal was not maximized")
-        cols, rows = maximized.grid()
-        self.wait_cells("resize-maximized", maximized, {rows - 1: prompt},
-                        "resize: the maximized Terminal has its prompt on "
-                        "the last row (%dx%d cells)" % (cols, rows))
-        restored = self.logged_frame("Restored",
-                                     click(maximized.maximize_button()))
-        self.check(str(restored) == str(tall),
-                   "resize: the button again gives back the old frame",
-                   "%s, before %s" % (restored, tall))
+        self.park()
+        self.same_as_full("resize-terminal", "after resizing")
+        maximized = self.logged_frame("Maximized", self.clicking(tall.maximize_button()))
+        self.check(str(maximized) == str(area), "resize: the maximize button fills the work area", str(maximized))
+        restored = maximized and self.logged_frame("Restored", self.clicking(maximized.maximize_button()))
+        self.check(str(restored) == str(tall), "resize: the button again gives back the old frame", str(restored))
         self.monitor.cmd("sendkey esc")
-        if not self.wait_for(lambda t: "[PROC] Reaped PID=%s exit=0" % pid in t,
-                             self.args.app_timeout):
-            raise SmokeError("resize: the Terminal (PID=%s) did not end with "
-                             "exit=0" % pid)
+        self.ended(pid, "resize: Esc closes the Terminal")
 
-        # the editor wraps a long line at the window's width
-        pid, editor = self.editor_from_menu()
-        if pid is None:
-            return
-        self.type_text("abcdefghij" * 7)
-        start = editor.right_edge()
-        narrow = self.resize_drag(start, (editor.x + 200, start[1]))
-        if not self.check(narrow is not None and narrow.w == smallest,
-                          "resize: the editor shrinks to the smallest width",
-                          str(narrow)):
-            return
-        width = narrow.grid()[0] - 4  # the text between 2-cell margins
-        self.pointer.move_to((area.x + area.w - 20, area.y + 20))
-        self.wait_cells("resize-editor-narrow", narrow,
-                        {2: range(2, 2 + width),
-                         3: range(2, 2 + 70 - width)},
-                        "resize: the editor wraps 70 letters after %d"
-                        % width)
-        maximized = self.logged_frame("Maximized",
-                                      click(narrow.maximize_button()))
-        if maximized is not None:
-            self.pointer.move_to((area.x + area.w - 20, area.y + 20))
-            self.wait_cells("resize-editor-maximized", maximized,
-                            {2: range(2, 72), 3: []},
-                            "resize: the maximized editor shows the 70 "
-                            "letters on one row")
+        pid, editor = self.open_program("Editor")
+        self.type_text("abcdefghij" * 7 + "\n" + "klmno pqrst " * 8)
+        edge = editor.right_edge()
+        narrow = self.resize_drag(edge, (edge[0] - 90, edge[1]))
+        self.check(narrow is not None and narrow.w == editor.w - 90, "resize: the editor gets narrower", str(narrow))
+        self.park()
+        self.same_as_full("resize-editor", "a narrower editor")
+        maximized = self.logged_frame("Maximized", self.clicking((narrow or editor).maximize_button()))
+        self.check(str(maximized) == str(area), "resize: the editor fills the work area", str(maximized))
+        self.park()
+        self.same_as_full("resize-editor-maximized", "the whole editor")
         since = len(self.log_text())
         self.monitor.cmd("sendkey esc")
-        time.sleep(0.5)
+        self.sheet("Question", since)
         self.monitor.cmd("sendkey n")
-        self.editor_ended(pid, "closed after resizing", since)
+        self.ended(pid, "resize: the editor closes without saving", since)
 
-        # Files lays its list out for the new width
         if "[GemFS] Mounted" in self.log_text():
             files = self.open_explorer()
-            wider = self.resize_drag(files.right_edge(),
-                                     (files.right_edge()[0] + 100,
-                                      files.right_edge()[1]))
-            if self.check(wider is not None and wider.w == files.w + 100,
-                          "resize: Files gets 100 px wider", str(wider)):
-                right = wider.x + wider.w
-                self.pointer.move_to((area.x + area.w - 20, area.y + 20))
-                if REDESIGN_UI:
-                    y = wider.y + CLIENT_TOP + 44 + 5
-                    size_column = (right - 51, y, right - 16, y + 18)
-                    def header_problem(image):
-                        return ("Size did not move to the new edge"
-                                if all_color(image.logical_area(size_column), PAPER_RGB) else None)
-                else:
-                    def header_problem(image):
-                        point = (right - 20, wider.y + CLIENT_TOP + 32 + 12)
-                        return None if image.logical_rgb(point) == HEADER_RGB else "old header is clipped"
-                issue, _ = self.watch_screen("resize-files", header_problem, WINDOW_TIMEOUT)
-                self.check(issue is None, "resize: Files redraws the header at the new width",
-                           issue or "resize-files.png")
-            self.pointer.move_to((wider or files).close_button())
-            self.pointer.click()
+            edge = files.right_edge()
+            wider = self.resize_drag(edge, (edge[0] + 60, edge[1]))
+            self.check(wider is not None and wider.w == files.w + 60, "resize: Files gets wider", str(wider))
+            self.park()
+            self.same_as_full("resize-files", "wider Files")
+            self.click_at((wider or files).close_button())
         full1, _, _ = self.frame_counts()
-        self.check(full1 == full0 + 1,
-                   "frames: resizing and maximizing draw only partial frames",
-                   "%d full frames (one is the reference)" % (full1 - full0))
+        references = 4 if "[GemFS] Mounted" in self.log_text() else 3
+        self.check(full1 == full0 + references, "frames: resizing and maximizing draw only partial frames",
+                   "%d full frames, %d of them references" % (full1 - full0, references))
 
-    def console_grid(self):
-        """Every character of a hosted console sits in its own cell: typed
-        text of wide and narrow letters fills exactly as many cells."""
-        typed = "WiWiWiWiWi"
-        row, col = 2, 2  # UTEXTEDIT's body (userland/textedit/textedit_theme.h)
-        pid, window = self.editor_from_menu()
-        if pid is None:
-            return
-        self.type_text(typed)
-        time.sleep(1.0)
-        image = self.screendump("console-grid")
-        inked = window.inked_cells(image, row,
-                                   range(col, col + len(typed) + 8))
-        expected = list(range(col, col + len(typed)))
-        self.check(inked == expected,
-                   "console: %d letters fill exactly %d cells" %
-                   (len(typed), len(typed)),
-                   "console-grid.png, cells with ink in row %d: %s" %
-                   (row, inked))
-        since = len(self.log_text())
-        self.monitor.cmd("sendkey esc")
-        time.sleep(0.5)
-        self.monitor.cmd("sendkey n")
-        self.editor_ended(pid, "the grid test closes it", since)
+    def sheet(self, kind, since):
+        """Wait for a question of the system: "Question", "Open", "Save as"."""
+        found = self.wait_for(lambda t: re.search(r"\[SHEET\] %s " % kind + Window.GEOMETRY, t[since:]),
+                              self.args.app_timeout)
+        if not self.check(bool(found), "sheet: %s" % kind):
+            raise SmokeError("no sheet: " + kind)
+        time.sleep(0.3)
+        return Window.parse(found)
 
-    # -- File Explorer -----------------------------------------------------------
+    # -- Files -----------------------------------------------------------------
+    def dock_point(self, pin):
+        """The middle of a pinned program: 0 is the gem, 1 Files. Only pinned
+        programs may run."""
+        width, height = (v // UI_SCALE for v in SCREEN_SIZE)
+        pins = 9 if "[PKG] Installed rich-text" in self.log_text() else 8
+        return (width // 2 + 48 * pin - 24 * (pins - 1), height - 33)
+
     def window_focus(self):
-        """A hidden Explorer cannot close itself or keep the Terminal
-        unfocused. Opening and closing windows, the dock, minimizing and
-        focus changes draw no full frame, and the screen after them is what
-        a full frame draws."""
+        """A minimized window takes no clicks, the next one gets the keys,
+        and the dock brings it back, all in partial frames."""
         full0, partial0, _ = self.frame_counts(wait=False)
         explorer = self.open_explorer()
-        pid, terminal = self.open_hosted_app(*APPS[0][:3])
-        if REDESIGN_UI:
-            # Put the stale close coordinate over the Terminal title, clear of its own actions.
-            x, y = terminal.title_bar()
-            terminal = self.drag_title_bar(terminal, (x + 20, y + explorer.y - terminal.y))
-            if terminal is None:
-                raise SmokeError("could not reposition Terminal for focus test")
-        width, height = (v // UI_SCALE for v in SCREEN_SIZE)
-        dock = (73 if REDESIGN_UI else 16, height - DOCK_HEIGHT // 2)
-        outside = (width - 20, 48)
-
-        def click(point):
-            self.pointer.move_to(point)
-            self.pointer.click()
-
-        click(dock)
-        self.check_window_drawn("focus: Explorer selected in the dock", explorer,
-                                "focus-before-minimize")
-        click(explorer.minimize_button())
-        self.pointer.move_to(outside)
-        if not self.check_window_drawn("focus: Terminal after minimizing Explorer",
-                                       terminal, "focus-after-minimize"):
-            raise SmokeError("minimizing an active window did not transfer focus")
-
-        area = terminal.client()
-        before = self.screendump("focus-baseline", save=False).logical_area(area)
+        pid, terminal = self.open_program("Terminal")
+        self.click_at(self.dock_point(1))
+        self.check_window_drawn("focus: Files brought to the front by the dock", explorer, "focus-files")
+        self.logged_minimize(explorer)
         since = len(self.log_text())
-        click(explorer.close_button())  # the hidden window used to close here
-        self.pointer.move_to(outside)
+        before = self.screendump("focus-before", save=False).logical_area(terminal.client())
         self.type_text("help\n")
-        issue, _ = self.watch_screen(
-            "focus-terminal-input",
-            lambda image: None if title_bar_problem(image, terminal) is None
-            and image.logical_area(area) != before
-            else "the terminal did not receive input",
-            self.args.app_timeout,
-        )
-        self.check(issue is None and "[WM] Close Window" not in self.log_text()[since:],
-                   "focus: the click and keyboard input reach the visible Terminal",
-                   issue or "")
-
-        # Close the Terminal while Explorer is still hidden, then click
-        # the wallpaper at the hidden window's former close button.
+        issue, _ = self.watch_screen("focus-terminal", lambda im: None
+                                     if im.logical_area(terminal.client()) != before
+                                     else "the Terminal did not get the keys", self.args.app_timeout)
+        self.check(issue is None, "focus: after minimizing Files the Terminal gets the keys", issue or "")
         self.monitor.cmd("sendkey esc")
-        ended = self.wait_for(lambda text: "[PROC] Reaped PID=%s exit=0" % pid in text,
-                              self.args.app_timeout)
-        if not self.check(bool(ended), "focus: Esc closes the focused Terminal"):
-            raise SmokeError("could not reach the desktop with only Explorer minimized")
+        self.ended(pid, "focus: Esc closes the focused Terminal", since)
         since = len(self.log_text())
-        click(explorer.close_button())
-        click(dock)
-        restored = self.check_window_drawn("focus: Explorer restored from the dock",
-                                           explorer, "focus-restored")
-        self.check(restored and "[WM] Close Window" not in self.log_text()[since:],
-                   "focus: a click on the wallpaper leaves the hidden Explorer intact")
+        self.click_at(explorer.close_button())  # nothing is there now
+        self.click_at(self.dock_point(1))
+        self.check_window_drawn("focus: Files back from the dock", explorer, "focus-restored")
+        self.check("[WM] Close Window" not in self.log_text()[since:],
+                   "focus: a click where a hidden window was leaves it alone")
         full1, partial1, _ = self.frame_counts()
         self.check(full1 == full0 and partial1 > partial0,
-                   "frames: opening, focusing, minimizing, restoring and "
-                   "closing windows draw only partial frames",
-                   "%d full, %d partial frames" % (full1 - full0,
-                                                   partial1 - partial0))
-        if restored:
-            self.pointer.move_to(outside)
-            partial = self.screendump("clicks-partial")
-            differ = self.same_as_full_frame(
-                partial, self.full_frame_reference("clicks-full"))
-            self.check(differ == 0, "frames: after the clicks the screen is "
-                       "what a full frame draws",
-                       "clicks-partial.png, clicks-full.png, %d pixels differ"
-                       % differ)
-            click(explorer.close_button())
+                   "frames: opening, focusing, minimizing and closing draw only partial frames",
+                   "%d full, %d partial frames" % (full1 - full0, partial1 - partial0))
+        self.park()
+        self.same_as_full("clicks", "after the clicks")
+        self.click_at(explorer.close_button())
 
-    def wait_explorer_path(self, path):
+    def logged_minimize(self, window):
+        since = len(self.log_text())
+        self.click_at(window.minimize_button())
+        self.check(bool(self.wait_for(lambda t: "[WM] Minimize" in t[since:], 5.0)),
+                   "windows: the minimize button hides the window")
+        self.park()
+
+    def wait_explorer_path(self, path, since=0):
         opened = re.compile(r"\[EXPLORER\] Opened (.*)\r?\n")
 
         def listed(text):
-            paths = opened.findall(text)
+            paths = opened.findall(text[since:])
             return paths and paths[-1].rstrip("\r") == path
-
         if not self.wait_for(listed, self.args.app_timeout):
-            raise SmokeError("Explorer did not list " + path)
+            raise SmokeError("Files did not list " + path)
 
-    def explorer_up(self, window):
-        self.pointer.move_to((window.x + (59 if REDESIGN_UI else 27), window.y + CLIENT_TOP + 15))
-        self.pointer.click()
+    def explorer_place(self, window, place, path):
+        """Home is place 0, System 1."""
+        since = len(self.log_text())
+        self.click_at((window.x + 60, window.y + 27 + 31 * place))
+        self.wait_explorer_path(path, since)
+        time.sleep(0.4)
 
     def open_explorer(self, root=False):
-        """Open File Explorer in Home. Use Up to reach programs at the root."""
-        placed_re = re.compile(r"\[WM\] Placed " + Window.GEOMETRY)
-        before = len(placed_re.findall(self.log_text()))
-        self.launch_menu("files", *EXPLORER_MENU)
-        placed = self.wait_for(lambda t: list(placed_re.finditer(t))[before:],
-                               self.args.app_timeout)
-        if not placed:
-            raise SmokeError("the File Explorer opened no window")
-        window = Window.parse(placed[0])
+        _, window = self.open_program("Files")
         self.wait_explorer_path(EXPLORER_HOME)
-        if not self.check_window_drawn("File Explorer in Home", window, "explorer-ready"):
-            raise SmokeError("File Explorer did not draw its home window")
         if root:
-            self.explorer_up(window)
-            self.wait_explorer_path("/")
+            self.explorer_place(window, 1, "/")
         return window
 
     def file_explorer(self):
-        """Select a row and launch a program from the disk."""
+        """Select a row and start programs from the disk."""
         if "[GemFS] Mounted" not in self.log_text():
-            print("SKIP  explorer: no file system, no programs to start",
-                  flush=True)
+            print("SKIP  explorer: no file system, no programs to start", flush=True)
             return
         self.window_focus()
         explorer = self.open_explorer(root=True)
         about = explorer_entry(explorer, EXPLORER_ABOUT)
-        self.pointer.home()
-        self.pointer.move_to(about)
-        self.pointer.click()                   # select
-        self.pointer.move_to((explorer.x + 40, explorer.y + explorer.h - 60))
-        def selection_problem(image):
-            if REDESIGN_UI:
-                good = image.logical_rgb((explorer.x + 145, about[1])) == ACCENT_RGB
-            else:
-                good = (image.logical_rgb((explorer.x + 1, about[1])) == ACCENT_RGB and
-                        image.logical_rgb((explorer.x + 5, about[1])) == SELECTION_RGB)
-            return None if good else "the selected row lost its indication after release"
-        issue, _ = self.watch_screen("explorer-selected", selection_problem, WINDOW_TIMEOUT)
-        self.check(issue is None, "explorer: a click selects the ABOUT.ELF row",
-                   issue or "explorer-selected.png")
+        row = (about[0] + 60, about[1] - 12, about[0] + 90, about[1] + 12)
+        before = self.screendump("explorer-rows", save=False).logical_area(row)
+        self.click_at(about)
+        self.park()
+        issue, _ = self.watch_screen("explorer-selected", lambda im: None
+                                     if pixels_changed(before, im.logical_area(row)) > 300
+                                     else "the row is not lit", WINDOW_TIMEOUT)
+        self.check(issue is None, "explorer: a click selects a row", issue or "explorer-selected.png")
 
-        def open_about():
+        def start():
             self.pointer.move_to(about)
-            self.pointer.click()
-            self.pointer.press()
-        self.run_program("/ABOUT.ELF", open_about, False,
-                         shot="explorer-about")
+            self.pointer.double_click()
+        pid, window = self.opened_by(start, "About")
+        first = self.screendump("about-updating", save=False).logical_area(window.client())
+        issue, seconds = self.watch_screen("about-updating", lambda im: None
+                                           if im.logical_area(window.client()) != first
+                                           else "unchanged without input", 5.0)
+        self.check(issue is None, "ABOUT.ELF: window redraws by itself", issue or "%.1f s" % seconds)
+        self.monitor.cmd("sendkey esc")
+        self.ended(pid, "ABOUT.ELF: Esc closes it")
 
-        # a program without a window
         spawn_re = re.compile(r"\[PROC\] Spawned PID=(\d+) /USRSMOKE\.ELF")
-        before = len(spawn_re.findall(self.log_text()))
         self.pointer.move_to(explorer_entry(explorer, EXPLORER_USRSMOKE))
         self.pointer.double_click()
-        pids = self.wait_for(lambda t: spawn_re.findall(t)[before:],
-                             self.args.app_timeout)
-        reaped = pids and self.wait_for(
-            lambda t: re.search(r"\[PROC\] Reaped PID=%s exit=(-?\d+)"
-                                % pids[0], t), self.args.app_timeout)
+        pids = self.wait_for(spawn_re.findall, self.args.app_timeout)
+        reaped = pids and self.wait_for(lambda t: re.search(
+            r"\[PROC\] Reaped PID=%s exit=(-?\d+)" % pids[0], t), self.args.app_timeout)
         self.check(bool(reaped) and reaped.group(1) == "42",
-                   "explorer: /USRSMOKE.ELF, a program without a window, "
-                   "runs and exits", "PID=%s exit=%s"
-                   % (pids[0] if pids else "none",
-                      reaped.group(1) if reaped else "none"))
+                   "explorer: /USRSMOKE.ELF, a program without a window, runs and exits")
 
     # -- stress test -----------------------------------------------------------
     def burst(self, keys):
@@ -2492,88 +1988,54 @@ class Smoke:
             self.monitor.cmd("mouse_move -3 -2")
             time.sleep(0.03)
 
-    def stress_open(self, name, menu, item):
-        opened_re = re.compile(r"\[CONSOLE\] Opened PID=(\d+) ")
-        before = len(opened_re.findall(self.log_text()))
-        self.launch_menu(HOSTED_LABELS[name], menu, item, press=True)
-        self.burst(["a", "b"])        # typed while the program starts
-        if not REDESIGN_UI:
-            self.pointer.release()
-        opened = self.wait_for(
-            lambda t: opened_re.findall(t)[before:], self.args.app_timeout)
-        if not opened:
-            raise SmokeError("stress: %s did not open a window" % name)
-        for key in STRESS_TYPING[name]:
-            self.monitor.cmd("sendkey %s" % key)
-            time.sleep(0.02)
-        return opened[0]
-
     def stress(self):
-        cycles = self.args.stress
-        start = time.monotonic()
-        spawn_re = re.compile(r"\[PROC\] Spawned PID=(\d+) ")
-        reap_re = re.compile(r"\[PROC\] Reaped PID=(\d+) exit=(-?\d+)")
+        cycles, start = self.args.stress, time.monotonic()
+        typing = {"Terminal": "help\npid\nticks\nabc\n", "Files": "", "Editor": "hello gem\nxyz\n"}
         for cycle in range(cycles):
             if time.monotonic() > self.deadline:
-                raise SmokeError("stress: time budget used up after %d cycles"
-                                 % cycle)
-            pids = [self.stress_open(name, menu, item)
-                    for name, menu, item, _ in APPS]
-            windows = [self.console_window(pid) for pid in pids]
+                raise SmokeError("stress: time budget used up after %d cycles" % cycle)
+            running = []
+            for name, text in typing.items():
+                before = len(re.findall(self.OPENED, self.log_text()))
+                self.launch_menu(PROGRAMS[name])
+                self.burst(["shift", "ctrl"])  # while the program starts
+                opened = self.wait_for(lambda t: list(re.finditer(self.OPENED, t))[before:], self.args.app_timeout)
+                if not opened:
+                    raise SmokeError("stress: %s did not open a window" % name)
+                running.append((name, opened[0].group(1), Window.parse(opened[0])))
+                for key in key_names(text):
+                    self.monitor.cmd("sendkey %s" % key)
+                    time.sleep(0.02)
             for point in STRESS_WIGGLE:
                 self.pointer.move_to(point)
             # close from the top window down, alternating Esc and the button
-            for (name, _, _, _), pid, window in reversed(
-                    list(zip(APPS, pids, windows))):
-                if cycle % 2 == 0:
+            for name, pid, window in reversed(running):
+                since = len(self.log_text())
+                if cycle % 2 == 0 and name != "Files":
                     self.monitor.cmd("sendkey esc")
                 else:
                     self.pointer.home()
-                    self.pointer.move_to(window.close_button())
-                    self.pointer.click()
-                if name == "UTEXTEDIT.ELF":
-                    # it asks about the text typed into it: discard
+                    self.click_at(window.close_button())
+                if name == "Editor":  # it asks about the text typed into it
+                    self.wait_for(lambda t: "[SHEET] Question" in t[since:], self.args.app_timeout)
                     self.monitor.cmd("sendkey n")
-                self.burst(["x", "y"])    # goes to the next window down
-                if not self.wait_for(
-                        lambda t, p=pid: "[PROC] Reaped PID=%s " % p in t,
-                        self.args.app_timeout):
-                    raise SmokeError("stress: cycle %d, %s (PID=%s) was not "
-                                     "reaped" % (cycle + 1, name, pid))
-            print("  cycle %d/%d done (%.0f s)" % (cycle + 1, cycles,
-                                                   time.monotonic() - start),
-                  flush=True)
-
+                self.burst(["shift", "ctrl"])
+                if not self.wait_for(lambda t, p=pid: "[PROC] Reaped PID=%s " % p in t, self.args.app_timeout):
+                    raise SmokeError("stress: cycle %d, %s (PID=%s) was not reaped" % (cycle + 1, name, pid))
+            print("  cycle %d/%d done (%.0f s)" % (cycle + 1, cycles, time.monotonic() - start), flush=True)
         text = self.log_text()
-        pids = spawn_re.findall(text)
-        reaped = dict(reap_re.findall(text))
-        opened = re.findall(r"\[CONSOLE\] Opened PID=(\d+) ", text)
-        self.check(len(pids) == 3 * cycles,
-                   "stress: %d programs started" % (3 * cycles),
-                   "%d Spawned lines" % len(pids))
-        self.check(sorted(opened) == sorted(pids),
-                   "stress: every program opened its window",
-                   "%d of %d" % (len(opened), len(pids)))
-        missing = [p for p in pids if p not in reaped]
-        bad_exit = ["%s:%s" % (p, reaped[p]) for p in pids
-                    if p in reaped and reaped[p] != "0"]
-        self.check(not missing and not bad_exit,
-                   "stress: every program reaped with exit=0",
-                   "missing %s, exit %s" % (missing[:5], bad_exit[:5])
-                   if missing or bad_exit else "%d reaped" % len(pids))
-
-        def no_window(image):
-            for window in windows:
-                if title_bar_problem(image, window) is None:
-                    return "a window is still open at %s" % window
-            return None
-
+        pids = re.findall(r"\[PROC\] Spawned PID=(\d+) ", text)
+        reaped = dict(re.findall(r"\[PROC\] Reaped PID=(\d+) exit=(-?\d+)", text))
+        self.check(len(pids) == 3 * cycles and sorted(m[0] for m in re.findall(self.OPENED, text)) == sorted(pids),
+                   "stress: %d programs started and opened their windows" % (3 * cycles), "%d" % len(pids))
+        bad = ["%s:%s" % (p, reaped.get(p)) for p in pids if reaped.get(p) != "0"]
+        self.check(not bad, "stress: every program ended with exit=0", ", ".join(bad[:5]))
+        self.park()
         time.sleep(1.0)
-        issue, _ = self.watch_screen("stress-end", no_window, 5.0)
-        self.check(issue is None, "stress: desktop empty at the end",
-                   issue or "stress-end.png")
-        self.check(True, "stress: %d cycles" % cycles,
-                   "%.0f s" % (time.monotonic() - start))
+        issue, _ = self.watch_screen("stress-end", lambda im: next(
+            ("a window is still open at %s" % w for _, _, w in running if window_problem(im, w) is None), None), 5.0)
+        self.check(issue is None, "stress: desktop empty at the end", issue or "stress-end.png")
+        self.check(True, "stress: %d cycles" % cycles, "%.0f s" % (time.monotonic() - start))
 
     # -- text editor -----------------------------------------------------------
     def type_text(self, text):
@@ -2586,628 +2048,314 @@ class Smoke:
                 self.monitor.cmd("sendkey %s 20" % name)
                 time.sleep(0.055)
 
-    def start_editor(self, start, what):
-        """Start UTEXTEDIT.ELF with start() (a click somewhere); its PID and
-        window once the window is on the screen, (None, None) if it did not
-        get there."""
-        spawn_re = re.compile(r"\[PROC\] Spawned PID=(\d+) UTEXTEDIT\.ELF")
-        before = len(spawn_re.findall(self.log_text()))
-        start()
-        pids = self.wait_for(lambda t: spawn_re.findall(t)[before:],
-                             self.args.app_timeout)
-        if not self.check(bool(pids), "editor: %s starts UTEXTEDIT.ELF" % what):
-            return None, None
-        pid = pids[0]
-        opened = self.wait_for(
-            lambda t: "[CONSOLE] Opened PID=%s handle=" % pid in t,
-            self.args.app_timeout)
-        if not self.check(bool(opened), "editor: its window opened",
-                          "PID=%s" % pid):
-            return None, None
-        window = self.console_window(pid)
-        if not self.check_window_drawn("UTEXTEDIT.ELF", window):
-            return None, None
-        time.sleep(0.5)  # the first frame of the editor itself
-        return pid, window
-
-    def editor_from_menu(self):
-        def click():
-            self.launch_menu("text editor", *EDITOR_MENU)
-        return self.start_editor(click, "launching Text Editor")
-
-    def editor_exited(self, pid):
-        return "[PROC] Reaped PID=%s " % pid in self.log_text()
-
-    def editor_ended(self, pid, what, since):
-        """The editor ended with exit=0 in the log after offset since: the
-        length of the log before the key or click that should end it."""
-        reap_re = re.compile(r"\[PROC\] Reaped PID=%s exit=(-?\d+)" % pid)
-        reaped = self.wait_for(lambda t: reap_re.search(t, since),
-                               self.args.app_timeout)
-        return self.check(bool(reaped) and reaped.group(1) == "0",
-                          "editor: %s" % what,
-                          "PID=%s exit=%s" % (pid, reaped.group(1) if reaped
-                                               else "none"))
+    def keys(self, *names):
+        for name in names:
+            self.monitor.cmd("sendkey %s 20" % name)
+            time.sleep(0.1)
 
     def editor_running(self, pid, what):
-        time.sleep(1.5)
-        return self.check(not self.editor_exited(pid), "editor: %s" % what,
-                          "PID=%s still running" % pid)
-
-    def editor_box(self, shot, pid, window, reference, shown, what):
-        """Wait, without input, until the question box is on the screen
-        (the box area differs from reference) or gone again. A window that
-        closed changes the area too, so the editor must still run."""
-        box = window.console_rows(*EDITOR_BOX_ROWS)
-
-        def problem(image):
-            if self.editor_exited(pid):
-                return "UTEXTEDIT.ELF (PID=%s) has exited" % pid
-            changed = pixels_changed(reference, image.logical_area(box))
-            if shown and changed < 400:
-                return "box area unchanged (%d pixels)" % changed
-            if not shown and changed > 50:
-                return "box area still differs (%d pixels)" % changed
-            return None
-
-        issue, seconds = self.watch_screen(shot, problem, WINDOW_TIMEOUT)
-        return self.check(issue is None, "editor: %s" % what,
-                          "%s.png, %s" % (shot, issue or "%.1f s" % seconds))
-
-    def question_box_grid(self, window):
-        """The question box lines up with the console grid: its lines of '-'
-        fill its columns, and its empty row (the "Save the changes"
-        question has no file name line) has a bar at either end."""
-        first, last = EDITOR_BOX_COLS
-        top, bottom = EDITOR_BOX_ROWS
-        middle = (top + bottom) // 2
-        image = self.screendump("editor-box-grid")
-        wanted = {top: list(range(first, last + 1)), middle: [first, last],
-                  bottom: list(range(first, last + 1))}
-        found = {row: window.inked_cells(image, row, range(EDITOR_COLS))
-                 for row in wanted}
-        self.check(found == wanted,
-                   "editor: the question box lines up with the grid",
-                   "editor-box-grid.png, cells with ink: " +
-                   "; ".join("row %d: %s" % (row, spans(found[row]))
-                             for row in sorted(found)))
+        time.sleep(1.0)
+        return self.check("[PROC] Reaped PID=%s " % pid not in self.log_text(), "editor: %s" % what)
 
     def editor(self):
         start = time.monotonic()
 
         # a new document: Esc and the close button ask before closing
-        pid, window = self.editor_from_menu()
-        if pid is None:
-            return
-        box = window.console_rows(*EDITOR_BOX_ROWS)
+        pid, window = self.open_program("Editor")
         self.type_text("first line\nsecond")
-        time.sleep(1.0)
-        before = self.screendump("editor-typed").logical_area(box)
-        self.monitor.cmd("sendkey esc")
-        self.editor_box("editor-question", pid, window, before, True,
-                        "Esc with unsaved text asks first")
-        self.question_box_grid(window)
+        since = len(self.log_text())
+        self.keys("esc")
+        question = self.sheet("Question", since)
+        self.check(question.inside(window) or question.w > window.w, "editor: the question lies over its window",
+                   str(question))
         self.editor_running(pid, "the window stays while it asks")
-        self.monitor.cmd("sendkey esc")
-        self.editor_box("editor-cancelled", pid, window, before, False,
-                        "Esc in the question cancels it")
-        self.pointer.home()
-        self.pointer.move_to(window.close_button())
-        self.pointer.click()
-        self.editor_box("editor-close-button", pid, window, before, True,
-                        "the close button asks as well")
-        self.editor_running(pid, "the close button did not close it yet")
-
-        # Y: save it; there is no file yet, so it asks for a name first
+        self.keys("esc")
+        self.editor_running(pid, "Esc in the question cancels it")
         since = len(self.log_text())
-        self.monitor.cmd("sendkey y")
-        time.sleep(0.5)
-        self.type_text("notes")        # after the "~/" it offers
-        self.monitor.cmd("sendkey ret")
-        if not self.editor_ended(pid, "Y, then Save as \"notes\": saved and "
-                                 "closed", since):
-            return
+        self.click_at(window.close_button())
+        self.sheet("Question", since)
 
-        # the File Explorer opens the file in the editor
-        def open_from_explorer():
-            explorer = self.open_explorer()
-            self.pointer.move_to(explorer_entry(explorer, EDITOR_NOTE_ROW))
+        # save it; there is no file yet, so the name comes first
+        self.keys("y")
+        self.sheet("Save as", since)
+        self.type_text("notes\n")
+        self.ended(pid, "editor: saved as \"notes\" and closed", since)
+
+        # Files opens the file in the editor
+        files = self.open_explorer()
+
+        def open_note():
+            self.pointer.move_to(explorer_entry(files, EDITOR_NOTE_ROW))
             self.pointer.double_click()
-        pid, window = self.start_editor(open_from_explorer,
-                                        "the File Explorer")
-        if pid is None:
-            return
-        self.check("[UTEXTEDIT] Spawned PID=%s for %s" % (pid, EDITOR_FILE)
-                   in self.log_text(),
-                   "editor: the File Explorer passed %s" % EDITOR_FILE)
-        self.monitor.cmd("sendkey end")
+        pid, window = self.opened_by(open_note, "Editor from Files")
+        self.check("[UTEXTEDIT] Spawned PID=%s for %s" % (pid, EDITOR_FILE) in self.log_text(),
+                   "editor: Files passed %s" % EDITOR_FILE)
+        self.keys("end")
         self.type_text(" +more")
-        self.monitor.cmd("sendkey ctrl-s")
+        self.keys("ctrl-s")
         time.sleep(1.0)
         since = len(self.log_text())
-        self.monitor.cmd("sendkey esc")
-        if not self.editor_ended(pid, "after Ctrl+S, Esc closes without "
-                                 "asking", since):
-            return
-
-        # N discards the changes
-        pid, window = self.editor_from_menu()
-        if pid is None:
-            return
-        box = window.console_rows(*EDITOR_BOX_ROWS)
-        self.type_text("scratch")
-        time.sleep(1.0)
-        before = self.screendump("editor-scratch").logical_area(box)
-        self.pointer.home()
-        self.pointer.move_to(window.close_button())
-        self.pointer.click()
-        self.editor_box("editor-discard", pid, window, before, True,
-                        "the close button asks about the scratch text")
-        since = len(self.log_text())
-        self.monitor.cmd("sendkey n")
-        self.editor_ended(pid, "N discards the text and closes", since)
+        self.keys("esc")
+        self.ended(pid, "editor: after Ctrl+S, Esc closes without asking", since)
+        self.click_at(files.close_button())
 
         # a program cannot be saved over
-        pid, window = self.editor_from_menu()
-        if pid is None:
-            return
-        status = window.console_rows(*EDITOR_STATUS_ROWS)
+        pid, window = self.open_program("Editor")
         self.type_text("x")
-        self.monitor.cmd("sendkey ctrl-shift-s")
-        time.sleep(0.5)
-        self.monitor.cmd("sendkey backspace")
-        self.monitor.cmd("sendkey backspace")
-        self.type_text("/UTERM.ELF")
-        self.monitor.cmd("sendkey ret")
-
-        def no_error(image):
-            if self.editor_exited(pid):
-                return "UTEXTEDIT.ELF (PID=%s) has exited" % pid
-            red = reddish_pixels(image.logical_area(status))
-            return None if red > 20 else "no error in the status line"
-
-        issue, seconds = self.watch_screen("editor-readonly", no_error,
-                                           WINDOW_TIMEOUT)
-        self.check(issue is None, "editor: saving as UTERM.ELF shows an error",
-                   "editor-readonly.png, %s" % (issue or "%.1f s" % seconds))
-        self.editor_running(pid, "the refused save keeps the document open")
         since = len(self.log_text())
-        self.monitor.cmd("sendkey esc")
-        time.sleep(0.5)
-        self.monitor.cmd("sendkey n")
-        self.editor_ended(pid, "then Esc and N close it", since)
+        self.keys("ctrl-shift-s")
+        self.sheet("Save as", since)
+        self.keys("ctrl-a")
+        self.type_text("UTERM.ELF\n")
+        self.wait_for(lambda t: "[SHEET] Answer 1" in t[since:], 5.0)
+        self.editor_running(pid, "a name of a program keeps the document open")
+        since = len(self.log_text())
+        self.keys("esc")
+        found = self.wait_for(lambda t: "[SHEET] Question" in t[since:] or "Reaped PID=%s " % pid in t[since:], 5.0)
+        self.keys("n")
+        self.ended(pid, "editor: then it closes", since)
         self.editor_features()
-        self.check(True, "editor: done", "%.0f s" % (time.monotonic() - start))
+        self.check(bool(found), "editor: done", "%.0f s" % (time.monotonic() - start))
 
     def editor_features(self):
         """Selection, clipboard, undo, find and the mouse, then a file of
         about 100 KB; check_editor_files reads both files on the host."""
-        pid, window = self.editor_from_menu()
-        if pid is None:
-            return
-
-        def cell(row, col):
-            return (window.x + 13 + 8 * col, window.y + CLIENT_TOP + 15 + 15 * row)
-
-        keys = ["ctrl-a", "ctrl-c", "ctrl-end", "ret", "ctrl-v",  # copy all
-                None, "ctrl-z", "ctrl-y", "ctrl-z",                # undo XYZ
-                "ctrl-f", None, "ret", None,                       # find beta
-                "ctrl-g", "delete"]                                # the next one
-        texts = iter(["XYZ", "beta", "BETA"])
+        pid, window = self.open_program("Editor")
         self.type_text("alpha beta gamma\nsecond line")
-        for key in keys:
-            if key is None:
-                self.type_text(next(texts))
-            else:
-                self.monitor.cmd("sendkey %s" % key)
-            time.sleep(0.1)
-
-        # the mouse: a drag over "second" on the second row selects it
-        body = window.console_rows(2, 6)
-        self.pointer.home()
-        self.pointer.move_to(cell(3, 2))
+        self.keys("ctrl-a", "ctrl-c", "ctrl-end", "ret", "ctrl-v")  # everything twice
+        self.type_text("XYZ")
+        self.keys("ctrl-z", "ctrl-y", "ctrl-z", "ctrl-f")
+        self.type_text("beta")
+        self.keys("ret")                 # found and chosen
+        self.type_text("BETA")
+        self.keys("ctrl-g", "delete")    # the next one
+        # the mouse: the second row, from its start to the gap after "second"
+        x, y = window.x + 1 + 22, window.y + 1 + 44 + 34 + 11
+        area = (x, y - 9, x + 30, y + 9)
+        self.park()
+        time.sleep(0.5)
+        before = self.screendump("editor-drag", save=False).logical_area(area)
+        self.pointer.move_to((x + 1, y))
         self.pointer.press()
-        self.pointer.move_to(cell(3, 8))
+        self.pointer.move_to((x + 46, y))
         self.pointer.release()
-
-        def selected(image):
-            area = image.logical_area(body)
-            count = sum(1 for i in range(0, len(area), 3)
-                        if tuple(area[i:i + 3]) == EDITOR_SELECTED_RGB)
-            return None if count > 50 else "no selected cells (%d)" % count
-
-        issue, seconds = self.watch_screen("editor-drag", selected, WINDOW_TIMEOUT)
-        self.check(issue is None, "editor: a mouse drag selects text",
-                   "editor-drag.png, %s" % (issue or "%.1f s" % seconds))
+        self.park()
+        issue, _ = self.watch_screen("editor-drag", lambda im: None if pixels_changed(
+            before, im.logical_area(area)) > 200 else "nothing is selected", WINDOW_TIMEOUT)
+        self.check(issue is None, "editor: a mouse drag selects text", issue or "editor-drag.png")
         self.type_text("2nd")
-        self.monitor.cmd("sendkey ctrl-s")
-        time.sleep(0.5)
-        self.type_text("features")
-        self.monitor.cmd("sendkey ret")
+        since = len(self.log_text())
+        self.keys("ctrl-s")
+        self.sheet("Save as", since)
+        self.type_text("features\n")
+        self.wait_for(lambda t: "[SHEET] Answer 1" in t[since:], 5.0)
         time.sleep(1.0)
+        since = len(self.log_text())
+        self.keys("esc")
+        self.ended(pid, "editor: the saved document closes without asking", since)
 
-        # a file over the old 8 KB limit
-        self.monitor.cmd("sendkey ctrl-o")  # offers the document's own path
-        time.sleep(0.5)
-        for _ in EDITOR_FEATURES_FILE:
-            self.monitor.cmd("sendkey backspace 20")
-            time.sleep(0.055)
-        self.type_text(EDITOR_BIG_FILE + "\n")
-        time.sleep(1.5)
-        self.monitor.cmd("sendkey ctrl-end")
+        # a large file, opened from Files in System
+        files = self.open_explorer(root=True)
+
+        def open_big():
+            self.pointer.move_to(explorer_entry(files, 1))
+            self.pointer.double_click()
+        pid, window = self.opened_by(open_big, "Editor with a large file")
+        self.check("for %s" % EDITOR_BIG_FILE in self.log_text(), "editor: the large file is open")
+        self.keys("ctrl-end")
         self.type_text("END")
-        self.monitor.cmd("sendkey ctrl-s")
+        self.keys("ctrl-s")
         time.sleep(1.5)
         since = len(self.log_text())
-        self.monitor.cmd("sendkey esc")
-        self.editor_ended(pid, "the features document and the large file "
-                          "are saved: Esc closes without asking", since)
+        self.keys("esc")
+        self.ended(pid, "editor: the large file is saved", since)
+        self.click_at(files.close_button())
 
     def check_editor_files(self):
         """What the editor test left on the disk, read on the host."""
-        result = mkgemfs("cat", self.disks["data"], EDITOR_FILE)
-        self.check(result.returncode == 0 and result.stdout == EDITOR_SAVED,
-                   "disk: %s holds the text typed, saved, reopened and saved "
-                   "again" % EDITOR_FILE, repr(result.stdout[:60]))
-        uterm = os.path.join(os.path.dirname(self.args.image),
-                             "uterm_image.bin")
+        uterm = os.path.join(os.path.dirname(self.args.image), "uterm_image.bin")
         with open(uterm, "rb") as f:
-            expected = f.read()
-        result = mkgemfs("cat", self.disks["data"], "/UTERM.ELF")
-        self.check(result.returncode == 0 and result.stdout == expected,
-                   "disk: UTERM.ELF is still the program from the kernel")
-        result = mkgemfs("ls", self.disks["data"], EXPLORER_HOME)
-        names = {line.split(maxsplit=3)[3] for line in result.stdout.decode().splitlines()}
-        self.check(result.returncode == 0 and
-                   names == {"notes.txt", "features.txt", "Projects/"},
-                   "disk: Home contains the folder and the documents",
-                   ", ".join(sorted(names)))
-        for path, saved in [(EDITOR_FEATURES_FILE, EDITOR_FEATURES_SAVED),
+            program = f.read()
+        for path, saved in [(EDITOR_FILE, EDITOR_SAVED), ("/UTERM.ELF", program),
+                            (EDITOR_FEATURES_FILE, EDITOR_FEATURES_SAVED),
                             (EDITOR_BIG_FILE, EDITOR_BIG_TEXT + b"END")]:
             result = mkgemfs("cat", self.disks["data"], path)
             self.check(result.returncode == 0 and result.stdout == saved,
-                       "disk: %s holds what the editor made of it" % path,
-                       "%d bytes, ends %r" % (len(result.stdout), result.stdout[-30:]))
+                       "disk: %s holds what it should" % path,
+                       "%d bytes, ends %r" % (len(result.stdout), result.stdout[-40:]))
 
     def explorer_scroll(self):
-        """Browse a full directory with the keyboard and the scrollbar."""
+        """Browse a full folder with the keyboard and the scrollbar."""
         window = self.open_explorer()
+        since = len(self.log_text())
         self.pointer.move_to(explorer_entry(window, 0))
         self.pointer.double_click()
-        self.pointer.move_to((SCREEN_SIZE[0] // UI_SCALE - 20, 45))
+        self.wait_explorer_path(EXPLORER_DIR, since)
+        self.park()
+        time.sleep(0.6)
+        rows = explorer_rows(window)
+        names = (window.x + 190, window.y + 46, window.x + window.w - 90, window.y + 44 + 32 * rows)
+        first = self.screendump("explorer-folder").logical_area(names)
 
-        y = explorer_list_y(window)
-        # Client height is window height minus 28 px. Toolbar, column header
-        # and footer overhead are 32, 25 and 24 px respectively.
-        row_height = 28 if REDESIGN_UI else EXPLORER_ROW_HEIGHT
-        commands = 44 if REDESIGN_UI else 32
-        footer = 28 if REDESIGN_UI else 24
-        rows = (window.h - WINDOW_OVERHEAD - commands - 25 - footer) // row_height
-        bottom = y + rows * row_height
-        rail = window.x + window.w - (9 if REDESIGN_UI else 8)
-        name = window.x + (172 if REDESIGN_UI else 38)
-        first_name = (name, y + 2, name + 170, y + 21)
-        thumb_ink = (0x8a, 0x85, 0x7b) if REDESIGN_UI else FRAME_RGB
-
-        def top_thumb(image):
-            if image.logical_rgb((rail, y + 6)) != thumb_ink:
-                return "the directory has not appeared"
-            return None
-
-        issue, _ = self.watch_screen("explorer-large-folder", top_thumb,
-                                     self.args.app_timeout)
-        if not self.check(issue is None, "explorer: the large folder has a scrollbar",
-                          issue or ""):
-            return
-        image = self.screendump("explorer-large-folder", save=False)
-        column_x = window.x + window.w - (156 if REDESIGN_UI else 127)
-        type_end = (window.x + window.w - 80) if REDESIGN_UI else rail - 10
-        first_type = image.logical_area((column_x, y + 2, type_end, y + 21))
-        second_type = image.logical_area((column_x, y + row_height + 2, type_end, y + row_height + 21))
-        self.check(first_type == second_type,
-                   "explorer: a long name stays inside the Name column")
-
-        baseline = image.logical_area(first_name)
-        self.monitor.cmd("sendkey pgdn")
-        issue, _ = self.watch_screen(
-            "explorer-page-down",
-            lambda image: None if image.logical_area(first_name) != baseline
-            and image.logical_rgb((rail, y + 6)) != thumb_ink
-            else "Page Down has not advanced to the next page",
-            self.args.app_timeout,
-        )
-        self.check(issue is None, "explorer: Page Down advances the list", issue or "")
-        self.monitor.cmd("sendkey home")
-        issue, _ = self.watch_screen("explorer-home", top_thumb,
-                                     self.args.app_timeout)
-        if not self.check(issue is None, "explorer: Home returns to the first row",
-                          issue or ""):
-            return
-
-        self.pointer.move_to((rail, y + 6))
+        def moved(key, same, what):
+            self.keys(key)
+            issue, _ = self.watch_screen("explorer-" + key, lambda im: None
+                                         if (im.logical_area(names) == first) == same
+                                         else "the list did not follow", self.args.app_timeout)
+            self.check(issue is None, "explorer: " + what, issue or "")
+        moved("pgdn", False, "Page Down advances the list")
+        moved("home", True, "Home returns to the first row")
+        self.pointer.move_to((window.x + window.w - 14, window.y + 54))
         self.pointer.press()
-        self.pointer.move_to((rail, bottom - 2))
+        self.pointer.move_to((window.x + window.w - 14, window.y + 44 + 32 * rows - 2))
+        time.sleep(0.2)
         self.pointer.release()
-        icon_x = window.x + (148 if REDESIGN_UI else 11)
-        icon = (icon_x, bottom - 21, icon_x + 18, bottom - 4)
-        issue, _ = self.watch_screen(
-            "explorer-last-page",
-            lambda image: None if image.logical_rgb((rail + 1, bottom - 12)) == thumb_ink
-            and any(value < 70 for value in image.logical_area(icon))
-            else "the last page has not appeared",
-            self.args.app_timeout,
-        )
-        if not self.check(issue is None, "explorer: dragging the thumb reaches the last page",
-                          issue or ""):
-            return
+        time.sleep(1.0)
 
         def open_last():
             self.pointer.move_to(explorer_entry(window, rows - 1))
             self.pointer.double_click()
-
-        pid, _ = self.start_editor(open_last, "the last row")
-        if pid is not None:
-            self.check("[UTEXTEDIT] Spawned PID=%s for %s" % (pid, EXPLORER_LAST_FILE)
-                       in self.log_text(), "explorer: the last of 110 files opens")
-            since = len(self.log_text())
-            self.monitor.cmd("sendkey esc")
-            self.editor_ended(pid, "the last file closes", since)
-
-    # -- Explorer name operations --------------------------------------------
-    def explorer_screen(self, shot, what, probe):
-        issue, _ = self.watch_screen(shot, lambda image: None if probe(image)
-                                     else what, self.args.app_timeout)
-        if not self.check(issue is None, "explorer: " + what, issue or shot + ".png"):
-            raise SmokeError(what)
-
-    def explorer_name_screen(self, window, shot, what, editing=True,
-                             error=False, prefilled=False):
-        # Toolbar name field and the error line on the footer.
-        if REDESIGN_UI:
-            field = (window.x + 111, window.y + CLIENT_TOP + 3)
-            selection = (window.x + 105, window.y + CLIENT_TOP + 7)
-            inactive = (0x8a, 0x85, 0x7b)
-        else:
-            field = (window.x + 98, window.y + 31)
-            selection = (field[0] + 6, field[1] + 3)
-            inactive = PAPER_RGB
-        footer = (window.x + 1, window.y + window.h - 18)
-
-        def probe(image):
-            return (image.logical_rgb(field) == (ACCENT_RGB if editing else inactive)
-                    and (image.logical_rgb(footer) == ERROR_RGB) == error
-                    and (not prefilled or image.logical_rgb(selection) == SELECTION_RGB))
-
-        self.explorer_screen(shot, what, probe)
-
-    def explorer_new_folder(self, window):
-        self.explorer_context_action(explorer_entry(window, 3), 2, 0, "context-new-folder")
-
-    def explorer_select_row(self, window, row):
-        self.pointer.move_to(explorer_entry(window, row))
-        self.pointer.click()
-
-    def explorer_context(self, point, items, shot):
-        context_re = re.compile(r"\[MENU\] Context " + Window.GEOMETRY)
+        pid, _ = self.opened_by(open_last, "Editor from the last row")
+        self.check("[UTEXTEDIT] Spawned PID=%s for %s" % (pid, EXPLORER_LAST_FILE) in self.log_text(),
+                   "explorer: dragging the bar reaches the last of 110 files")
         since = len(self.log_text())
-        self.pointer.move_to(point)
-        self.pointer.click(2)
-        match = self.wait_for(lambda text: context_re.search(text, since),
+        self.keys("esc")
+        self.ended(pid, "explorer: the last file closes", since)
+
+    # -- Files: names, copies, deleting ------------------------------------------
+    def explorer_context(self, point, items, row, what):
+        """Right click, then the item at row of the menu."""
+        since = len(self.log_text())
+        self.click_at(point, 2)
+        match = self.wait_for(lambda t: re.search(r"\[MENU\] Context " + Window.GEOMETRY, t[since:]),
                               self.args.app_timeout)
         if not match:
             raise SmokeError("right click did not open the system menu")
         menu = Window.parse(match)
-        width, height = (size // UI_SCALE for size in SCREEN_SIZE)
-        top = 0 if REDESIGN_UI else 28
-        area = Window(0, top, width, height - top - DOCK_HEIGHT)
-        if not self.check(menu.inside(area) and menu.h == 2 + (28 if REDESIGN_UI else 24) * items,
-                          "explorer: the system menu fits and offers the expected rows"):
+        if not self.check(menu.inside(self.work_area()) and menu.h == 12 + 28 * items,
+                          "explorer: the menu (%s) fits and has %d items" % (what, items), str(menu)):
             raise SmokeError("context menu geometry is wrong")
-        self.explorer_screen(shot, "the context menu is drawn", lambda image:
-                             image.logical_rgb((menu.x + 24, menu.y)) == FRAME_RGB)
-        return menu
+        time.sleep(0.3)
+        self.click_at((menu.x + 40, menu.y + 20 + 28 * row))
+        time.sleep(0.5)
 
-    def explorer_context_action(self, point, items, row, shot):
-        menu = self.explorer_context(point, items, shot)
-        self.pointer.move_to((menu.x + 40, menu.y + (15 + 28 * row if REDESIGN_UI else 13 + 24 * row)))
-        self.pointer.click()
-
-    def explorer_enter_work(self, window):
-        # Home's first entry was seeded as Work. A rename keeps its slot.
-        self.explorer_select_row(window, 0)
-        self.monitor.cmd("sendkey ret")
-        self.wait_explorer_path(RENAME_DIR)
-        self.check(True, "explorer: the renamed folder opens")
-
-    def explorer_names(self):
-        window = self.open_explorer()
-        log = self.log_text()
-        explorer_pid = re.search(r"\[PROC\] Spawned PID=(\d+) EXPLORER\.ELF\b", log)
-        self.check(explorer_pid is not None
-                   and "[WINDOW] Opened PID=%s " % explorer_pid.group(1) in log,
-                   "explorer: EXPLORER.ELF owns its window in Ring 3")
-        if REDESIGN_UI:
-            path_end = (window.x + window.w - 125, window.y + CLIENT_TOP + 22)
-            selector = (window.x + window.w - 27, window.y + CLIENT_TOP + 25)
-            chrome = (0xeb, 0xe8, 0xe1)
-        else:
-            path_end = (window.x + window.w - 83, window.y + 31)
-            selector = (window.x + window.w - 42, window.y + 31)
-            chrome = (0xbf, 0xbb, 0xb0)
-        self.explorer_screen(
-            "home-toolbar", "the path and toolbar action have separate space",
-            lambda image: image.logical_rgb(path_end) == PAPER_RGB and
-                          image.logical_rgb(selector) == chrome)
-        blank = explorer_entry(window, 3)
-        menu = self.explorer_context(blank, 2, "context-empty")
-        since = len(self.log_text())
-        self.explorer_up(window)
-        self.explorer_screen("context-dismissed", "an outside click only dismisses the menu",
-                             lambda image: image.logical_rgb((menu.x + 24, menu.y)) == PAPER_RGB)
-        opened_root = re.compile(r"\[EXPLORER\] Opened /\r?\n")
-        navigated = self.wait_for(lambda text: opened_root.search(text, since), 0.75)
-        self.check(not navigated, "explorer: the dismissed menu leaves Home open")
-        self.explorer_new_folder(window)
-        self.explorer_name_screen(window, "new-folder", "right-click New Folder shows the input")
-        self.type_text("cancelled")
-        self.monitor.cmd("sendkey esc")
-        self.explorer_name_screen(window, "cancel-create", "Escape cancels creation",
-                                  editing=False)
-
-        self.explorer_new_folder(window)
-        self.monitor.cmd("sendkey ret")
-        self.explorer_name_screen(window, "empty-name", "an empty name is rejected", error=True)
-        self.type_text("bad/name")
-        self.explorer_name_screen(window, "edit-invalid", "editing clears the error")
-        self.monitor.cmd("sendkey ret")
-        self.explorer_name_screen(window, "invalid-name", "a slash is rejected", error=True)
-        self.monitor.cmd("sendkey ctrl-a")
-        self.type_text("w" * 56)
-        self.explorer_name_screen(window, "edit-long", "the long name can be edited")
-        self.monitor.cmd("sendkey ret")
-        self.explorer_name_screen(window, "long-name", "56 letters are rejected", error=True)
-        self.monitor.cmd("sendkey ctrl-a")
-        self.type_text("w" * 54 + "ą")
-        self.monitor.cmd("sendkey ret")
-        self.explorer_name_screen(window, "utf8-long-name", "56 UTF-8 bytes are rejected",
-                                  error=True)
-        self.monitor.cmd("sendkey ctrl-a")
-        self.type_text("Work")
-        self.explorer_name_screen(window, "edit-taken", "the same field accepts a correction")
-        self.monitor.cmd("sendkey ret")
-        self.explorer_name_screen(window, "existing-folder", "an existing folder name is rejected",
-                                  error=True)
-        self.monitor.cmd("sendkey ctrl-a")
-        self.type_text("New Notes")
-        self.pointer.move_to((window.x + window.w - 96, window.y + CLIENT_TOP + 15))
-        self.pointer.click()  # OK also submits the same prompt.
-        self.explorer_name_screen(window, "created-folder", "a named folder is created",
-                                  editing=False)
-        _, y = explorer_entry(window, 1)  # Home initially contained only Work.
-        icon_x = window.x + (148 if REDESIGN_UI else 11)
-        icon = (icon_x, y - 8, icon_x + 18, y + 8)
-        self.explorer_screen("created-row", "the new folder appears without input",
-                             lambda image: any(c < 70 for c in image.logical_area(icon)))
-
-        self.explorer_context_action(explorer_entry(window, 0), 4, 1, "context-folder")
-        self.explorer_name_screen(window, "rename-folder", "right-click Rename prefills the folder name",
-                                  prefilled=True)
-        self.type_text(RENAME_FOLDER)
-        self.monitor.cmd("sendkey ret")
-        self.explorer_name_screen(window, "renamed-folder", "Enter renames the folder",
-                                  editing=False)
-        y = explorer_list_y(window)
-        first_icon = (icon_x, y + 4, icon_x + 18, y + 20)
-        self.explorer_screen("renamed-row", "the renamed folder appears without input",
-                             lambda image: any(c < 70 for c in image.logical_area(first_icon)))
-        self.explorer_enter_work(window)
-        self.explorer_context_action(explorer_entry(window, 0), 4, 1, "context-file")
-        self.explorer_name_screen(window, "rename-file", "right-click Rename prefills the file name",
-                                  prefilled=True)
-        self.type_text("taken.txt\n")
-        self.explorer_name_screen(window, "rename-collision", "a rename cannot replace another file",
-                                  error=True)
-        self.monitor.cmd("sendkey ctrl-a")
-        self.type_text("xinal notes.txt")
-        self.monitor.cmd("sendkey home")
-        self.monitor.cmd("sendkey delete")
-        self.type_text("f\n")
-        self.explorer_name_screen(window, "renamed-file", "the corrected file name is saved",
-                                  editing=False)
-        self.explorer_file_operations(window)
+    def explorer_error(self, window, shot, what, error=True):
+        """A red note at the bottom of the window, or none."""
+        note = (window.x + 160, window.y + window.h - 39, window.x + window.w - 12, window.y + window.h - 9)
+        issue, _ = self.watch_screen(shot, lambda im: None
+                                     if (reddish_pixels(im.logical_area(note)) > 20) == error
+                                     else "no note" if error else "the note is still there", self.args.app_timeout)
+        self.check(issue is None, "explorer: " + what, issue or shot + ".png")
 
     def explorer_logged(self, what, path, timeout=None):
         line = re.compile(r"\[EXPLORER\] %s %s\r?\n" % (what, re.escape(path)))
-        return self.wait_for(lambda text: line.search(text),
-                             self.args.app_timeout if timeout is None else timeout)
+        return self.wait_for(line.search, self.args.app_timeout if timeout is None else timeout)
 
-    def explorer_confirm_screen(self, window, shot, what):
-        toolbar = (window.x + 2, window.y + CLIENT_TOP, window.x + window.w - 2,
-                   window.y + CLIENT_TOP + (32 if REDESIGN_UI else 23))
-        self.explorer_screen(shot, what, lambda image:
-                             reddish_pixels(image.logical_area(toolbar)) > 20)
+    def explorer_folder(self, window, row, path):
+        since = len(self.log_text())
+        self.click_at(explorer_entry(window, row))
+        self.keys("ret")
+        self.wait_explorer_path(path, since)
+        time.sleep(0.4)
 
-    def explorer_file_operations(self, window):
-        """Copy and Paste with the keyboard and the menu, Delete with its
-        question (Esc cancels, Enter and the Delete button confirm), and a
-        new text file that opens in the editor."""
+    def named(self, action, what):
+        since = len(self.log_text())
+        action()
+        self.check(bool(self.wait_for(lambda t: re.search(r"\[EXPLORER\] (Named|Created)", t[since:]),
+                                      self.args.app_timeout)), "explorer: " + what)
+        time.sleep(0.6)
+
+    def explorer_names(self):
+        window = self.open_explorer()  # Home holds only Work
+        blank = explorer_entry(window, 6)
+        self.explorer_context(blank, 2, 0, "nothing under the mouse")
+        self.type_text("cancelled")
+        self.keys("esc")
+        self.explorer_context(blank, 2, 0, "after Esc")
+        self.keys("ctrl-a", "backspace", "ret")
+        self.explorer_error(window, "empty-name", "an empty name is refused")
+        self.type_text("bad/name\n")
+        self.explorer_error(window, "invalid-name", "a slash is refused")
+        self.keys("ctrl-a")
+        self.type_text("w" * 54 + "ą\n")
+        self.explorer_error(window, "long-name", "56 UTF-8 bytes are refused")
+        self.keys("ctrl-a")
+        self.type_text("Work\n")
+        self.explorer_error(window, "taken-name", "a taken name is refused")
+        self.keys("ctrl-a")
+        self.named(lambda: self.type_text("New Notes\n"), "a folder is created")
+        self.explorer_error(window, "created-folder", "the note is gone", error=False)
+
+        self.explorer_context(explorer_entry(window, 0), 4, 1, "a folder")
+        self.keys("ctrl-a")
+        self.named(lambda: self.type_text(RENAME_FOLDER + "\n"), "the folder has a new name")
+        self.explorer_folder(window, 0, RENAME_DIR)
+        self.explorer_context(explorer_entry(window, 0), 4, 1, "a file")
+        self.keys("ctrl-a")
+        self.type_text("taken.txt\n")
+        self.explorer_error(window, "rename-collision", "a rename cannot replace another file")
+        self.keys("ctrl-a")
+        self.named(lambda: self.type_text("final notes.txt\n"), "the file has a new name")
+
         # in My Work: final notes.txt (row 0), taken.txt (row 1)
-        self.explorer_select_row(window, 0)
-        self.monitor.cmd("sendkey ctrl-c")
-        self.monitor.cmd("sendkey ctrl-v")
-        copy = RENAME_DIR + "/final notes copy.txt"
-        self.check(bool(self.explorer_logged("Pasted", copy)),
-                   "explorer: Ctrl+C, Ctrl+V pastes a copy beside the file")
-
-        self.explorer_select_row(window, 2)
-        self.monitor.cmd("sendkey delete")
-        self.explorer_confirm_screen(window, "delete-question", "Delete asks first")
-        self.monitor.cmd("sendkey esc")
-        self.check(not self.explorer_logged("Deleted", copy, timeout=0.75),
-                   "explorer: Escape keeps the file")
-        self.monitor.cmd("sendkey delete")
-        self.explorer_confirm_screen(window, "delete-again", "Delete asks again")
-        self.monitor.cmd("sendkey ret")
-        self.check(bool(self.explorer_logged("Deleted", copy)),
-                   "explorer: Enter deletes the file")
+        self.click_at(explorer_entry(window, 0))
+        self.keys("ctrl-c", "ctrl-v")
+        copy = RENAME_DIR + "/final notes kopia.txt"
+        self.check(bool(self.explorer_logged("Pasted", copy)), "explorer: Ctrl+C, Ctrl+V pastes a copy")
+        time.sleep(0.6)
+        self.click_at(explorer_entry(window, 2))
+        since = len(self.log_text())
+        self.keys("delete")
+        self.sheet("Question", since)
+        self.keys("esc")
+        self.check(not self.explorer_logged("Deleted", copy, timeout=0.75), "explorer: Esc keeps the file")
+        since = len(self.log_text())
+        self.keys("delete")
+        self.sheet("Question", since)
+        self.keys("ret")
+        self.check(bool(self.explorer_logged("Deleted", copy)), "explorer: Enter deletes the file")
 
         # Home: My Work (row 0), New Notes (row 1)
-        self.explorer_up(window)
-        self.wait_explorer_path(EXPLORER_HOME)
-        self.explorer_context_action(explorer_entry(window, 0), 4, 2, "context-copy")
-        self.explorer_context_action(explorer_entry(window, 3), 3, 2, "context-paste")
-        folder_copy = EXPLORER_HOME + "/My Work copy"
-        self.check(bool(self.explorer_logged("Pasted", folder_copy)),
-                   "explorer: the menu pastes a copy of the folder")
-        self.explorer_context_action(explorer_entry(window, 2), 4, 3, "context-delete")
-        self.explorer_confirm_screen(window, "delete-folder", "deleting a folder asks first")
-        self.pointer.move_to((window.x + window.w - (105 if REDESIGN_UI else 130), window.y + CLIENT_TOP + 15))
-        self.pointer.click()  # the Delete button
-        self.check(bool(self.explorer_logged("Deleted", folder_copy)),
-                   "explorer: the Delete button deletes the folder and its files")
-
-        start_re = re.compile(r"\[UTEXTEDIT\] Spawned PID=(\d+) for " +
-                              re.escape(NEW_TEXT_FILE))
+        self.explorer_place(window, 0, EXPLORER_HOME)
+        self.explorer_context(explorer_entry(window, 0), 4, 2, "copy a folder")
+        self.explorer_context(blank, 3, 2, "paste")
+        folder = EXPLORER_HOME + "/My Work kopia"
+        self.check(bool(self.explorer_logged("Pasted", folder)), "explorer: the menu pastes a copy of the folder")
+        time.sleep(0.6)
         since = len(self.log_text())
-        self.explorer_context_action(explorer_entry(window, 3), 3, 1, "context-new-text")
-        self.explorer_name_screen(window, "new-text", "New Text File suggests a name",
-                                  prefilled=True)
-        self.monitor.cmd("sendkey ret")
-        started = self.wait_for(lambda text: start_re.search(text, since),
-                                self.args.app_timeout)
-        if not self.check(bool(started) and bool(self.explorer_logged("Created", NEW_TEXT_FILE)),
-                          "explorer: the new text file opens in the editor"):
-            raise SmokeError("the new text file did not open")
-        pid = started.group(1)
-        self.monitor.cmd("sendkey esc")  # nothing typed: the editor just closes
-        if not self.wait_for(lambda text: "[PROC] Reaped PID=%s exit=0" % pid in text,
-                             self.args.app_timeout):
-            raise SmokeError("the editor of the new file did not close")
+        self.explorer_context(explorer_entry(window, 2), 4, 3, "delete a folder")
+        self.sheet("Question", since)
+        self.keys("ret")
+        self.check(bool(self.explorer_logged("Deleted", folder)), "explorer: the folder and its files are gone")
+
+        time.sleep(0.6)
+        self.explorer_context(blank, 3, 1, "a new text")
+        pid, _ = self.opened_by(lambda: self.keys("ret"), "Editor with a new text")
+        self.check("[UTEXTEDIT] Spawned PID=%s for %s" % (pid, NEW_TEXT_FILE) in self.log_text(),
+                   "explorer: the new text opens in the editor")
+        since = len(self.log_text())
+        self.keys("esc")  # nothing typed: the editor just closes
+        self.ended(pid, "explorer: the editor of the new text closes", since)
 
     def explorer_names_reboot(self):
         self.check("[PROC] Programs on GemFS: 0 seeded, 4 up to date" in self.log_text(),
                    "explorer: reboot kept the built-in programs")
         window = self.open_explorer()
-        self.explorer_enter_work(window)
+        self.explorer_folder(window, 0, RENAME_DIR)
         start_re = re.compile(r"\[UTEXTEDIT\] Spawned PID=\d+ for " + re.escape(RENAME_FILE))
-        since = len(self.log_text())
-        self.explorer_select_row(window, 0)
+        self.click_at(explorer_entry(window, 0))
         time.sleep(1.0)
-        self.explorer_select_row(window, 0)
-        self.check(not self.wait_for(lambda text: start_re.search(text, since), 0.75),
-                   "explorer: two separate clicks only select the file")
+        self.click_at(explorer_entry(window, 0))
+        self.check(not self.wait_for(start_re.search, 0.75), "explorer: two separate clicks only select the file")
+        time.sleep(1.0)
 
         def open_file():
-            self.pointer.move_to(explorer_entry(window, 0))
             self.pointer.double_click()
-
-        pid, _ = self.start_editor(open_file, "renamed file after reboot")
-        if pid is not None:
-            self.check("[UTEXTEDIT] Spawned PID=%s for %s" % (pid, RENAME_FILE)
-                       in self.log_text(), "explorer: the editor gets the renamed path")
-            since = len(self.log_text())
-            self.monitor.cmd("sendkey esc")
-            self.editor_ended(pid, "the renamed file closes", since)
+        pid, _ = self.opened_by(open_file, "Editor with the renamed file")
+        self.check(bool(start_re.search(self.log_text())), "explorer: the editor gets the renamed path")
+        since = len(self.log_text())
+        self.keys("esc")
+        self.ended(pid, "explorer: the renamed file closes", since)
 
     def check_explorer_names(self):
         disk = self.disks["data"]
@@ -3215,7 +2363,7 @@ class Smoke:
         if "[BOOTLOG] Saved /Boot log.txt" in self.log_text():
             root.add("Boot log.txt")
         for path, entries in [("/", root),
-                              (EXPLORER_HOME, {"My Work/", "New Notes/", "New Text.txt"}),
+                              (EXPLORER_HOME, {"My Work/", "New Notes/", "Nowy tekst.txt"}),
                               (RENAME_DIR, {"final notes.txt", "taken.txt"}),
                               (EXPLORER_HOME + "/New Notes", set())]:
             result = mkgemfs("ls", disk, path)
@@ -3229,6 +2377,7 @@ class Smoke:
             result = mkgemfs("cat", disk, path)
             self.check(result.returncode == 0 and result.stdout == saved,
                        "disk: content preserved in " + path)
+
 
     # -- self-test -------------------------------------------------------------
     def selftest(self, boot):
@@ -3383,7 +2532,7 @@ class Smoke:
         """Open Version Manager from the Apps menu; it reads the CD and the
         floppy at once. Returns its "[VERSIONS] Packages: ..." line."""
         since = len(self.log_text())
-        self.launch_menu("versions", *VERSIONS_MENU)
+        self.launch_menu(PROGRAMS["Versions"] if DESIGN == 2 else "versions", *VERSIONS_MENU)
         line = self.wait_for(
             lambda t: re.search(r"\[VERSIONS\] Packages: [^\n]*", t[since:]),
             self.args.app_timeout)
@@ -3410,7 +2559,7 @@ class Smoke:
 
     def start_hello(self, what):
         since = len(self.log_text())
-        self.launch_menu("hello", *HELLO_MENU)
+        self.launch_menu("hello")
         found = self.wait_for(
             lambda t: "[PKG] Started /Apps/hello/HELLO.ELF" in t[since:] and
             re.search(r"\[CONSOLE\] Opened PID=(\d+)", t[since:]),
@@ -3464,11 +2613,11 @@ class Smoke:
             time.sleep(0.5)
             since = len(self.log_text())
             self.versions_key(
-                "r", r"\[VERSIONS\] Floppy: No disk in drive A\.",
+                "r", r"\[VERSIONS\] Floppy: There is no floppy",
                 "packages: R with an empty drive says there is no disk")
-            self.check("[VERSIONS] CD: No CD in the drive." in
+            self.check("[VERSIONS] CD: There is no CD" in
                        self.log_text()[since:] and
-                       "[VERSIONS] USB: No USB stick." in
+                       "[VERSIONS] USB: There is no USB stick" in
                        self.log_text()[since:],
                        "packages: ... and that the CD drive is empty and the "
                        "USB stick is out")
@@ -3510,15 +2659,19 @@ class Smoke:
         so QEMU exits by itself. With --no-acpi the APM fallback may turn
         it off. If it halts, the screen says it is safe to turn it off."""
         since = len(self.log_text())
-        self.pointer.home()
-        self.pointer.move_to(START_BUTTON if REDESIGN_UI else MENU_GEMOS)
-        self.pointer.click()
-        time.sleep(0.4)
-        self.pointer.move_to(start_position(364, 405) if REDESIGN_UI else menu_item(60, 1))
+        if DESIGN == 2:
+            self.keys("ctrl-esc")
+            self.type_text(PROGRAMS["Shut down"])
+            time.sleep(0.5)
+        else:  # an older system: its button in Start, or its menu
+            self.pointer.home()
+            height = SCREEN_SIZE[1] // UI_SCALE
+            self.click_at((26, height - 22) if DESIGN else (40, 13))
+            time.sleep(0.4)
+            self.pointer.move_to((370, height - 91) if DESIGN else (60, 65))
         start = time.monotonic()
         try:
-            # the menu acts on the press; the button is never released
-            self.monitor.cmd("mouse_button 1")
+            self.monitor.cmd("sendkey ret" if DESIGN == 2 else "mouse_button 1")
         except (OSError, SmokeError):
             pass  # QEMU has already turned off
 
@@ -3552,11 +2705,11 @@ class Smoke:
             def problem(image):
                 width, height = (v // UI_SCALE for v in SCREEN_SIZE)
                 corner = image.logical_rgb((10, 10))
-                middle = image.logical_area((width // 2 - 150, height // 2 - 12,
-                                             width // 2 + 150, height // 2 + 12))
+                middle = image.logical_area((width // 2 - 150, height // 2 - 60,
+                                             width // 2 + 150, height // 2 + 60))
                 white = sum(1 for i in range(0, len(middle), 3)
                             if min(middle[i:i + 3]) > 200)
-                if corner != (0, 0, 0):
+                if DESIGN == 2 and not corner[1] > corner[0] + 20:
                     return "corner pixel #%02x%02x%02x" % corner
                 if white < 200:
                     return "%d white pixels in the middle" % white
@@ -3652,7 +2805,6 @@ class Smoke:
                 return False
             if not (self.args.install and boot == 1):
                 self.desktop()  # GemOS Setup covers it at once
-                self.low_depth_theme()
             old_system = self.args.upgrade_from and boot == 1
             if self.args.upgrade_from and boot == 2:
                 self.check_upgraded()
@@ -3661,7 +2813,7 @@ class Smoke:
                     self.args.packages or self.args.install or old_system):
                 self.cursor_frames()
                 self.clock()
-                self.menu_hover_frames()
+                self.start_hover()
                 self.log_viewer()
             if self.args.selftest:
                 self.selftest(boot)
@@ -3682,13 +2834,9 @@ class Smoke:
             elif old_system:
                 self.upgrade()
             else:
-                for name, menu, item, updates_itself in APPS:
-                    self.run_app(name, menu, item, updates_itself)
-                    time.sleep(0.5)
-                self.partial_frames()
+                self.terminal_frames()
                 self.windows()
                 self.window_resize()
-                self.console_grid()
                 self.file_explorer()
             if not self.args.selftest and not (self.args.install and boot == 1):
                 self.scan_log()

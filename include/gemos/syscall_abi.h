@@ -65,6 +65,27 @@ enum {
   SYS_files_media = 44,
   SYS_open_path_as = 45,
   SYS_window_actions = 46, /* gemos_window_menu_t, position supplied by WM */
+  /* (handle, width, height): pixels for a window of drawing commands.
+   * SYS_canvas_present fills them, GEMOS_DRAW_CANVAS shows them. */
+  SYS_window_pixels = 47,
+  SYS_window_sheet = 48,  /* include/gemos/sheet_abi.h */
+  SYS_window_answer = 49,
+  SYS_window_title = 50,  /* (handle, title) */
+  /* (text, bytes | size << 16, width, uint32_t *used): how many of up to 512
+   * bytes fit in width points, whole letters; used: how wide they are */
+  SYS_text_fit = 51,
+  /* One clipboard of text for every program, at most 128 KB:
+   * put(text, bytes); get(buffer, capacity) returns its length */
+  SYS_clipboard_put = 52,
+  SYS_clipboard_get = 53,
+  /* -1: returns 1 when the interface speaks Polish, 0 for English. 0 and 1
+   * choose it, only while GemOS is being installed. */
+  SYS_language = 54,
+  /* (text, buffer, capacity): a text of the interface in the chosen language */
+  SYS_words = 55,
+  /* (name of kernel/ui/theme.h): the colour it stands for now, for a program
+   * that draws pixels; GEMOS_WINDOW_COLORS tells when it changes */
+  SYS_color = 56,
 };
 
 /* timeout_ms for SYS_console_wait_event: no timeout */

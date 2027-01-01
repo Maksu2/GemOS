@@ -9,13 +9,13 @@ mod layout;
 mod rtf;
 mod view;
 
-use alloc::{vec, vec::Vec};
+use alloc::{boxed::Box, vec, vec::Vec};
 use core::ffi::{CStr, c_char};
 use editor::{Action, Editor, PathName};
 use font::{Cache, Face};
-use gemos::{Result, WAIT_FOREVER, canvas::{Canvas, Event, Rect, Surface}, debug_write,
-            read_file, window::{Icon, Key}};
-use view::{H, W, contains};
+use gemos::{Result, WAIT_FOREVER, debug_write, read_file, t, theme,
+            window::{Align, Event, Frame, Icon, Key, MenuItem, Rect, Window}};
+use view::View;
 
 const FILES: [&CStr; 8] = [
     c"/Apps/rich-text/SANS.GFN", c"/Apps/rich-text/SERIF.GFN",
@@ -33,98 +33,83 @@ fn faces() -> Option<Vec<Face>> {
     }).collect()
 }
 
-fn click(editor: &mut Editor, faces: &[Face], x: i32, y: i32) -> bool {
-    if editor.confirmation.is_some() || editor.prompt.is_some() {
-        if contains(view::CANCEL, x, y) {
-            editor.confirmation = None;
-            editor.prompt = None;
-            editor.status = "";
-        } else if contains(view::APPLY, x, y) {
-            if let Some(action) = editor.confirmation {
-                return editor.perform(action);
-            }
-            editor.submit_prompt();
-        }
-        return true;
+const MENU_NEW: u32 = 1;
+const MENU_OPEN: u32 = 2;
+const MENU_SAVE_AS: u32 = 3;
+
+fn click(editor: &mut Editor, view: &View, window: &Window, faces: &[Face], x: i32, y: i32) -> bool {
+    if editor.modified && view::save_button(view.width).contains(x, y) {
+        return editor.save_or_ask(window, false, None);
     }
-    if editor.font_menu {
-        editor.font_menu = false;
-        if let Some(index) = (0..8).find(|&i| contains(view::font_choice(i), x, y)) {
-            editor.face(index as u8);
-        }
-        return true;
-    }
-    if editor.size_menu {
-        editor.size_menu = false;
-        if let Some(i) = (0..=view::POINT_SIZES.len()).find(|&i| contains(view::size_choice(i), x, y)) {
-            if let Some(&size) = view::POINT_SIZES.get(i) { editor.size(size); }
-            else { editor.size_prompt(); }
-        }
-        return true;
-    }
-    if contains(view::NEW, x, y) { return editor.request(Action::New); }
-    if contains(view::OPEN, x, y) { return editor.request(Action::Open); }
-    if contains(view::SAVE, x, y) { editor.save_as(false); }
-    else if contains(view::SAVE_AS, x, y) { editor.save_as(true); }
-    else if contains(view::FONT, x, y) { editor.font_menu = true; }
-    else if contains(view::SIZE, x, y) { editor.size_menu = true; }
-    else if let Some((_, _, flag)) = view::STYLES.iter().find(|(r, _, _)| contains(*r, x, y)) {
+    if view::FACE.contains(x, y) {
+        view::face_menu(window);
+    } else if view::SIZE.contains(x, y) {
+        view::size_menu(window);
+    } else if let Some((_, flag)) = view::STYLES.iter().find(|(area, _)| area.contains(x, y)) {
         editor.toggle(*flag);
-    } else if contains(view::PAGE, x, y) {
+    } else if y >= editor.page.y {
+        editor.status = b"";
         editor.hit(x, y, faces, false);
-    } else if contains(view::UP, x, y) || contains(view::DOWN, x, y) {
-        editor.page(faces, if contains(view::UP, x, y) { -1 } else { 1 }, false);
     }
     true
 }
 
 fn run(path: Option<PathName>) -> Result<()> {
-    let window = Canvas::open_unicode(c"Rich Text", W as u32, H as u32, Icon::RichText, true)?;
-    let mut pixels = vec![0u32; (W * H) as usize];
-    let entire = Rect { x: 0, y: 0, w: W, h: H };
+    let window = Window::open_whole(c"\x01Rich Text", view::WIDTH as u32, view::HEIGHT as u32, Icon::RichText)?;
+    let mut frame = Box::new(Frame::new());
     let Some(faces) = faces() else {
-        let mut canvas = Surface::new(&mut pixels, W, H, W)?;
-        canvas.fill(entire, 0xf1efe8);
-        canvas.text(gemos::canvas::Point { x: 18, y: 18 },
-                    c"Missing or invalid fonts. Install the Rich Text GPK.", 16, 0x191a1b)?;
-        window.present(&canvas, entire)?;
+        frame.fill(Rect::new(0, 0, view::WIDTH, view::HEIGHT), theme::PAPER);
+        frame.label(Rect::new(0, 0, view::WIDTH, view::HEIGHT), theme::TEXT, Align::Middle, theme::ERROR,
+                    t!("The typefaces are missing: install Rich Text again"));
+        window.present(&frame)?;
         loop {
-            if matches!(window.wait(WAIT_FOREVER)?,
-                        Some(Event::CloseRequested | Event::Key { down: true, key: Key::Escape, .. })) {
+            if matches!(window.wait_event(WAIT_FOREVER)?,
+                        Some(Event::CloseRequested | Event::Key { key: Key::Escape, .. })) {
                 return Ok(());
             }
         }
     };
     debug_write("[RICHTEXT] Loaded eight fonts\n");
+    let _ = window.actions(&[MenuItem::new(MENU_NEW, t!("New document")), MenuItem::new(MENU_OPEN, t!("Open")),
+                             MenuItem::new(MENU_SAVE_AS, t!("Save as"))]);
     let mut editor = Editor::new();
+    let mut view = View::new();
+    editor.resize(view.width, view.height);
     if let Some(path) = path { editor.open(path); }
     let mut cache = Cache::new();
     let mut repaint = true;
     loop {
-        let event = window.wait(if repaint { 0 } else { WAIT_FOREVER })?;
-        if matches!(event, Some(Event::Tick(_))) {
-            editor.prepare(&faces);
-            let mut canvas = Surface::new(&mut pixels, W, H, W)?;
-            view::draw(&mut canvas, &editor, &faces, &mut cache);
-            window.present(&canvas, entire)?;
-            repaint = false;
+        // What waits is taken first: one frame shows all of it.
+        let Some(event) = window.wait_event(if repaint { 0 } else { WAIT_FOREVER })? else {
+            if repaint {
+                editor.prepare(&faces);
+                view.draw(&window, &mut frame, &editor, &faces, &mut cache)?;
+                repaint = false;
+            }
             continue;
-        }
-        // Consume deferred input before copying another full canvas. Lay out
-        // edits first, so a queued cursor move uses the current document.
+        };
         if repaint { editor.prepare(&faces); }
         let mut changed = true;
         let keep_open = match event {
-            Some(Event::CloseRequested) => editor.request(Action::Close),
-            Some(Event::Key { down: true, key, modifiers, .. }) if key != Key::Byte(0) =>
-                editor.key(&faces, key, modifiers),
-            Some(Event::LeftPress(point)) => click(&mut editor, &faces, point.x, point.y),
-            Some(Event::Move(point)) if editor.prompt.is_none() && editor.confirmation.is_none()
-                                        && !editor.font_menu && !editor.size_menu => {
-                changed = editor.hit(point.x, point.y, &faces, true);
+            Event::CloseRequested => editor.request(&window, Action::Close),
+            Event::Key { key, control, shift, .. } if key != Key::Byte(0) =>
+                editor.key(&window, &faces, key, u32::from(control) | u32::from(shift) << 1),
+            Event::LeftPress(point) => click(&mut editor, &view, &window, &faces, point.x, point.y),
+            Event::PointerMove(point) => { changed = editor.hit(point.x, point.y, &faces, true); true }
+            Event::LeftRelease => { editor.release(); changed = false; true }
+            Event::Resize { width, height } => {
+                view.width = width;
+                view.height = height;
+                editor.resize(width, height);
                 true
             }
-            Some(Event::LeftRelease(_)) => { editor.release(); changed = false; true }
+            Event::Answer(answer) => editor.answered(&window, answer),
+            Event::Menu(MENU_NEW) => editor.request(&window, Action::New),
+            Event::Menu(MENU_OPEN) => editor.request(&window, Action::Open),
+            Event::Menu(MENU_SAVE_AS) => editor.save_or_ask(&window, true, None),
+            Event::Menu(size @ view::SIZE_MENU..) => { editor.size((size - view::SIZE_MENU) as u8); true }
+            Event::Menu(face @ view::FACE_MENU..) => { editor.face((face - view::FACE_MENU) as u8); true }
+            Event::Colors => true,
             _ => { changed = false; true }
         };
         if !keep_open { return Ok(()); }

@@ -1,15 +1,13 @@
-# Rich Text w GemOS 0.9
+# Rich Text 
 
-**Apps → Rich Text** otwiera nowy dokument. Files otwiera pliki `.rtf`
-przez Rich Text po instalacji aplikacji. Pliki `.txt` nadal otwierają się
-w zwykłym Text Editorze. Na górnym pasku wybierasz rodzinę i rozmiar oraz
-włączasz pogrubienie, kursywę, podkreślenie i przekreślenie. Zmiana działa
-na zaznaczony tekst lub na wpisywane następnie znaki. Zaznaczasz myszą
-albo klawiszami z Shift. `Ctrl+A` zaznacza całość, `Ctrl+B/I/U/T` przełącza
-odpowiednie style, `Ctrl+O` otwiera, `Ctrl+S` zapisuje, a `Ctrl+Shift+S`
-otwiera Zapisz jako. `Page Up` i `Page Down` przewijają przez dokument.
-Zapisz jako pyta o potwierdzenie zastąpienia istniejącego pliku.
-Format dysku GemFS pozostaje bez zmian.
+Rich Text stoi w doku, gdy jest zainstalowany. Files otwiera w nim pliki
+`.rtf`, a `.txt` zostają w Edytorze. Pod paskiem wybierasz krój i rozmiar
+oraz pogrubienie, kursywę, podkreślenie i przekreślenie; zmiana działa na
+zaznaczony tekst albo na znaki wpisywane dalej. Rozmiary spoza listy, od 5
+do 100 pt, daje `Ctrl` z `+` i `-`. `Ctrl+A` zaznacza całość, `Ctrl+B/I/U/T`
+przełącza style, `Ctrl+C/X/V` używa wspólnego schowka (sam tekst), `Ctrl+O`
+otwiera, `Ctrl+S` zapisuje, `Ctrl+Shift+S` pyta o nową nazwę. Te same
+polecenia są pod strzałką obok przycisków okna.
 
 ## Instalacja z USB
 
@@ -58,10 +56,10 @@ Ich nazwy, źródła, zakres glifów i transformację opisują
 Pliki `.GFN` zawierają metryki i uproszczone krawędzie konturów. Rust
 waliduje granice i rasteruje je w procesie edytora. Kursywa i pogrubienie
 powstają z konturów podczas rasteryzacji. Cache masek ma limit 128 KiB.
-Płótno 698×472 potrzebuje około 1,26 MiB na bufor w procesie i tyle samo
-na kopię w jądrze. Osiem plików konturów zajmuje 289 376 bajtów.
-Fonty są osobnymi plikami na GemFS. Inter z jądra rysuje pasek narzędzi
-i pozostaje fontem systemu.
+Strona rysuje się w buforze wielkości okna: w procesie i, jako kopia,
+w jądrze. Osiem plików konturów zajmuje 289 376 bajtów.
+Fonty są osobnymi plikami na GemFS. Pasek narzędzi rysuje system
+swoimi literami.
 
 `make all check-cpu` buduje obie paczki oraz sprawdza ELF Rich Text.
 Zwykły build używa gotowych `.GFN`. Regeneracja wymaga Python fontTools

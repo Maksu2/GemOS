@@ -115,10 +115,8 @@ def boot_package(launcher, environment, output, disk, create_folder):
                 raise smoke.SmokeError("GemOS did not reach the desktop with the packaged disk")
             if create_folder:
                 explorer = run.open_explorer()
-                run.explorer_new_folder(explorer)
-                run.explorer_name_screen(explorer, "new-folder", "name field opens")
-                run.type_text(FOLDER + "\n")
-                run.explorer_name_screen(explorer, "saved", "named folder saved", editing=False)
+                run.explorer_context(smoke.explorer_entry(explorer, 6), 2, 0, "nothing under the mouse")
+                run.named(lambda: run.type_text(FOLDER + "\n"), "the named folder is created")
             run.shutdown()
             run.check_gemfs("after shutdown")
             listing = smoke.mkgemfs("ls", str(disk), smoke.EXPLORER_HOME)

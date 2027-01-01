@@ -1,210 +1,166 @@
-use alloc::string::String;
-use core::{ffi::CStr, fmt::Write};
-use gemos::canvas::{Point, Rect, Surface};
+//! The window: the system draws its bar and controls, the page is its own
+//! pixels in the document's typefaces.
+use gemos::Result;
+use gemos::t;
+use gemos::theme::*;
+use gemos::window::{Align, Frame, MenuItem, Rect, Window, color, look, text_width};
+
 use crate::{
-    editor::{Editor, PAGE_H, PAGE_W, PAGE_X, PAGE_Y, PromptKind, filename},
+    editor::{Editor, stem},
     font::{Cache, Face},
     layout::advance,
     rtf::{BOLD, ITALIC, NAMES, STRIKE, UNDERLINE},
 };
 
-pub const W: i32 = 698;
-pub const H: i32 = 472;
-use gemos::theme::{ACCENT, CHROME, COMMAND_HEIGHT, FRAME, GHOST_HEIGHT, GHOST_RADIUS,
-                   HOVER, INK, MUTED, PAPER, PANEL, PILL_RADIUS, RULE, SELECTION_INK,
-                   STATUS_HEIGHT};
-
-const BG: u32 = PAPER;
-const SELECT: u32 = ACCENT;
-
-const fn rect(x: i32, y: i32, w: i32, h: i32) -> Rect { Rect { x, y, w, h } }
-
-pub const NEW: Rect = rect(8, 3, 48, GHOST_HEIGHT as i32);
-pub const OPEN: Rect = rect(56, 3, 51, GHOST_HEIGHT as i32);
-pub const SAVE: Rect = rect(107, 3, 50, GHOST_HEIGHT as i32);
-pub const SAVE_AS: Rect = rect(157, 3, 65, GHOST_HEIGHT as i32);
-pub const FONT: Rect = rect(235, 3, 148, GHOST_HEIGHT as i32);
-pub const SIZE: Rect = rect(391, 3, 76, GHOST_HEIGHT as i32);
-pub const STYLES: [(Rect, &str, u8); 4] = [
-    (rect(481, 5, 30, 28), "B", BOLD), (rect(513, 5, 30, 28), "I", ITALIC),
-    (rect(545, 5, 30, 28), "U", UNDERLINE), (rect(577, 5, 30, 28), "S", STRIKE),
+pub const WIDTH: i32 = 632;
+pub const HEIGHT: i32 = 478;
+const ROW: i32 = 42;
+pub const FACE: Rect = Rect::new(18, ROW, 118, 28);
+pub const SIZE: Rect = Rect::new(142, ROW, 62, 28);
+pub const POINT_SIZES: [u8; 8] = [10, 12, 14, 16, 20, 24, 36, 48];
+pub const STYLES: [(Rect, u8); 4] = [
+    (Rect::new(216, ROW, 28, 28), BOLD), (Rect::new(248, ROW, 28, 28), ITALIC),
+    (Rect::new(280, ROW, 28, 28), UNDERLINE), (Rect::new(312, ROW, 28, 28), STRIKE),
 ];
-pub const POINT_SIZES: [u8; 8] = [8, 10, 12, 14, 16, 20, 24, 36];
-pub const PAGE: Rect = rect(PAGE_X, PAGE_Y, PAGE_W, PAGE_H);
-pub const UP: Rect = rect(667, 104, 17, 22);
-pub const DOWN: Rect = rect(667, 402, 17, 22);
-pub const APPLY: Rect = rect(384, 221, 89, 30);
-pub const CANCEL: Rect = rect(482, 221, 81, 30);
+/// Actions of the two menus: a typeface, a size in points
+pub const FACE_MENU: u32 = 100;
+pub const SIZE_MENU: u32 = 200;
 
-pub fn contains(r: Rect, x: i32, y: i32) -> bool {
-    r.x <= x && x < r.x + r.w && r.y <= y && y < r.y + r.h
+pub struct View {
+    pub width: i32,
+    pub height: i32,
+    /// The page's pixels, as large as the largest page so far
+    pixels: alloc::vec::Vec<u32>,
+    room: (i32, i32),
 }
 
-pub fn font_choice(i: usize) -> Rect { rect(FONT.x + 4, 43 + 27 * i as i32, FONT.w - 8, 27) }
-pub fn size_choice(i: usize) -> Rect { rect(SIZE.x + 4, 43 + 27 * i as i32, SIZE.w - 8, 27) }
-
-fn text(s: &mut Surface<'_>, x: i32, y: i32, size: u32, color: u32, value: &str) {
-    let mut bytes = [0u8; 128];
-    let mut n = value.len().min(127);
-    while !value.is_char_boundary(n) { n -= 1; }
-    bytes[..n].copy_from_slice(&value.as_bytes()[..n]);
-    if let Ok(value) = CStr::from_bytes_with_nul(&bytes[..=n]) {
-        let _ = s.text(Point { x, y }, value, size, color);
+fn number(mut value: u32, out: &mut [u8; 4]) -> &[u8] {
+    let mut at = out.len();
+    loop {
+        at -= 1;
+        out[at] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 || at == 0 { return &out[at..]; }
     }
 }
 
-fn button(s: &mut Surface<'_>, r: Rect, title: &str, active: bool) {
-    if active { s.round(r, GHOST_RADIUS as i32, ACCENT); }
-    text(s, r.x + 8, r.y + 5, 14, if active { SELECTION_INK } else { INK }, title);
+pub fn save_button(width: i32) -> Rect {
+    let wide = (text_width(t!("Save"), STRONG) + 26).max(64);
+    Rect::new(width - 94 - 27 - wide, 6, wide, 28)
 }
 
-fn dropdown(s: &mut Surface<'_>, r: Rect, title: &str) {
-    s.round(r, GHOST_RADIUS as i32, RULE);
-    s.round(rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2), GHOST_RADIUS as i32 - 1, PAPER);
-    button(s, r, title, false);
-    text(s, r.x + r.w - 17, r.y + 6, 13, MUTED, "⌄");
+pub fn face_menu(window: &Window) {
+    let items: [MenuItem; 8] = core::array::from_fn(|i| MenuItem::new(FACE_MENU + i as u32, NAMES[i].as_bytes()));
+    let _ = window.menu(FACE.x, FACE.y + 32, &items);
 }
 
-fn bounded(s: &mut Surface<'_>, clip: Rect, area: Rect, color: u32) {
-    let x = clip.x.max(area.x);
-    let y = clip.y.max(area.y);
-    let w = (clip.x + clip.w).min(area.x + area.w) - x;
-    let h = (clip.y + clip.h).min(area.y + area.h) - y;
-    if w > 0 && h > 0 { s.fill(rect(x, y, w, h), color); }
+pub fn size_menu(window: &Window) {
+    let items: [MenuItem; 8] = core::array::from_fn(|i| {
+        let size = u32::from(POINT_SIZES[i]);
+        MenuItem::new(SIZE_MENU + size, number(size, &mut [0; 4]))
+    });
+    let _ = window.menu(SIZE.x, SIZE.y + 32, &items);
 }
 
-fn document(s: &mut Surface<'_>, editor: &Editor, faces: &[Face], cache: &mut Cache) {
-    s.fill(rect(13, 83, 674, 355), RULE);
-    s.fill(rect(14, 84, 672, 353), PAPER);
-    let selection = editor.selection();
-    for line in &editor.lines[editor.lines.partition_point(|r| r.top + r.height <= editor.scroll)..] {
-        let y = PAGE_Y + line.top - editor.scroll;
-        if y >= PAGE_Y + PAGE_H { break; }
-        let baseline = PAGE_Y + line.baseline - editor.scroll;
-        let lo = selection.start.max(line.start);
-        let hi = selection.end.min(line.end);
-        if lo < hi {
-            let x = line.x_at(faces, &editor.cells, lo);
-            let width = line.x_at(faces, &editor.cells, hi) - x;
-            bounded(s, PAGE, rect(PAGE_X + x, y, width, line.height), SELECT);
-        }
-        let mut x = 0;
-        for (i, &cell) in editor.cells[line.start..line.end].iter().enumerate() {
-            let ink = if selection.contains(&(line.start + i)) { SELECTION_INK } else { INK };
-            let width = advance(faces, cell, x);
-            if !matches!(cell.ch, ' ' | '\t') {
-                let mask = cache.get(&faces[cell.style.face as usize], cell.ch, cell.style);
-                mask.paint(s.pixels_mut(), W, PAGE, PAGE_X + x, baseline, ink);
+impl View {
+    pub fn new() -> Self {
+        Self { width: WIDTH, height: HEIGHT, pixels: alloc::vec::Vec::new(), room: (0, 0) }
+    }
+
+    fn fill(&mut self, page: Rect, area: Rect, ink: u32) {
+        let (left, right) = (area.x.max(0), (area.x + area.w).min(page.w));
+        for y in area.y.max(0)..(area.y + area.h).min(page.h) {
+            if left < right {
+                let row = (y * self.room.0) as usize;
+                self.pixels[row + left as usize..row + right as usize].fill(ink);
             }
-            let size = i32::from(cell.style.size);
-            let stroke = (size / 27).max(1);
-            if cell.style.flags & UNDERLINE != 0 {
-                bounded(s, PAGE, rect(PAGE_X + x, baseline + 2, width, stroke), ink);
-            }
-            if cell.style.flags & STRIKE != 0 {
-                bounded(s, PAGE, rect(PAGE_X + x, baseline - size / 3, width, stroke), ink);
-            }
-            x += width;
         }
     }
-    if editor.prompt.is_none() && editor.confirmation.is_none() && !editor.font_menu && !editor.size_menu {
+
+    fn draw_page(&mut self, window: &Window, editor: &Editor, faces: &[Face], cache: &mut Cache) -> Result<()> {
+        let page = Rect::new(editor.page.x, editor.page.y, editor.page.w.min(1024), editor.page.h.min(768));
+        if page.w > self.room.0 || page.h > self.room.1 {
+            self.room = (page.w.max(self.room.0), page.h.max(self.room.1));
+            window.make_pixels(self.room.0 as u32, self.room.1 as u32)?;
+            self.pixels = alloc::vec![0; (self.room.0 * self.room.1) as usize];
+        }
+        let (paper, ink, pick, accent) = (color(PAPER), color(INK), color(PICK), color(ACCENT));
+        let clip = Rect::new(0, 0, page.w, page.h);
+        self.fill(page, clip, paper);
+        let selection = editor.selection();
+        for line in &editor.lines[editor.lines.partition_point(|r| r.top + r.height <= editor.scroll)..] {
+            let y = line.top - editor.scroll;
+            if y >= page.h { break; }
+            let baseline = line.baseline - editor.scroll;
+            let lo = selection.start.max(line.start);
+            let hi = selection.end.min(line.end);
+            if lo < hi {
+                let x = line.x_at(faces, &editor.cells, lo);
+                let width = line.x_at(faces, &editor.cells, hi) - x;
+                self.fill(page, Rect::new(x, y, width, line.height), pick);
+            }
+            let mut x = 0;
+            for &cell in &editor.cells[line.start..line.end] {
+                let width = advance(faces, cell, x);
+                if !matches!(cell.ch, ' ' | '\t') {
+                    let mask = cache.get(&faces[cell.style.face as usize], cell.ch, cell.style);
+                    mask.paint(&mut self.pixels, self.room.0, clip, x, baseline, ink);
+                }
+                let size = i32::from(cell.style.size);
+                let stroke = (size / 27).max(1);
+                if cell.style.flags & UNDERLINE != 0 {
+                    self.fill(page, Rect::new(x, baseline + 2, width, stroke), ink);
+                }
+                if cell.style.flags & STRIKE != 0 {
+                    self.fill(page, Rect::new(x, baseline - size / 3, width, stroke), ink);
+                }
+                x += width;
+            }
+        }
         let line = &editor.lines[editor.line_index()];
-        let x = PAGE_X + line.x_at(faces, &editor.cells, editor.cursor);
-        bounded(s, PAGE, rect(x, PAGE_Y + line.top - editor.scroll + 2,
-                             1, line.height - 3), ACCENT);
+        let x = line.x_at(faces, &editor.cells, editor.cursor);
+        self.fill(page, Rect::new(x.min(page.w - 2), line.top - editor.scroll + 2, 2, line.height - 3), accent);
+        window.put_pixels(&self.pixels, self.room.0 as u32, clip)
     }
-    s.fill(rect(667, 128, 17, 272), PANEL);
-    let last = editor.lines.last().unwrap();
-    let height = (last.top + last.height).max(PAGE_H);
-    let thumb = (272 * PAGE_H / height).max(18);
-    let position = if height == PAGE_H { 0 } else {
-        (272 - thumb) * editor.scroll / (height - PAGE_H)
-    };
-    s.fill(rect(669, 128 + position, 13, thumb), RULE);
-    button(s, UP, "^", false);
-    button(s, DOWN, "v", false);
-}
 
-fn dialog(s: &mut Surface<'_>, editor: &Editor) {
-    s.round(rect(123, 135, 452, 128), 10, FRAME);
-    s.round(rect(124, 136, 450, 126), 9, PANEL);
-    if editor.confirmation.is_some() {
-        text(s, 138, 148, 19, INK, "Discard unsaved changes?");
-        text(s, 138, 181, 14, MUTED, "Cancel to return to the document and save it.");
-        button(s, APPLY, "Discard", true);
-    } else if let Some(prompt) = &editor.prompt {
-        let title = match prompt.kind {
-            PromptKind::Open => "Open RTF",
-            PromptKind::Save if prompt.replace => "Replace existing RTF?",
-            PromptKind::Save => "Save RTF as",
-            PromptKind::Size => "Font size (5 to 100 pt)",
-        };
-        text(s, 138, 148, 19, INK, title);
-        s.fill(rect(139, 179, 412, 29), if prompt.select_all { SELECT } else { PAPER });
-        let mut start = prompt.cursor.saturating_sub(39);
-        while !prompt.text.is_char_boundary(start) { start += 1; }
-        let before = &prompt.text[start..prompt.cursor];
-        let mut display = String::from(before);
-        display.push('|');
-        display.extend(prompt.text[prompt.cursor..].chars()
-                       .take(48usize.saturating_sub(before.chars().count())));
-        text(s, 145, 185, 14, if prompt.select_all { SELECTION_INK } else { INK }, &display);
-        button(s, APPLY, if prompt.replace { "Replace" } else { "OK" }, true);
-    }
-    button(s, CANCEL, "Cancel", false);
-}
-
-pub fn draw(s: &mut Surface<'_>, editor: &Editor, faces: &[Face], cache: &mut Cache) {
-    s.fill(rect(0, 0, W, H), BG);
-    s.fill(rect(0, 0, W, COMMAND_HEIGHT as i32), CHROME);
-    s.fill(rect(0, H - STATUS_HEIGHT as i32, W, STATUS_HEIGHT as i32), CHROME);
-    s.fill(rect(227, 8, 1, 22), RULE);
-    s.fill(rect(472, 8, 1, 22), RULE);
-    s.round(rect(479, 3, 130, 32), PILL_RADIUS as i32, HOVER);
-    button(s, NEW, "New", false);
-    button(s, OPEN, "Open", false);
-    button(s, SAVE, "Save", false);
-    button(s, SAVE_AS, "Save as", false);
-    dropdown(s, FONT, NAMES[editor.style.face as usize]);
-    let mut label = String::new();
-    let _ = write!(label, "{} pt", editor.style.size);
-    dropdown(s, SIZE, &label);
-    for (r, label, flag) in STYLES {
-        button(s, r, label, editor.style.flags & flag != 0);
-    }
-    let filename = filename(editor.path.as_ref().map(|path| path.cstr()));
-    label.clear();
-    label.push_str(filename);
-    if editor.modified { label.push_str(" *"); }
-    text(s, 15, 57, 15, INK, &label);
-    label.clear();
-    let _ = write!(label, "{} / 16384 chars", editor.cells.len());
-    text(s, W - 132, 58, 13, MUTED, &label);
-    document(s, editor, faces, cache);
-    let status = if editor.status.is_empty() {
-        "Ctrl+S Save    Ctrl+B Bold    Ctrl+I Italic    Ctrl+U Underline    Ctrl+T Strike"
-    } else {
-        editor.status
-    };
-    text(s, 15, 445, 14, if editor.status.is_empty() { MUTED } else { INK }, status);
-    if editor.font_menu || editor.size_menu {
-        let (control, items) = if editor.font_menu { (FONT, NAMES.len()) }
-                               else { (SIZE, POINT_SIZES.len() + 1) };
-        let height = 8 + 27 * items as i32;
-        s.round(rect(control.x, 39, control.w, height), 10, FRAME);
-        s.round(rect(control.x + 1, 40, control.w - 2, height - 2), 9, PANEL);
-        if editor.font_menu {
-            for (i, &name) in NAMES.iter().enumerate() {
-                button(s, font_choice(i), name, i == editor.style.face as usize);
-            }
-        } else {
-            for (i, &size) in POINT_SIZES.iter().enumerate() {
-                label.clear();
-                let _ = write!(label, "{} pt", size);
-                button(s, size_choice(i), &label, editor.style.size == size);
-            }
-            button(s, size_choice(POINT_SIZES.len()), "Custom", false);
+    pub fn draw(&mut self, window: &Window, frame: &mut Frame, editor: &Editor, faces: &[Face],
+                cache: &mut Cache) -> Result<()> {
+        self.draw_page(window, editor, faces, cache)?;
+        let save = save_button(self.width);
+        frame.clear();
+        frame.fill(Rect::new(0, 0, self.width, self.height), PAPER);
+        let name = stem(editor.path.as_ref().map(|path| path.cstr()));
+        let room = save.x - 44;
+        frame.label(Rect::new(20, 0, room, 40), STRONG, Align::Left, MUTED, name);
+        if editor.modified {
+            frame.round(Rect::new(20 + text_width(name, STRONG).min(room) + 7, 17, 6, 6), 3, ACCENT);
+            frame.button(save, look::MAIN, t!("Save"));
         }
+        frame.pulldown(FACE, 0, NAMES[editor.style.face as usize].as_bytes());
+        frame.pulldown(SIZE, 0, number(u32::from(editor.style.size), &mut [0; 4]));
+        for ((area, flag), letter) in STYLES.into_iter().zip([b"B", b"I", b"U", b"S"]) {
+            let on = editor.style.flags & flag != 0;
+            let ink = if on { ACCENT } else { INK };
+            frame.row(area, if on { look::CHOSEN } else { 0 });
+            frame.label(area, if flag == BOLD { TITLE } else { BODY }, Align::Middle, ink, letter);
+            if flag == UNDERLINE { frame.fill(Rect::new(area.x + 9, area.y + 21, 10, 1), ink); }
+            if flag == STRIKE { frame.fill(Rect::new(area.x + 8, area.y + 14, 12, 1), ink); }
+        }
+        let page = editor.page;
+        frame.pixels(Rect::new(page.x, page.y, page.w.min(1024), page.h.min(768)), 0, 0);
+        let last = editor.lines.last().map_or(0, |line| line.top + line.height);
+        if last > page.h {
+            let height = (page.h * page.h / last).max(24);
+            let y = page.y + (page.h - height) * editor.scroll / (last - page.h);
+            frame.round(Rect::new(self.width - 18, y.min(page.y + page.h - height), 6, height), 3, TRACK);
+        }
+        if !editor.status.is_empty() {
+            let width = (text_width(editor.status, TEXT) + 32).min(self.width - 24);
+            let note = Rect::new((self.width - width) / 2, self.height - 40, width, 30);
+            frame.round(note, 9, RING);
+            frame.round(Rect::new(note.x + 1, note.y + 1, note.w - 2, note.h - 2), 8, SIDE);
+            frame.label(Rect::new(note.x + 12, note.y, note.w - 24, note.h), TEXT, Align::Middle, ERROR, editor.status);
+        }
+        window.present(frame)
     }
-    if editor.prompt.is_some() || editor.confirmation.is_some() { dialog(s, editor); }
 }

@@ -10,7 +10,10 @@
 #include "../../ui/theme.h"
 #include "../../ui/ui_scale.h"
 #include "../../include/gui_loop.h"
+#include "../../setup/setup.h"
+#include "../sheet.h"
 #include "../topbar/topbar.h"
+#include "../../ui/kit.h"
 #include "../../ui/round.h"
 #include "../../gfx/icons.h"
 #include <stddef.h>
@@ -72,8 +75,9 @@ static rect_t wm_resize_from;
 #define BORDER_W WINDOW_BORDER_W
 
 /* Title bar controls. Drawing and hit testing share these positions. */
-#define BTN_WIDTH 40
-#define BTN_HEIGHT 32
+#define BTN_SIZE 26
+#define BTN_PACE 27
+#define BTN_EDGE 10
 
 /* "[WM] <what> x= y= w= h=", read by tools/smoke.py */
 static void wm_log_rect(const char *what, rect_t rect) {
@@ -123,8 +127,13 @@ static bool wm_visible(const window_t *win) {
  * clicks, opening and closing need no full frame. */
 static void wm_damage_frame(const window_t *win) {
   if (win && wm_visible(win)) {
-    kernel_damage(win->frame_rect.x, win->frame_rect.y, win->frame_rect.w,
-                  win->frame_rect.h);
+    rect_t r = win->maximized ? win->frame_rect : ui_shadow_bounds(win->frame_rect, &ui_shadow_window);
+    kernel_damage(r.x, r.y, r.w, r.h);
+    rect_t sheet = sheet_area(win);
+    if (sheet.w) {
+      sheet = ui_shadow_bounds(sheet, &ui_shadow_sheet);
+      kernel_damage(sheet.x, sheet.y, sheet.w, sheet.h);
+    }
   }
 }
 
@@ -158,8 +167,8 @@ static void wm_set_focus(window_t *win) {
 
 static rect_t wm_button(const window_t *win, int from_right) {
   return (rect_t){
-      win->x + win->width - BORDER_W - (from_right + 1) * BTN_WIDTH,
-      win->y + BORDER_W + (TITLE_BAR_H - BTN_HEIGHT) / 2, BTN_WIDTH, BTN_HEIGHT};
+      win->x + win->width - BTN_EDGE - BTN_SIZE - from_right * BTN_PACE,
+      win->y + (UI_BAR_HEIGHT - BTN_SIZE) / 2, BTN_SIZE, BTN_SIZE};
 }
 
 /* Helper to unlink a window safely */
@@ -303,6 +312,7 @@ void wm_remove_window(window_t *win) {
   if (wm_press_window == win) {
     wm_press_window = NULL;
   }
+  sheet_close(win);
   wm_damage_frame(win);
   wm_unlink(win);
   if (focused_window == win) {
@@ -444,6 +454,8 @@ static window_t *wm_resize_target(int x, int y, int *edges) {
     if (!wm_visible(win)) {
       continue;
     }
+    rect_t sheet = sheet_area(win);
+    if (rect_contains(&sheet, x, y)) return NULL;
     found = wm_resizable(win) ? wm_edges_at(win, x, y) : 0;
     if (found) {
       *edges = found;
@@ -525,57 +537,53 @@ static bool wm_has_actions(const window_t *win) {
 }
 
 static int wm_control_count(const window_t *win) {
+  if (setup_mode()) return 0; /* the installer stays until it is done */
   return ((win->flags & WINDOW_FLAG_NO_RESIZE) ? 2 : 3) + (wm_has_actions(win) ? 1 : 0);
 }
 
-static void wm_render_decorations(window_t *win) {
+static int wm_control_state(const window_t *win, int i) {
+  return hover_window == win && hover_control == i ? 1 : 0;
+}
+
+/* The buttons: quiet until the pointer is over them */
+static void wm_render_buttons(window_t *win) {
   gfx_context_t *ctx = &win->ctx;
-  uint32_t ink = win->focused ? UI_INK : UI_CHROME_INK_OFF;
-  gfx_draw_rect(ctx, win->x, win->y, win->width, win->height,
-                win->focused ? UI_FRAME : UI_FRAME_OFF);
-  gfx_fill_rect(ctx, win->x + BORDER_W, win->y + BORDER_W,
-                win->width - 2 * BORDER_W, TITLE_BAR_H,
-                win->focused ? UI_CHROME : UI_CHROME_OFF);
-  const icon_t *icon = win->icon ? win->icon : win->app ? win->app->icon : &icon_missing;
-  icon_draw_outline(ctx, win->x + 12, win->y + 10, icon,
-                    win->focused ? UI_ACCENT : UI_CHROME_INK_OFF);
-
-  int controls = wm_control_count(win);
-  int title_x = win->x + 36;
-  rect_t leftmost = wm_button(win, controls - 1);
-  font_draw_text_fit(ctx, title_x, win->y + 8, win->title, 14, ink, leftmost.x - 4 - title_x);
-
   bool resizable = !(win->flags & WINDOW_FLAG_NO_RESIZE);
-  for (int i = 0; i < controls; ++i) {
+  for (int i = 0; i < wm_control_count(win); ++i) {
     rect_t r = wm_button(win, i);
-    if (hover_window == win && hover_control == i) ui_round_fill(ctx, r, 7, UI_HOVER);
-    int x = r.x + r.w / 2, y = r.y + r.h / 2;
-    if (i == 0) {
-      gfx_draw_line(ctx, x - 4, y - 4, x + 4, y + 4, ink);
-      gfx_draw_line(ctx, x - 4, y + 4, x + 4, y - 4, ink);
-    } else if (i == 1 && resizable) {
-      if (win->maximized) {
-        gfx_draw_line(ctx, x - 2, y - 5, x + 5, y - 5, ink);
-        gfx_draw_line(ctx, x + 5, y - 5, x + 5, y + 2, ink);
-        gfx_draw_rect(ctx, x - 5, y - 2, 8, 8, ink);
-      } else {
-        gfx_draw_rect(ctx, x - 5, y - 5, 11, 11, ink);
-      }
-    } else if (i == (resizable ? 2 : 1)) {
-      gfx_draw_line(ctx, x - 5, y + 1, x + 5, y + 1, ink);
-    } else {
-      for (int dot = -4; dot <= 4; dot += 4) gfx_put_pixel(ctx, x + dot, y, ink);
+    int state = wm_control_state(win, i);
+    unsigned sign = i == 0 ? GEMOS_SIGN_CLOSE : i == 1 && resizable ? GEMOS_SIGN_MAX :
+                    i == (resizable ? 2 : 1) ? GEMOS_SIGN_MIN : GEMOS_SIGN_DOWN;
+    bool night = (win->flags & WINDOW_FLAG_NIGHT) != 0;
+    uint32_t ink = night ? state ? UI_NIGHT_INK : UI_NIGHT_MUTED : state ? UI_INK : UI_MUTED;
+    if (state) {
+      ui_round_fill(ctx, r, BTN_SIZE / 2, i ? night ? UI_NIGHT_PICK : UI_BUTTON_HOVER : 0xdf4545);
+      if (!i) ink = 0xffffff;
     }
+    sign_draw(ctx, r.x + (BTN_SIZE - 17) / 2, r.y + (BTN_SIZE - 17) / 2, 17, sign, ink);
   }
+}
+
+static void wm_render_title(window_t *win) {
+  gfx_context_t *ctx = &win->ctx;
+  rect_t leftmost = wm_button(win, wm_control_count(win) - 1);
+  bool night = (win->flags & WINDOW_FLAG_NIGHT) != 0;
+  gfx_fill_rect(ctx, win->x, win->y, win->width, BORDER_W + TITLE_BAR_H, night ? UI_NIGHT : UI_PAPER);
+  font_label(ctx, (rect_t){win->x + 20, win->y, leftmost.x - 8 - win->x - 20, UI_BAR_HEIGHT},
+             win->title, UI_STRONG, night ? UI_NIGHT_MUTED : UI_MUTED, 0);
 }
 
 static void wm_render_window(window_t *win) {
   static ui_window_corners_t saved;
   rect_t frame = win->frame_rect;
   gfx_context_t *ctx = &win->ctx;
+  bool unified = (win->flags & WINDOW_FLAG_UNIFIED) != 0;
+  gfx_reset_clip(ctx);
+  if (!win->maximized)
+    ui_shadow(ctx, frame, UI_WINDOW_RADIUS, win->focused ? &ui_shadow_window : &ui_shadow_back);
   gfx_set_clip(ctx, frame.x, frame.y, frame.w, frame.h);
   if (!win->maximized) ui_window_capture(ctx, frame, &saved);
-  wm_render_decorations(win);
+  if (!unified) wm_render_title(win);
   gfx_set_clip(ctx, win->client_rect.x, win->client_rect.y,
                win->client_rect.w, win->client_rect.h);
   if (win->app && win->app->render) {
@@ -584,18 +592,31 @@ static void wm_render_window(window_t *win) {
     gfx_fill_rect(ctx, win->client_rect.x, win->client_rect.y,
                   win->client_rect.w, win->client_rect.h, UI_PAPER);
   }
+  gfx_set_clip(ctx, frame.x, frame.y, frame.w, frame.h);
+  wm_render_buttons(win);
   if (!win->maximized) {
-    gfx_set_clip(ctx, frame.x, frame.y, frame.w, frame.h);
-    ui_window_finish(ctx, frame, &saved, win->focused ? UI_FRAME : UI_FRAME_OFF);
+    uint32_t edge = win->flags & WINDOW_FLAG_NIGHT ? UI_NIGHT : UI_LINE;
+    gfx_draw_rect(ctx, frame.x, frame.y, frame.w, frame.h, edge);
+    ui_window_finish(ctx, frame, &saved, edge);
+  } else {
+    gfx_draw_rect(ctx, frame.x, frame.y, frame.w, frame.h, UI_PAPER);
   }
+  gfx_reset_clip(ctx);
+  sheet_render(win);
 }
 
 static bool wm_in_bound(const window_t *win) {
-  rect_t area = {win->x * ui_scale, win->y * ui_scale,
-                 win->width * ui_scale, win->height * ui_scale};
+  rect_t r = win->maximized ? win->frame_rect : ui_shadow_bounds(win->frame_rect, &ui_shadow_window);
+  rect_t area = {r.x * ui_scale, r.y * ui_scale, r.w * ui_scale, r.h * ui_scale};
   rect_t bound = wm_screen_ctx->bound_rect;
   rect_t out;
 
+  rect_t sheet = sheet_area(win);
+  if (sheet.w) {
+    sheet = ui_shadow_bounds(sheet, &ui_shadow_sheet);
+    sheet = (rect_t){sheet.x * ui_scale, sheet.y * ui_scale, sheet.w * ui_scale, sheet.h * ui_scale};
+    if (rect_intersect(&sheet, &bound, &out)) return true;
+  }
   return rect_intersect(&area, &bound, &out);
 }
 
@@ -640,7 +661,8 @@ void wm_damage_app_clients(const struct app *app) {
 /* Hit test in front-to-back order. Hidden windows remain in the dock. */
 static window_t *wm_window_at(int x, int y) {
   for (window_t *win = windows_tail; win; win = win->prev) {
-    if (wm_visible(win) && rect_contains(&win->frame_rect, x, y)) {
+    rect_t sheet = sheet_area(win);
+    if (wm_visible(win) && (rect_contains(&win->frame_rect, x, y) || rect_contains(&sheet, x, y))) {
       return win;
     }
   }
@@ -651,6 +673,8 @@ static bool same_rect(rect_t a, rect_t b) {
   return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
 }
 
+bool wm_pressed(const window_t *win) { return win == wm_press_window; }
+
 bool wm_client_hovered(const window_t *win, rect_t area) {
   return win == hover_window && same_rect(area, hover_client);
 }
@@ -659,7 +683,7 @@ void wm_update_hover(int x, int y) {
   window_t *win = wm_window_at(x, y);
   int index = -1;
   rect_t client = {0};
-  if (win) {
+  if (win && !sheet_area(win).w) {
     for (int i = 0; i < wm_control_count(win); ++i) {
       rect_t r = wm_button(win, i);
       if (rect_contains(&r, x, y)) { index = i; break; }
@@ -715,6 +739,19 @@ static void wm_handle_click(event_t *event) {
   }
   wm_focus_window(win);
 
+  rect_t sheet = sheet_area(win);
+  if (sheet.w) { /* a question waits: only it answers, and the bar moves */
+    if (rect_contains(&sheet, x, y)) {
+      wm_press_window = win;
+      sheet_event(win, event);
+    } else if (y < win->y + UI_BAR_HEIGHT) {
+      wm_is_dragging = !win->maximized;
+      wm_drag_offset_x = win->x - x;
+      wm_drag_offset_y = win->y - y;
+    }
+    return;
+  }
+
   rect_t close = wm_button(win, 0);
   if (rect_contains(&close, x, y)) {
     if (!win->app || !win->app->request_close || !win->app->request_close(win)) {
@@ -746,7 +783,9 @@ static void wm_handle_click(event_t *event) {
   }
 
   rect_t title = {win->x, win->y, win->width, BORDER_W + TITLE_BAR_H};
-  if (rect_contains(&title, x, y)) {
+  bool control = (win->flags & WINDOW_FLAG_UNIFIED) && win->bar_control &&
+                 win->bar_control(win, x, y);
+  if (!control && rect_contains(&title, x, y)) {
     wm_is_dragging = !win->maximized;
     wm_drag_offset_x = win->x - x;
     wm_drag_offset_y = win->y - y;
@@ -765,7 +804,7 @@ static void wm_handle_context_click(event_t *event) {
     return;
   }
   window_t *win = wm_window_at(x, y);
-  if (win && win->app && win->app->handle_event &&
+  if (win && !sheet_area(win).w && win->app && win->app->handle_event &&
       rect_contains(&win->client_rect, x, y)) {
     if (focused_window != win) {
       wm_focus_window(win);
@@ -792,7 +831,7 @@ void wm_handle_event(event_t *event) {
       int my = event->data.mouse.y;
 
       rect_t area = wm_work_area();
-      rect_t was = focused_window->frame_rect;
+      wm_damage_frame(focused_window);
       int x = mx + wm_drag_offset_x;
       int y = my + wm_drag_offset_y;
       /* the title bar stays where it can be grabbed again: below the
@@ -805,12 +844,11 @@ void wm_handle_event(event_t *event) {
       focused_window->y = y < area.y ? area.y : (y > max_y ? max_y : y);
 
       window_update_rects(focused_window);
-      rect_t frame = focused_window->frame_rect;
-      kernel_damage(was.x, was.y, was.w, was.h);
-      kernel_damage(frame.x, frame.y, frame.w, frame.h);
+      wm_damage_frame(focused_window);
     } else {
       window_t *win = wm_press_window ? wm_press_window : focused_window;
-      if (win && wm_visible(win) && win->app && win->app->handle_event) {
+      if (win && sheet_area(win).w) sheet_event(win, event);
+      else if (win && wm_visible(win) && win->app && win->app->handle_event) {
         win->app->handle_event(win, event);
       }
     }
@@ -826,12 +864,15 @@ void wm_handle_event(event_t *event) {
     wm_is_dragging = false;
     wm_resize_edges = 0;
     wm_press_window = NULL;
-    if (pressed && pressed->app && pressed->app->handle_event) {
+    if (pressed && sheet_area(pressed).w) sheet_event(pressed, event);
+    else if (pressed && pressed->app && pressed->app->handle_event) {
       pressed->app->handle_event(pressed, event);
     }
   } else if (event->type == EVENT_KEY_PRESS ||
              event->type == EVENT_KEY_RELEASE) {
-    if (focused_window) {
+    if (focused_window && sheet_area(focused_window).w) {
+      sheet_event(focused_window, event);
+    } else if (focused_window) {
       if (focused_window->app && focused_window->app->handle_event) {
         focused_window->app->handle_event(focused_window, event);
       }
