@@ -9,7 +9,7 @@ Cały system wygląda od nowa i mówi po polsku.
 - **Zostaje:** twoje pliki, format dysku i programy z 1.1. Rich Text z 1.1 dalej działa, ale nowy wygląd dostaje dopiero po aktualizacji jego paczki.
 - **Znika:** wpisywanie kodu koloru w Paincie (jest dwanaście kolorów i pobieranie z obrazu prawym przyciskiem), lista urządzeń PCI i stan procesu w Zadaniach.
 
-Wydanie przeszło testy w QEMU. Na Toshibie dopiero je sprawdzamy.
+Wydanie przeszło testy w QEMU i działa na Toshibie Satellite 2060CDS (K6-2).
 
 | Chcesz… | Pobierz | Następnie |
 | --- | --- | --- |

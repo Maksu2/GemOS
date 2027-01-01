@@ -1,6 +1,6 @@
 # GemOS — roadmapa
 
-Stan na 1 stycznia 2027: wydane jest 1.1.0, 1.1.1 (same poprawki) jest na `main`, a [2.0](#20--wygląd-od-zera) czeka na próbę na Toshibie. Zastępuje kolejność prac z [audytu](AUDIT-2026-09.md) (§8.2): jego etapy 0–5 są zrobione. Każdy etap dostaje przed startem osobny, szczegółowy plan i rusza dopiero po akceptacji autora.
+Stan na 1 stycznia 2027: wydane jest 1.1.0, 1.1.1 (same poprawki) jest na `main`, a [2.0](#20--wygląd-od-zera) działa na Toshibie i idzie na `main`. Zastępuje kolejność prac z [audytu](AUDIT-2026-09.md) (§8.2): jego etapy 0–5 są zrobione. Każdy etap dostaje przed startem osobny, szczegółowy plan i rusza dopiero po akceptacji autora.
 
 ## Dokąd idziemy
 
@@ -56,11 +56,11 @@ Na Toshibie w grudniu działała wersja 1.0 albo nowsza. Punkty „Na Toshibie�
 
 **Cel:** cały system w nowym, spokojnym wyglądzie, po polsku i angielsku. Wzorzec to [makiety przyjęte przez autora](design/README.md).
 
-**Stan (1 stycznia 2027):** kod jest gotowy na gałęzi, po testach w QEMU, przed próbą na Toshibie. Zrobione: pulpit, wszystkie programy, Ustawienia, instalator, polski i angielski, jeden schowek i arkusze Otwórz/Zapisz. Jak to działa, opisuje [INTERFACE.md](INTERFACE.md).
+**Stan (1 stycznia 2027):** gotowe, po testach w QEMU. Autor zainstalował 2.0 na Toshibie: działa i wygląda dobrze. Zrobione: pulpit, wszystkie programy, Ustawienia, instalator, polski i angielski, jeden schowek i arkusze Otwórz/Zapisz. Jak to działa, opisuje [INTERFACE.md](INTERFACE.md).
 
 **Inaczej niż w planie:** kontrolki rysuje i podświetla jądro, ale programy same układają swoje okna; osobnego silnika układu nie ma.
 
-**Na Toshibie sprawdzić:** aktualizację z 1.1.x przez pendrive, szybkość przeciągania okien i otwierania Start, kolory na 32 bitach, zapis wyboru z Ustawień, wyłączanie.
+**Uwagi z Toshiby:** start trwa długo, a w jego trakcie na ekranie są surowe logi. Ekran startu z klejnotem i bieżącym krokiem był w planie 2.0 i nie powstał; jest pierwszy w [poczekalni](#poczekalnia).
 
 Potem nowa strona: jedna, z GemOS-em działającym w przeglądarce.
 
@@ -249,12 +249,12 @@ Fonty leżą jako pliki na GemFS, a nie w jądrze, więc dawny limit dyskietki g
 
 Pomysły bez miejsca w planie. Wracają przy przeglądzie roadmapy albo na prośbę autora.
 
+- **Ładny start:** klejnot i bieżący krok zamiast logów, a logi pod klawiszem i przy błędzie. Najpierw zmierzyć na Toshibie, na co idzie czas, i skrócić, co się da.
 - Klawiatura i mysz USB oraz EHCI (USB 2.0).
 - DMA na IDE (szybszy dysk), LBA48 (dyski ponad 128 GiB).
 - Szybszy zapis do pamięci ekranu (write-combining), jeśli pomiar z Toshiby pokaże, że to on hamuje.
-- Wspólny schowek dla wszystkich programów (dziś każdy ma własny).
 - Warstwy, zaznaczanie i przycinanie w Paincie.
 - Powłoka w userlandzie, GUI w userlandzie.
-- Alternatywne palety oraz opcjonalne przeciąganie okien obrysem po pomiarach na fizycznym sprzęcie.
+- Opcjonalne przeciąganie okien obrysem po pomiarach na fizycznym sprzęcie.
 - Wycofanie dyskietek z wydań (zostaje obraz w płycie).
 - Nie planujemy: SMP, 64 bity, RAM ponad 2 GB, sloty A/B jądra (autor odrzucił 28.11).
