@@ -35,6 +35,11 @@ const char *ui_words(const char *text) {
   for (const char *c = translated(key); *c && at < sizeof(kept[0]) - 1U; ++c) {
     if (*c != '%') { out[at++] = *c; continue; }
     const char *other = strchr(name, '\2'); /* more than one name */
+    if (*name == '\1' && !other) { /* the name is a word of the interface */
+      for (const char *w = translated(name + 1); *w && at < sizeof(kept[0]) - 1U;) out[at++] = *w++;
+      name += strlen(name);
+      continue;
+    }
     while (*name && name != other && at < sizeof(kept[0]) - 1U) out[at++] = *name++;
     if (other) name = other + 1;
   }

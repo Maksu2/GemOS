@@ -29,7 +29,7 @@ int main(void) {
   }
 
   static const gemos_window_menu_t commands = {
-      .count = 3, .items = {{SHELL_HELP, "Help"}, {SHELL_CLEAR, "Clear"}, {SHELL_CLOSE, "Close"}},
+      .count = 3, .items = {{SHELL_HELP, "\1Help"}, {SHELL_CLEAR, "\1Clear"}, {SHELL_CLOSE, "\1Close"}},
   };
   (void)gemos_syscall2(SYS_window_actions, app_host.console_handle, (uintptr_t)&commands);
   term_model_init(&app_model);

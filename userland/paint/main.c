@@ -1,696 +1,457 @@
-#include <gemos/utf8.h>
+/* Paint: a picture, six tools, twelve colours. The system draws the window;
+ * the picture is the window's own pixels. */
+#include "../common/malloc.h"
+#include "../common/ui.h"
 #include <gemos/bmp.h>
 #include <gemos/image.h>
-#include <gemos/fs_abi.h>
 #include <gemos/paths.h>
-#include <gemos/window_abi.h>
-#include "../common/malloc.h"
-#include "../canvas/ui.h"
-#include <stdbool.h>
-#include <string.h>
 
-enum {
-  WIDTH = 746, HEIGHT = 462,
-  VIEW_X = 20, VIEW_Y = 61, VIEW_W = 706, VIEW_H = 358,
-  FOOTER_Y = HEIGHT - UI_STATUS_HEIGHT,
-};
-enum {
-  PAPER = UI_CHROME, SHADE = UI_HOVER, BORDER = UI_FRAME, INK = UI_INK,
-  MUTED = UI_MUTED, ACCENT = UI_ACCENT, SELECTED = UI_ACCENT, WHITE = 0xffffff,
-};
+enum { WIDTH = 696, HEIGHT = 490, LEFT = 54, TOP = 40, UNDO = 12, NEW_W = 600, NEW_H = 370 };
+typedef enum { BRUSH, ERASER, LINE, RECTANGLE, ELLIPSE, BUCKET, TOOLS } tool_t;
+typedef enum { NEXT_NONE, NEXT_CLOSE, NEXT_NEW, NEXT_OPEN } next_t;
+typedef enum { SHEET_NONE, SHEET_UNSAVED, SHEET_OPEN, SHEET_SAVE } sheet_t;
 
-typedef enum { BRUSH, ERASER, LINE, RECTANGLE, ELLIPSE, BUCKET } tool_t;
-typedef enum { DIALOG_NONE, DIALOG_OPEN, DIALOG_SAVE, DIALOG_COLOR, DIALOG_DISCARD, DIALOG_OVERWRITE } dialog_t;
-typedef enum { ACTION_NONE, ACTION_NEW, ACTION_OPEN, ACTION_QUIT } action_t;
-typedef enum { FILE_NEW, FILE_OPEN, FILE_SAVE, FILE_SAVE_AS, FILE_UNDO } file_button_t;
+static const uint32_t signs[TOOLS] = {GEMOS_SIGN_BRUSH, GEMOS_SIGN_ERASER, GEMOS_SIGN_LINE_TOOL,
+                                      GEMOS_SIGN_RECT_TOOL, GEMOS_SIGN_ELLIPSE, GEMOS_SIGN_BUCKET};
+static const uint32_t paints[] = {0x17171c, 0xffffff, 0x8d929c, 0xb3202e, 0xf0642f, 0xf7c948,
+                                  0x3d9a50, 0x1d9fb0, 0x2a55b8, 0x6c3fb0, 0xe58bb4, 0x8a5a3c};
+static const int32_t widths[] = {2, 5, 9, 14};
+enum { PAINTS = sizeof(paints) / sizeof(paints[0]), WIDTHS = sizeof(widths) / sizeof(widths[0]) };
 
-static const file_button_t file_actions[] = {FILE_NEW, FILE_OPEN, FILE_SAVE, FILE_UNDO};
-static const char *const file_names[] = {"New", "Open", "Save", "Undo"};
-static const char *const tool_names[] = {"Brush", "Eraser", "Line", "Rectangle", "Ellipse", "Fill"};
-static const uint32_t palette[] = {
-  0x121212, 0xffffff, 0x9c2b23, 0xe0703f, 0xe8b23a, 0x2f8a4a, 0x2b5c9a, 0xc5598f,
-};
-static const int32_t widths[] = {1, 3, 6, 12};
-static const char *const width_labels[] = {"1 px", "3 px", "6 px", "12 px"};
-
-static struct {
-  gemos_surface_t screen, image;
-  uint32_t *undo;
-  bool undo_dirty;
-  int32_t window;
-  tool_t tool;
-  uint32_t color;
-  unsigned width_index;
-  gemos_point_t origin; /* document coordinate at the viewport's upper left */
-  gemos_point_t start, last;
-  bool dragging, dirty, done, imported;
-  dialog_t dialog;
-  action_t pending;
-  char path[GEMOS_PATH_BYTES];
-  char input[GEMOS_PATH_BYTES];
-  char pending_save[GEMOS_PATH_BYTES];
-  bool input_selected, stroke_menu;
-  size_t input_length;
-  const char *status;
-} paint;
+static ui_frame_t frame;
+static int32_t window, width = WIDTH, height = HEIGHT;
+static gemos_surface_t image, shown; /* shown: with the shape being drawn */
+static uint32_t *past[UNDO], *ahead[UNDO];
+static unsigned past_count, ahead_count;
+static int saved_at; /* how many steps back or ahead the saved picture is */
+static tool_t tool;
+static unsigned color = 8, thick = 1;
+static uint32_t picked; /* a colour taken from the picture, or 0xffffffff */
+static gemos_point_t origin, from, last;
+static bool dragging, done, dirty = true;
+static char path[128];
+static const char *note = "";
+static bool note_error;
+static next_t next;
+static sheet_t sheet;
 
 static int32_t min(int32_t a, int32_t b) { return a < b ? a : b; }
 static int32_t max(int32_t a, int32_t b) { return a > b ? a : b; }
-
-static gemos_canvas_rect_t whole(const gemos_surface_t *s) {
-  return (gemos_canvas_rect_t){0, 0, s->width, s->height};
-}
-static bool contains(gemos_canvas_rect_t r, gemos_point_t p) {
-  return p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h;
-}
-static gemos_canvas_rect_t between(gemos_point_t a, gemos_point_t b, int32_t pad) {
-  int32_t x = min(a.x, b.x), y = min(a.y, b.y);
-  return (gemos_canvas_rect_t){x - pad, y - pad, max(a.x, b.x) - x + 1 + 2 * pad,
-                              max(a.y, b.y) - y + 1 + 2 * pad};
-}
-static gemos_canvas_rect_t join(gemos_canvas_rect_t a, gemos_canvas_rect_t b) {
-  return between((gemos_point_t){min(a.x, b.x), min(a.y, b.y)},
-                 (gemos_point_t){max(a.x + a.w, b.x + b.w) - 1,
-                                 max(a.y + a.h, b.y + b.h) - 1}, 0);
-}
-static gemos_canvas_rect_t intersection(gemos_canvas_rect_t a, gemos_canvas_rect_t b) {
-  int32_t x = max(a.x, b.x), y = max(a.y, b.y);
-  return (gemos_canvas_rect_t){x, y, max(0, min(a.x + a.w, b.x + b.w) - x),
-                              max(0, min(a.y + a.h, b.y + b.h) - y)};
-}
-
-static void present(gemos_canvas_rect_t dirty) {
-  if (gemos_canvas_present(paint.window, &paint.screen, dirty) != GEMOS_OK)
-    gemos_exit(2);
-}
-
-static void text_at(int32_t x, int32_t y, int32_t width, const char *label, uint32_t color) {
-  gemos_surface_t clip = {paint.screen.pixels + y * WIDTH + x, width,
-                          min(20, HEIGHT - y), WIDTH};
-  (void)gemos_draw_text(&clip, (gemos_point_t){0, 0}, label, 13, color);
-}
-
-static void button(gemos_canvas_rect_t box, const char *label, bool active) {
-  if (active) gemos_draw_round(&paint.screen, box, UI_GHOST_RADIUS, ACCENT);
-  text_at(box.x + 7, box.y + (box.h - 18) / 2, box.w - 9, label, active ? WHITE : INK);
-}
-
-static gemos_canvas_rect_t file_box(unsigned i) {
-  return (gemos_canvas_rect_t){8 + (int32_t)i * 43, 3, 43, UI_GHOST_HEIGHT};
-}
-
-static gemos_canvas_rect_t tool_box(unsigned i) {
-  return (gemos_canvas_rect_t){191 + (int32_t)i * 34, 5, 32, UI_PILL_ITEM_HEIGHT};
-}
-
-static gemos_canvas_rect_t swatch_box(unsigned i) {
-  return (gemos_canvas_rect_t){500 + (int32_t)i * 25, 9, 20, 20};
-}
-
-static gemos_canvas_rect_t stroke_box(unsigned i) {
-  return (gemos_canvas_rect_t){413, 41 + (int32_t)i * 25, 74, 25};
-}
-
-static const gemos_canvas_rect_t custom_box = {704, 3, 32, UI_GHOST_HEIGHT};
-static const gemos_canvas_rect_t thickness_box = {411, 3, 78, UI_GHOST_HEIGHT};
-static const gemos_canvas_rect_t stroke_panel = {411, 37, 78, 108};
-static const gemos_canvas_rect_t view_box = {VIEW_X, VIEW_Y, VIEW_W, VIEW_H};
-
-static void tool_icon(gemos_canvas_rect_t box, tool_t tool, uint32_t ink) {
-  int x = box.x + 9, y = box.y + 7;
-  switch (tool) {
-  case BRUSH:
-    gemos_draw_line(&paint.screen, (gemos_point_t){x + 2, y + 12},
-                    (gemos_point_t){x + 12, y + 2}, 3, ink);
-    gemos_draw_fill(&paint.screen, (gemos_canvas_rect_t){x, y + 11, 4, 3}, ink);
-    break;
-  case ERASER:
-    gemos_draw_line(&paint.screen, (gemos_point_t){x + 4, y + 10},
-                    (gemos_point_t){x + 10, y + 4}, 5, ink);
-    gemos_draw_fill(&paint.screen, (gemos_canvas_rect_t){x + 5, y + 13, 9, 1}, ink);
-    break;
-  case LINE:
-    gemos_draw_line(&paint.screen, (gemos_point_t){x, y + 13},
-                    (gemos_point_t){x + 13, y}, 1, ink);
-    break;
-  case RECTANGLE:
-    gemos_draw_rect(&paint.screen, (gemos_canvas_rect_t){x, y + 2, 14, 11}, 1, ink);
-    break;
-  case ELLIPSE:
-    gemos_draw_ellipse(&paint.screen, (gemos_point_t){x, y + 2},
-                       (gemos_point_t){x + 13, y + 12}, 1, ink);
-    break;
-  case BUCKET:
-    for (int i = 0; i < 4; ++i) {
-      const gemos_point_t p[] = {{x, y + 6}, {x + 6, y}, {x + 12, y + 6}, {x + 6, y + 12}};
-      gemos_draw_line(&paint.screen, p[i], p[(i + 1) & 3], 1, ink);
-    }
-    gemos_draw_fill(&paint.screen, (gemos_canvas_rect_t){x + 12, y + 10, 2, 3}, ink);
-    break;
-  }
-}
-
-static void render_toolbar(void) {
-  gemos_canvas_rect_t area = {0, 0, WIDTH, UI_COMMAND_HEIGHT};
-  gemos_draw_fill(&paint.screen, area, PAPER);
-  for (unsigned i = 0; i < sizeof(file_names) / sizeof(*file_names); ++i)
-    button(file_box(i), file_names[i], false);
-  canvas_ui_separator(&paint.screen, 183);
-  gemos_draw_round(&paint.screen, (gemos_canvas_rect_t){189, 3, 207, UI_GHOST_HEIGHT},
-                   UI_PILL_RADIUS, UI_HOVER);
-  for (unsigned i = 0; i < sizeof(tool_names) / sizeof(*tool_names); ++i) {
-    gemos_canvas_rect_t box = tool_box(i);
-    bool active = i == (unsigned)paint.tool;
-    if (active) gemos_draw_round(&paint.screen, box, UI_GHOST_RADIUS, ACCENT);
-    tool_icon(box, (tool_t)i, active ? WHITE : INK);
-  }
-  canvas_ui_separator(&paint.screen, 403);
-  canvas_ui_field(&paint.screen, thickness_box, UI_RULE);
-  text_at(thickness_box.x + 13, thickness_box.y + 7, 42,
-          width_labels[paint.width_index], INK);
-  text_at(thickness_box.x + 58, thickness_box.y + 7, 15, "⌄", MUTED);
-  canvas_ui_separator(&paint.screen, 494);
-  for (unsigned i = 0; i < sizeof(palette) / sizeof(*palette); ++i) {
-    gemos_canvas_rect_t box = swatch_box(i);
-    if (paint.color == palette[i]) {
-      gemos_draw_round(&paint.screen, (gemos_canvas_rect_t){box.x - 2, box.y - 2, 24, 24}, 12, INK);
-      gemos_draw_round(&paint.screen, (gemos_canvas_rect_t){box.x - 1, box.y - 1, 22, 22}, 11, PAPER);
-    }
-    gemos_draw_round(&paint.screen, box, 10, INK);
-    gemos_draw_round(&paint.screen, (gemos_canvas_rect_t){box.x + 1, box.y + 1, 18, 18}, 9, palette[i]);
-  }
-  gemos_draw_round(&paint.screen, (gemos_canvas_rect_t){710, 9, 20, 20}, 10, paint.color);
-  text_at(715, 10, 12, "+", paint.color < 0x808080U ? WHITE : INK);
-  present(area);
-}
-
-static void render_stroke_menu(void) {
-  canvas_ui_field(&paint.screen, stroke_panel, BORDER);
-  for (unsigned i = 0; i < sizeof(widths) / sizeof(*widths); ++i)
-    button(stroke_box(i), width_labels[i], paint.width_index == i);
-  present(stroke_panel);
-}
-
-static const gemos_canvas_rect_t yes_box = {450, FOOTER_Y + 2, 75, 25};
-static const gemos_canvas_rect_t no_box = {532, FOOTER_Y + 2, 76, 25};
-
-static void render_footer(void) {
-  gemos_canvas_rect_t area = {0, FOOTER_Y, WIDTH, HEIGHT - FOOTER_Y};
-  gemos_draw_fill(&paint.screen, area, PAPER);
-
-  const char *label = NULL;
-  switch (paint.dialog) {
-  case DIALOG_OPEN: label = "Open image"; break;
-  case DIALOG_SAVE: label = "Save image"; break;
-  case DIALOG_COLOR: label = "Color (RRGGBB)"; break;
-  case DIALOG_DISCARD:
-  case DIALOG_OVERWRITE:
-    text_at(12, FOOTER_Y + 7, 420,
-        paint.dialog == DIALOG_DISCARD ? "Discard unsaved changes?" : "Replace the existing file?", ACCENT);
-    button(yes_box, paint.dialog == DIALOG_DISCARD ? "Discard" : "Replace", true);
-    button(no_box, "Cancel", false);
-    break;
-  case DIALOG_NONE:
-    text_at(12, FOOTER_Y + 5, 495, paint.status ? paint.status :
-        paint.path[0] ? paint.path : paint.dirty ? "Untitled · Unsaved" : "Untitled", MUTED);
-    text_at(567, FOOTER_Y + 5, 90, tool_names[paint.tool], INK);
-    text_at(670, FOOTER_Y + 5, 65, width_labels[paint.width_index], MUTED);
-    break;
-  }
-  if (label) {
-    text_at(12, FOOTER_Y + 7, 105, label, INK);
-    gemos_canvas_rect_t input = {119, FOOTER_Y + 3, 322, 23};
-    gemos_draw_fill(&paint.screen, input, paint.input_selected ? SELECTED : WHITE);
-    gemos_draw_rect(&paint.screen, input, 1, ACCENT);
-    const char *tail = paint.input;
-    size_t cells = gemos_utf8_count(tail, paint.input_length);
-    while (cells > 43) {
-      (void)gemos_utf8_znext(&tail);
-      --cells;
-    }
-    text_at(124, FOOTER_Y + 6, 309, tail, paint.input_selected ? WHITE : INK);
-    button(yes_box, "OK", true);
-    button(no_box, "Cancel", false);
-  }
-  present(area);
-}
-
-static void status(const char *message) {
-  paint.status = message;
-  render_footer();
-}
-
-static gemos_surface_t view_surface(void) {
-  return (gemos_surface_t){paint.screen.pixels + VIEW_Y * WIDTH + VIEW_X,
-      min(VIEW_W, paint.image.width - paint.origin.x),
-      min(VIEW_H, paint.image.height - paint.origin.y), WIDTH};
-}
-
-static void shape(const gemos_surface_t *s, gemos_point_t a, gemos_point_t b) {
-  int32_t width = widths[paint.width_index];
-  switch (paint.tool) {
-  case RECTANGLE: gemos_draw_rect(s, between(a, b, 0), width, paint.color); break;
-  case ELLIPSE: gemos_draw_ellipse(s, a, b, width, paint.color); break;
-  default: gemos_draw_line(s, a, b, width, paint.tool == ERASER ? WHITE : paint.color); break;
-  }
-}
-
-static void render_region(gemos_canvas_rect_t dirty, bool preview) {
-  gemos_surface_t view = view_surface();
-  gemos_canvas_rect_t visible = {paint.origin.x, paint.origin.y, view.width, view.height};
-  dirty = intersection(dirty, visible);
-  if (!dirty.w || !dirty.h) return;
-  gemos_point_t at = {dirty.x - paint.origin.x, dirty.y - paint.origin.y};
-  gemos_draw_blit(&view, at, &paint.image, dirty);
-  if (preview) {
-    gemos_point_t a = {paint.start.x - paint.origin.x, paint.start.y - paint.origin.y};
-    gemos_point_t b = {paint.last.x - paint.origin.x, paint.last.y - paint.origin.y};
-    shape(&view, a, b);
-  }
-  present((gemos_canvas_rect_t){VIEW_X + at.x, VIEW_Y + at.y, dirty.w, dirty.h});
-}
-
-static void render_view(void) {
-  gemos_draw_rect(&paint.screen, (gemos_canvas_rect_t){
-      VIEW_X - 1, VIEW_Y - 1, VIEW_W + 2, VIEW_H + 2}, 1, BORDER);
-  gemos_draw_fill(&paint.screen, view_box, UI_PAPER_SHADED);
-  gemos_surface_t view = view_surface();
-  gemos_draw_blit(&view, (gemos_point_t){0, 0}, &paint.image,
-      (gemos_canvas_rect_t){paint.origin.x, paint.origin.y, view.width, view.height});
-  present((gemos_canvas_rect_t){VIEW_X - 1, VIEW_Y - 1, VIEW_W + 2, VIEW_H + 2});
-}
-
-static void replace_image(gemos_surface_t replacement, const char *path) {
-  free(paint.image.pixels);
-  free(paint.undo);
-  paint.undo = NULL;
-  paint.image = replacement;
-  paint.origin = (gemos_point_t){0};
-  paint.dirty = false;
-  paint.imported = false;
-  strcpy(paint.path, path);
-}
-
-static bool blank_image(void) {
-  uint32_t *pixels = malloc((size_t)VIEW_W * VIEW_H * sizeof(*pixels));
-  if (!pixels) return false;
-  gemos_surface_t blank = {pixels, VIEW_W, VIEW_H, VIEW_W};
-  gemos_draw_fill(&blank, whole(&blank), WHITE);
-  replace_image(blank, "");
-  return true;
-}
-
+static void say(const char *text, bool error) { note = text; note_error = error; dirty = true; }
 static void log_line(const char *line) { (void)gemos_debug_write(line, strlen(line)); }
+static bool touched(void) { return saved_at != 0; }
+static uint32_t ink(void) { return tool == ERASER ? 0xffffffU : picked != 0xffffffffU ? picked : paints[color]; }
+static int32_t stroke(void) { return tool == ERASER ? widths[thick] * 2 : widths[thick]; }
 
-static bool open_image(const char *path) {
-  gemos_surface_t loaded;
-  int32_t result = gemos_image_open(path, GEMOS_CANVAS_MAX_WIDTH, GEMOS_CANVAS_MAX_HEIGHT, &loaded);
-  if (result != GEMOS_OK) {
-    if (result == GEMOS_ERR_NOENT) status("Could not find that image.");
-    else if (result == GEMOS_ERR_TOO_BIG) status("Image exceeds the decoding limit.");
-    else if (result == GEMOS_ERR_FORMAT) status("Use a 24-bit BMP, PNG or baseline JPEG.");
-    else status("Could not read or allocate the image.");
-    log_line("[PAINT] Open refused\n");
+/* ---- the layout ---- */
+
+static ui_box_t ground(void) { return (ui_box_t){LEFT, TOP, width - 66, height - 92}; }
+
+static ui_box_t easel(void) { /* the picture on the ground, or the part of it in view */
+  ui_box_t g = ground();
+  int32_t w = min(g.w, image.width), h = min(g.h, image.height);
+  return (ui_box_t){g.x + (g.w - w) / 2, g.y + (g.h - h) / 2, w, h};
+}
+
+static ui_box_t tool_box(unsigned i) { return (ui_box_t){10, TOP + (int32_t)i * 40, 36, 36}; }
+static ui_box_t paint_box(unsigned i) { return (ui_box_t){LEFT + (int32_t)i * 29, height - 42, 29, 30}; }
+static ui_box_t width_box(unsigned i) { return (ui_box_t){width - 146 + (int32_t)i * 32, height - 41, 28, 28}; }
+static ui_box_t save_box(void) {
+  int32_t w = ui_button_width(T("Save"));
+  return (ui_box_t){width - GEMOS_WINDOW_BUTTONS - 27 - w, 6, w, UI_CONTROL_HEIGHT};
+}
+static ui_box_t undo_box(void) { return (ui_box_t){save_box().x - 66, 6, 28, 28}; }
+static ui_box_t redo_box(void) { return (ui_box_t){save_box().x - 36, 6, 28, 28}; }
+
+static void disc(int32_t x, int32_t y, int32_t r, uint32_t c) {
+  ui_round(&frame, (ui_box_t){x - r, y - r, 2 * r, 2 * r}, (uint32_t)r, c);
+}
+
+static void render(void) {
+  char name[64];
+  frame.count = 0;
+  ui_fill(&frame, (ui_box_t){0, 0, width, height}, UI_PAPER);
+  if (path[0]) ui_stem(path, name, sizeof(name));
+  else strcpy(name, T("Untitled"));
+  int32_t room = undo_box().x - 44, w = min(ui_width(name, UI_STRONG), room);
+  ui_label(&frame, (ui_box_t){20, 0, room, GEMOS_WINDOW_BAR}, UI_STRONG, UI_MUTED, name);
+  if (touched()) ui_round(&frame, (ui_box_t){20 + w + 7, 17, 6, 6}, 3, UI_ACCENT);
+  ui_tool(&frame, undo_box(), past_count ? 0 : GEMOS_LOOK_OFF, GEMOS_SIGN_UNDO);
+  ui_tool(&frame, redo_box(), ahead_count ? 0 : GEMOS_LOOK_OFF, GEMOS_SIGN_REDO);
+  ui_button(&frame, save_box(), GEMOS_LOOK_MAIN, T("Save"));
+  for (unsigned i = 0; i < TOOLS; ++i)
+    ui_tool(&frame, tool_box(i), i == (unsigned)tool ? GEMOS_LOOK_CHOSEN : 0, signs[i]);
+  ui_box_t e = easel();
+  ui_round(&frame, ground(), 9, UI_SIDE);
+  if (e.w < ground().w && e.h < ground().h) ui_ring(&frame, (ui_box_t){e.x - 1, e.y - 1, e.w + 2, e.h + 2}, 0, UI_RING);
+  ui_pixels(&frame, e, (uint32_t)origin.x, (uint32_t)origin.y);
+  for (unsigned i = 0; i < PAINTS; ++i) {
+    ui_box_t b = paint_box(i);
+    bool chosen = i == color && picked == 0xffffffffU;
+    int32_t x = b.x + 14, y = b.y + 15;
+    if (chosen) { disc(x, y, 13, UI_ACCENT); disc(x, y, 11, UI_PAPER); }
+    if (i < 2) disc(x, y, chosen ? 9 : 10, UI_RING_HOVER);
+    disc(x, y, (chosen ? 9 : 10) - (i < 2), paints[i]);
+  }
+  if (picked != 0xffffffffU) { /* the colour taken from the picture */
+    int32_t x = paint_box(PAINTS).x + 14, y = height - 27;
+    disc(x, y, 13, UI_ACCENT);
+    disc(x, y, 11, UI_PAPER);
+    disc(x, y, 9, picked);
+  }
+  for (unsigned i = 0; i < WIDTHS; ++i) {
+    ui_box_t b = width_box(i);
+    ui_add(&frame, GEMOS_DRAW_ROW, b, 0, i == thick ? GEMOS_LOOK_CHOSEN : 0, 0);
+    int32_t r = widths[i] / 2;
+    disc(b.x + 14, b.y + 14, r, i == thick ? UI_ACCENT : UI_INK);
+  }
+  ui_note(&frame, width, height - 48, note, note_error);
+  if (ui_show(window, &frame) < 0) gemos_exit(3);
+}
+
+/* ---- the picture ---- */
+
+static void put(gemos_canvas_rect_t r) { /* this part of shown to the window */
+  int32_t x = max(0, r.x), y = max(0, r.y);
+  r.w = min(shown.width, r.x + r.w) - x;
+  r.h = min(shown.height, r.y + r.h) - y;
+  r.x = x;
+  r.y = y;
+  if (r.w <= 0 || r.h <= 0) return;
+  if (gemos_canvas_present(window, &shown, r) != GEMOS_OK) gemos_exit(2);
+}
+
+static void restore(gemos_canvas_rect_t r) { gemos_draw_blit(&shown, (gemos_point_t){r.x, r.y}, &image, r); }
+
+static void put_all(void) {
+  gemos_canvas_rect_t all = {0, 0, image.width, image.height};
+  restore(all);
+  put(all);
+}
+
+static void forget(uint32_t **list, unsigned *count) { while (*count) free(list[--*count]); }
+
+static bool take(gemos_surface_t new_image, const char *new_path) {
+  size_t bytes = (size_t)new_image.width * new_image.height * 4U;
+  uint32_t *pixels = malloc(bytes);
+  if (!pixels || gemos_syscall3(SYS_window_pixels, (uintptr_t)window, (uint32_t)new_image.width,
+                                (uint32_t)new_image.height) != GEMOS_OK) {
+    free(pixels);
+    free(new_image.pixels);
     return false;
   }
-  replace_image(loaded, path);
-  paint.imported = !gemos_image_suffix(path, ".bmp");
-  render_toolbar();
-  render_view();
-  status("Image opened.");
-  log_line(gemos_image_suffix(path, ".bmp") ? "[PAINT] Opened BMP\n" : "[PAINT] Opened image\n");
+  forget(past, &past_count);
+  forget(ahead, &ahead_count);
+  free(image.pixels);
+  free(shown.pixels);
+  image = new_image;
+  shown = (gemos_surface_t){pixels, image.width, image.height, image.width};
+  origin = (gemos_point_t){0, 0};
+  saved_at = 0;
+  strcpy(path, new_path);
+  put_all();
+  dirty = true;
   return true;
 }
 
-static bool save_image(const char *path) {
+static bool blank(void) {
+  uint32_t *pixels = malloc((size_t)NEW_W * NEW_H * 4U);
+  if (!pixels) return false;
+  gemos_surface_t paper = {pixels, NEW_W, NEW_H, NEW_W};
+  gemos_draw_fill(&paper, (gemos_canvas_rect_t){0, 0, NEW_W, NEW_H}, 0xffffff);
+  return take(paper, "");
+}
+
+static uint32_t *copy_of_image(void) {
+  size_t bytes = (size_t)image.width * image.height * 4U;
+  uint32_t *copy = malloc(bytes);
+  while (!copy && past_count) { /* the oldest step makes room */
+    free(past[0]);
+    memmove(past, past + 1, --past_count * sizeof(past[0]));
+    copy = malloc(bytes);
+  }
+  if (copy) memcpy(copy, image.pixels, bytes);
+  return copy;
+}
+
+/* Before a change: the picture as it was can come back */
+static void keep(void) {
+  uint32_t *copy = copy_of_image();
+  forget(ahead, &ahead_count);
+  if (copy) {
+    if (past_count == UNDO) {
+      free(past[0]);
+      memmove(past, past + 1, --past_count * sizeof(past[0]));
+    }
+    past[past_count++] = copy;
+  }
+  saved_at = saved_at < 0 ? 1000 : saved_at + 1; /* the saved picture was ahead: gone */
+  note = "";
+  dirty = true;
+}
+
+static void step(uint32_t **here, unsigned *here_count, uint32_t **there, unsigned *there_count, int by) {
+  if (!*here_count) return;
+  uint32_t *pixels = here[--*here_count];
+  there[(*there_count)++] = image.pixels; /* both lists hold UNDO steps in all */
+  image.pixels = pixels;
+  saved_at += by;
+  put_all();
+  dirty = true;
+  log_line(by < 0 ? "[PAINT] Undo\n" : "[PAINT] Redo\n");
+}
+
+static void undo(void) { step(past, &past_count, ahead, &ahead_count, -1); }
+static void redo(void) { step(ahead, &ahead_count, past, &past_count, 1); }
+
+/* ---- files ---- */
+
+static const char *reason(int32_t error) {
+  switch (error) {
+  case GEMOS_ERR_NOENT: return T("It is not there any more");
+  case GEMOS_ERR_TOO_BIG: return T("This picture is too large");
+  case GEMOS_ERR_FORMAT: return T("GemOS cannot read this picture");
+  case GEMOS_ERR_NOMEM: return T("There is not enough memory");
+  default: return T("That did not work");
+  }
+}
+
+static bool open_image(const char *name) {
+  gemos_surface_t loaded;
+  int32_t result = gemos_image_open(name, GEMOS_CANVAS_MAX_WIDTH, GEMOS_CANVAS_MAX_HEIGHT, &loaded);
+  if (result == GEMOS_OK && !take(loaded, name)) result = GEMOS_ERR_NOMEM;
+  if (result != GEMOS_OK) { say(reason(result), true); log_line("[PAINT] Open refused\n"); return false; }
+  log_line(gemos_image_suffix(name, ".bmp") ? "[PAINT] Opened BMP\n" : "[PAINT] Opened image\n");
+  return true;
+}
+
+static bool save_to(const char *name) {
   uint8_t *encoded;
   size_t length;
-  bool png = gemos_image_suffix(path, ".png");
-  int result = png ? gemos_png_encode(&paint.image, &encoded, &length) :
-                     gemos_bmp_encode(&paint.image, &encoded, &length);
-  if (result != GEMOS_OK) {
-    status("Not enough memory to encode the image.");
-    return false;
-  }
-  int32_t wrote = gemos_file_write(path, (const char *)encoded, length);
+  bool png = gemos_image_suffix(name, ".png");
+  int result = png ? gemos_png_encode(&image, &encoded, &length) : gemos_bmp_encode(&image, &encoded, &length);
+  if (result != GEMOS_OK) { say(reason(result), true); return false; }
+  int32_t wrote = gemos_file_write(name, (const char *)encoded, length);
   free(encoded);
   if (wrote != (int32_t)length) {
-    status("Could not save the image. Check the path and free space.");
+    say(wrote == GEMOS_ERR_TOO_BIG ? T("The disk is full") : T("That did not work"), true);
     return false;
   }
-  if (path != paint.path) strcpy(paint.path, path);
-  paint.dirty = false;
-  paint.undo_dirty = true;
-  paint.imported = false;
-  render_toolbar();
-  status(png ? "PNG saved." : "BMP saved.");
+  if (name != path) strcpy(path, name);
+  saved_at = 0;
+  say("", false);
   log_line(png ? "[PAINT] Saved PNG\n" : "[PAINT] Saved BMP\n");
   return true;
 }
 
-static bool image_path(char out[GEMOS_PATH_BYTES], const char *input, bool save) {
-  size_t len = strlen(input);
-  if (!len) return false;
-  const char *prefix = input[0] == '/' ? "" : GEMOS_HOME_PATH "/";
-  size_t prefix_len = strlen(prefix);
-  const char *leaf = strrchr(input, '/');
-  const char *ext = strrchr(leaf ? leaf + 1 : input, '.');
-  if (ext && !gemos_image_suffix(input, ".bmp") && !gemos_image_suffix(input, ".png") &&
-      (save || (!gemos_image_suffix(input, ".jpg") && !gemos_image_suffix(input, ".jpeg"))))
-    return false;
-  if (len + prefix_len + (ext ? 0U : 4U) >= GEMOS_PATH_BYTES) return false;
-  strcpy(out, prefix);
-  strcpy(out + prefix_len, input);
-  if (!ext) strcpy(out + prefix_len + len, ".bmp");
-  return true;
-}
-
-static void start_dialog(dialog_t dialog, const char *seed) {
-  paint.dialog = dialog;
-  paint.input_length = strlen(seed);
-  paint.input_selected = false;
-  strcpy(paint.input, seed);
-  render_footer();
-}
-
-static void act(action_t action) {
-  if (action == ACTION_QUIT) {
-    paint.done = true;
-  } else if (action == ACTION_OPEN) {
-    start_dialog(DIALOG_OPEN, "");
-  } else if (action == ACTION_NEW) {
-    if (!blank_image()) { status("Not enough memory for a new canvas."); return; }
-    render_toolbar();
-    render_view();
-    status("New canvas.");
+static void carry_on(void) {
+  next_t what = next;
+  next = NEXT_NONE;
+  if (what == NEXT_CLOSE) done = true;
+  if (what == NEXT_NEW && !blank()) say(T("There is not enough memory"), true);
+  if (what == NEXT_OPEN) {
+    sheet = SHEET_OPEN;
+    ui_ask_path(window, GEMOS_SHEET_OPEN, path[0] ? path : GEMOS_HOME_PATH, ".png.bmp.jpg.jpeg");
   }
 }
 
-static void request(action_t action) {
-  if (paint.dirty) {
-    paint.pending = action;
-    start_dialog(DIALOG_DISCARD, "");
-  } else {
-    act(action);
-  }
+static void request(next_t what) {
+  next = what;
+  if (!touched()) { carry_on(); return; }
+  char name[64];
+  if (path[0]) ui_stem(path, name, sizeof(name));
+  else strcpy(name, T("Untitled"));
+  sheet = SHEET_UNSAVED;
+  ui_ask_unsaved(window, name);
 }
 
-static void accept_dialog(void) {
-  dialog_t dialog = paint.dialog;
-  paint.dialog = DIALOG_NONE;
-  if (dialog == DIALOG_DISCARD) {
-    act(paint.pending);
+static void save_as(void) {
+  char name[128];
+  strcpy(name, path[0] ? path : GEMOS_HOME_PATH "/Obraz.png");
+  char *dot = strrchr(name, '.');
+  if (dot && !gemos_image_suffix(name, ".bmp")) strcpy(dot, ".png");
+  sheet = SHEET_SAVE;
+  ui_ask_path(window, GEMOS_SHEET_SAVE, name, ".png.bmp");
+}
+
+static void save(void) {
+  if (!gemos_image_suffix(path, ".png") && !gemos_image_suffix(path, ".bmp")) save_as();
+  else if (save_to(path)) carry_on();
+  else next = NEXT_NONE;
+}
+
+static void answered(uint32_t answer) {
+  sheet_t was = sheet;
+  char chosen[128];
+  sheet = SHEET_NONE;
+  dirty = true;
+  if (was == SHEET_UNSAVED) {
+    if (answer == 1) save();
+    else if (answer == 2) carry_on();
+    else next = NEXT_NONE;
     return;
   }
-  if (dialog == DIALOG_OVERWRITE) {
-    (void)save_image(paint.pending_save);
-    return;
-  }
-  if (dialog == DIALOG_COLOR) {
-    uint32_t value = 0;
-    if (paint.input_length != 6) { status("Enter six hexadecimal digits, for example 40A080."); return; }
-    for (size_t i = 0; i < 6; ++i) {
-      unsigned c = (uint8_t)paint.input[i];
-      if (c >= '0' && c <= '9') value = value * 16U + c - '0';
-      else if ((c | 32U) >= 'a' && (c | 32U) <= 'f')
-        value = value * 16U + (c | 32U) - 'a' + 10U;
-      else { status("Enter six hexadecimal digits."); return; }
-    }
-    paint.color = value;
-    render_toolbar();
-    status("Custom color selected.");
-    return;
-  }
-  char path[GEMOS_PATH_BYTES];
-  if (!image_path(path, paint.input, dialog == DIALOG_SAVE)) {
-    status(dialog == DIALOG_SAVE ? "Use a .png or .bmp path." : "Use a .png, .jpg or .bmp path.");
-    return;
-  }
-  if (dialog == DIALOG_OPEN) (void)open_image(path);
-  else if (dialog == DIALOG_SAVE) {
-    gemos_file_info_t info;
-    if ((paint.imported || strcmp(path, paint.path) != 0) &&
-        gemos_file_info(path, &info) == GEMOS_OK) {
-      if (info.type != GEMOS_FILE) { status("That path is a folder."); return; }
-      strcpy(paint.pending_save, path);
-      start_dialog(DIALOG_OVERWRITE, "");
-    } else {
-      (void)save_image(path);
-    }
+  if (answer != 1 || ui_answer(window, chosen) < 0) { next = NEXT_NONE; return; }
+  if (was == SHEET_OPEN) (void)open_image(chosen);
+  else if (save_to(chosen)) carry_on();
+  else next = NEXT_NONE;
+}
+
+/* ---- drawing with the pointer ---- */
+
+static gemos_point_t point(int32_t x, int32_t y) {
+  ui_box_t e = easel();
+  return (gemos_point_t){origin.x + min(e.w - 1, max(0, x - e.x)), origin.y + min(e.h - 1, max(0, y - e.y))};
+}
+
+static gemos_canvas_rect_t around(gemos_point_t a, gemos_point_t b) {
+  int32_t pad = stroke() + 1, x = min(a.x, b.x) - pad, y = min(a.y, b.y) - pad;
+  return (gemos_canvas_rect_t){x, y, max(a.x, b.x) + pad - x + 1, max(a.y, b.y) + pad - y + 1};
+}
+
+/* A round pen: a disc at every step of the way */
+static void pen(const gemos_surface_t *s, gemos_point_t a, gemos_point_t b) {
+  int32_t dx = b.x - a.x, dy = b.y - a.y, steps = max(max(dx, -dx), max(dy, -dy)), d = stroke();
+  for (int32_t i = 0; i <= steps; ++i) {
+    int32_t x = a.x + (steps ? dx * i / steps : 0), y = a.y + (steps ? dy * i / steps : 0);
+    gemos_draw_round(s, (gemos_canvas_rect_t){x - d / 2, y - d / 2, d, d}, min(d / 2, 19), ink());
   }
 }
 
-static void cancel_dialog(void) {
-  paint.dialog = DIALOG_NONE;
-  render_footer();
-}
-
-static uint32_t *snapshot(void) {
-  size_t bytes = (size_t)paint.image.width * paint.image.height * sizeof(uint32_t);
-  uint32_t *copy = malloc(bytes);
-  if (copy) memcpy(copy, paint.image.pixels, bytes);
-  else status("Not enough memory for undo.");
-  return copy;
-}
-
-static void record_edit(uint32_t *before) {
-  free(paint.undo);
-  paint.undo = before;
-  paint.undo_dirty = paint.dirty;
-  paint.dirty = true;
-  paint.status = NULL;
-  render_footer();
-}
-
-static void undo(void) {
-  if (!paint.undo) { status("Nothing to undo."); return; }
-  free(paint.image.pixels);
-  paint.image.pixels = paint.undo;
-  paint.undo = NULL;
-  paint.dirty = paint.undo_dirty;
-  render_view();
-  status("Undo complete.");
-  log_line("[PAINT] Undo\n");
-}
-
-static void save_dialog(void) {
-  if (gemos_image_suffix(paint.path, ".jpg") || gemos_image_suffix(paint.path, ".jpeg")) {
-    char suggested[GEMOS_PATH_BYTES];
-    strcpy(suggested, paint.path);
-    strcpy(strrchr(suggested, '.'), ".png");
-    start_dialog(DIALOG_SAVE, suggested);
-  } else {
-    start_dialog(DIALOG_SAVE, paint.path);
-  }
-}
-
-static void file_action(file_button_t item) {
-  switch (item) {
-  case FILE_NEW: request(ACTION_NEW); break;
-  case FILE_OPEN: request(ACTION_OPEN); break;
-  case FILE_SAVE:
-    if (!paint.imported && (gemos_image_suffix(paint.path, ".bmp") ||
-                            gemos_image_suffix(paint.path, ".png")))
-      (void)save_image(paint.path);
-    else save_dialog();
+static void shape(const gemos_surface_t *s, gemos_point_t a, gemos_point_t b) {
+  int32_t x = min(a.x, b.x), y = min(a.y, b.y);
+  switch (tool) {
+  case RECTANGLE:
+    gemos_draw_rect(s, (gemos_canvas_rect_t){x, y, max(a.x, b.x) - x + 1, max(a.y, b.y) - y + 1}, stroke(), ink());
     break;
-  case FILE_SAVE_AS: save_dialog(); break;
-  case FILE_UNDO: undo(); break;
+  case ELLIPSE: gemos_draw_ellipse(s, a, b, stroke(), ink()); break;
+  default: pen(s, a, b); break;
   }
 }
 
-static gemos_point_t image_point(gemos_point_t pointer) {
-  gemos_surface_t view = view_surface();
-  return (gemos_point_t){
-      paint.origin.x + min(view.width - 1, max(0, pointer.x - VIEW_X)),
-      paint.origin.y + min(view.height - 1, max(0, pointer.y - VIEW_Y))};
+static void pour(gemos_point_t at) {
+  if (image.pixels[at.y * image.stride + at.x] == ink()) return;
+  keep();
+  gemos_canvas_rect_t changed;
+  if (gemos_draw_flood(&image, at, ink(), &changed) != GEMOS_OK) { undo(); say(T("There is not enough memory"), true); return; }
+  restore(changed);
+  put(changed);
 }
 
-static void mouse_down(gemos_point_t pointer) {
-  if (paint.dialog != DIALOG_NONE) {
-    if (contains(yes_box, pointer)) accept_dialog();
-    else if (contains(no_box, pointer)) cancel_dialog();
-    return;
-  }
-  if (paint.stroke_menu) {
-    paint.stroke_menu = false;
-    for (unsigned i = 0; i < sizeof(widths) / sizeof(*widths); ++i) {
-      if (contains(stroke_box(i), pointer)) paint.width_index = i;
-    }
-    gemos_draw_fill(&paint.screen, stroke_panel, SHADE);
-    present(stroke_panel);
-    render_toolbar();
-    render_view();
-    render_footer();
-    return;
-  }
-  if (contains(thickness_box, pointer)) {
-    paint.stroke_menu = true;
-    render_stroke_menu();
-    return;
-  }
-  for (unsigned i = 0; i < sizeof(file_actions) / sizeof(*file_actions); ++i) {
-    if (contains(file_box(i), pointer)) { file_action(file_actions[i]); return; }
-  }
-  for (unsigned i = 0; i < sizeof(tool_names) / sizeof(*tool_names); ++i) {
-    if (contains(tool_box(i), pointer)) {
-      paint.tool = (tool_t)i;
-      render_toolbar();
-      render_footer();
-      return;
-    }
-  }
-  for (unsigned i = 0; i < sizeof(palette) / sizeof(*palette); ++i) {
-    if (contains(swatch_box(i), pointer)) { paint.color = palette[i]; render_toolbar(); return; }
-  }
-  if (contains(custom_box, pointer)) { start_dialog(DIALOG_COLOR, ""); return; }
-  gemos_surface_t view = view_surface();
-  if (!contains((gemos_canvas_rect_t){VIEW_X, VIEW_Y, view.width, view.height}, pointer)) return;
-
-  gemos_point_t point = image_point(pointer);
-  paint.start = paint.last = point;
-  if (paint.tool == BUCKET) {
-    if (paint.image.pixels[point.y * paint.image.stride + point.x] == paint.color) return;
-    uint32_t *before = snapshot();
-    if (!before) return;
-    gemos_canvas_rect_t changed;
-    if (gemos_draw_flood(&paint.image, point, paint.color, &changed) != GEMOS_OK) {
-      free(before);
-      status("Not enough memory for fill.");
-      return;
-    }
-    record_edit(before);
-    render_region(changed, false);
-    return;
-  }
-
-  if (paint.tool == BRUSH || paint.tool == ERASER) {
-    uint32_t *before = snapshot();
-    if (!before) return;
-    record_edit(before);
-    shape(&paint.image, point, point);
-    render_region(between(point, point, widths[paint.width_index]), false);
-  }
-  paint.dragging = true;
+static void press(int32_t x, int32_t y) {
+  if (ui_in(save_box(), x, y)) { save(); return; }
+  if (ui_in(undo_box(), x, y)) { undo(); return; }
+  if (ui_in(redo_box(), x, y)) { redo(); return; }
+  for (unsigned i = 0; i < TOOLS; ++i)
+    if (ui_in(tool_box(i), x, y)) { tool = (tool_t)i; dirty = true; return; }
+  for (unsigned i = 0; i < PAINTS; ++i)
+    if (ui_in(paint_box(i), x, y)) { color = i; picked = 0xffffffffU; dirty = true; return; }
+  for (unsigned i = 0; i < WIDTHS; ++i)
+    if (ui_in(width_box(i), x, y)) { thick = i; dirty = true; return; }
+  if (!ui_in(easel(), x, y)) return;
+  from = last = point(x, y);
+  if (tool == BUCKET) { pour(from); return; }
+  keep();
+  dragging = true;
+  if (tool <= ERASER) { pen(&image, from, from); restore(around(from, from)); put(around(from, from)); }
 }
 
-static void mouse_move(gemos_point_t pointer, bool release) {
-  if (!paint.dragging) return;
-  gemos_point_t point = image_point(pointer);
-  gemos_point_t previous = paint.last;
-  paint.last = point;
-  if (release) paint.dragging = false;
-  int32_t pad = widths[paint.width_index];
-  if (paint.tool == BRUSH || paint.tool == ERASER) {
-    if (point.x == previous.x && point.y == previous.y) return;
-    shape(&paint.image, previous, point);
-    render_region(between(previous, point, pad), false);
+static void move(int32_t x, int32_t y) {
+  gemos_point_t to = point(x, y);
+  if (!dragging || (to.x == last.x && to.y == last.y)) return;
+  if (tool <= ERASER) {
+    pen(&image, last, to);
+    restore(around(last, to));
+    put(around(last, to));
   } else {
-    gemos_canvas_rect_t dirty = join(between(paint.start, previous, pad),
-                                    between(paint.start, point, pad));
-    if (release) {
-      uint32_t *before = snapshot();
-      if (before) {
-        record_edit(before);
-        shape(&paint.image, paint.start, point);
-      }
-    }
-    render_region(dirty, !release);
+    gemos_canvas_rect_t old = around(from, last), now = around(from, to);
+    restore(old);
+    shape(&shown, from, to);
+    put(old);
+    put(now);
+  }
+  last = to;
+}
+
+static void release(void) {
+  if (!dragging) return;
+  dragging = false;
+  if (tool > ERASER) {
+    shape(&image, from, last);
+    restore(around(from, last));
+    put(around(from, last));
   }
 }
 
-static void handle_key(uint32_t key, uint32_t modifiers) {
-  if (paint.dragging) return;
-  if (paint.stroke_menu) {
-    if (key == GEMOS_KEY_ESC) mouse_down((gemos_point_t){-1, -1});
-    return;
+static void pan(int32_t dx, int32_t dy) {
+  ui_box_t e = easel();
+  origin.x = max(0, min(image.width - e.w, origin.x + dx));
+  origin.y = max(0, min(image.height - e.h, origin.y + dy));
+  dirty = true;
+}
+
+static void command(uint32_t key, bool shift) {
+  switch (key | 32U) {
+  case 'n': request(NEXT_NEW); break;
+  case 'o': request(NEXT_OPEN); break;
+  case 's': if (shift) save_as(); else save(); break;
+  case 'q': request(NEXT_CLOSE); break;
+  case 'z': if (shift) redo(); else undo(); break;
+  case 'y': redo(); break;
   }
-  if (paint.dialog != DIALOG_NONE) {
-    if (key == GEMOS_KEY_ESC) { cancel_dialog(); return; }
-    if (key == GEMOS_KEY_ENTER) { accept_dialog(); return; }
-    if (paint.dialog == DIALOG_DISCARD || paint.dialog == DIALOG_OVERWRITE) return;
-    if ((modifiers & GEMOS_KEYMOD_CTRL) && (key | 32U) == 'a') {
-      paint.input_selected = true;
-      render_footer();
-      return;
+}
+
+static void handle(const gemos_console_event_t *event) {
+  int32_t x = (int32_t)event->key_code, y = (int32_t)event->character;
+  uint32_t key = event->character;
+  switch (event->type) {
+  case GEMOS_CONSOLE_EVENT_KEY:
+    if (dragging) break;
+    if (event->modifiers & GEMOS_KEYMOD_CTRL) command(key, (event->modifiers & GEMOS_KEYMOD_SHIFT) != 0);
+    else if (key >= '1' && key < '1' + TOOLS) { tool = (tool_t)(key - '1'); dirty = true; }
+    else if (key == GEMOS_KEY_LEFT) pan(-32, 0);
+    else if (key == GEMOS_KEY_RIGHT) pan(32, 0);
+    else if (key == GEMOS_KEY_UP) pan(0, -32);
+    else if (key == GEMOS_KEY_DOWN) pan(0, 32);
+    else if (key == GEMOS_KEY_ESC) say("", false);
+    break;
+  case GEMOS_CONSOLE_EVENT_CLOSE_REQUEST: request(NEXT_CLOSE); break;
+  case GEMOS_WINDOW_RESIZE: width = x; height = y; pan(0, 0); break;
+  case GEMOS_WINDOW_LEFT_PRESS: press(x, y); break;
+  case GEMOS_WINDOW_RIGHT_PRESS: /* takes a colour from the picture */
+    if (ui_in(easel(), x, y)) {
+      gemos_point_t at = point(x, y);
+      picked = image.pixels[at.y * image.stride + at.x] & 0xffffffU;
+      dirty = true;
     }
-    bool typing = !(modifiers & (GEMOS_KEYMOD_CTRL | GEMOS_KEYMOD_ALT)) &&
-                  (paint.dialog == DIALOG_COLOR ? key >= 32 && key < 127
-                                                : gemos_utf8_printable(key));
-    if (paint.input_selected && (typing || key == GEMOS_KEY_BACKSPACE)) {
-      paint.input_length = 0;
-      paint.input[0] = '\0';
-      paint.input_selected = false;
-      if (key == GEMOS_KEY_BACKSPACE) { render_footer(); return; }
-    }
-    if (key == GEMOS_KEY_BACKSPACE && paint.input_length) {
-      paint.input_length = gemos_utf8_prev(paint.input, paint.input_length);
-      paint.input[paint.input_length] = '\0';
-    } else if (typing) {
-      char bytes[4];
-      size_t n = gemos_utf8_encode(key, bytes);
-      if (n && paint.input_length + n < sizeof(paint.input)) {
-        memcpy(paint.input + paint.input_length, bytes, n);
-        paint.input_length += n;
-        paint.input[paint.input_length] = '\0';
-      }
-    }
-    render_footer();
-    return;
+    break;
+  case GEMOS_WINDOW_POINTER_MOVE: move(x, y); break;
+  case GEMOS_WINDOW_LEFT_RELEASE: release(); break;
+  case GEMOS_WINDOW_ANSWER: answered(event->key_code); break;
+  case GEMOS_WINDOW_MENU_ACTION: command(event->key_code == 'a' ? 's' : event->key_code, event->key_code == 'a'); break;
+  default: break;
   }
-  if (modifiers & GEMOS_KEYMOD_CTRL) {
-    switch (key | 32U) {
-    case 'n': file_action(FILE_NEW); return;
-    case 'o': file_action(FILE_OPEN); return;
-    case 's': file_action(modifiers & GEMOS_KEYMOD_SHIFT ? FILE_SAVE_AS : FILE_SAVE); return;
-    case 'z': file_action(FILE_UNDO); return;
-    }
-  } else if (key >= '1' && key <= '6') {
-    paint.tool = (tool_t)(key - '1');
-    render_toolbar();
-    render_footer();
-    return;
-  }
-  gemos_point_t old = paint.origin;
-  switch (key) {
-  case GEMOS_KEY_LEFT:  paint.origin.x = max(0, old.x - 32); break;
-  case GEMOS_KEY_RIGHT: paint.origin.x = min(max(0, paint.image.width - VIEW_W), old.x + 32); break;
-  case GEMOS_KEY_UP:    paint.origin.y = max(0, old.y - 32); break;
-  case GEMOS_KEY_DOWN:  paint.origin.y = min(max(0, paint.image.height - VIEW_H), old.y + 32); break;
-  default: return;
-  }
-  if (old.x != paint.origin.x || old.y != paint.origin.y) render_view();
 }
 
 int main(int argc, char **argv) {
-  paint.screen = (gemos_surface_t){
-      malloc((size_t)WIDTH * HEIGHT * sizeof(uint32_t)), WIDTH, HEIGHT, WIDTH};
-  if (!paint.screen.pixels || !blank_image()) return 1;
-  paint.color = palette[0];
-  paint.window = gemos_canvas_open("Paint", WIDTH, HEIGHT,
-                                   GEMOS_ICON_PAINT | GEMOS_CANVAS_FIXED_WINDOW | GEMOS_WINDOW_UNICODE);
-  if (paint.window < 0) return 1;
-
-  gemos_draw_fill(&paint.screen, whole(&paint.screen), SHADE);
-  present(whole(&paint.screen));
-  render_toolbar();
-  render_view();
-  render_footer();
-  if (argc > 1) (void)open_image(argv[1]);
+  static const gemos_window_menu_t commands = {.count = 3, .items = {
+      {'n', T("New picture")}, {'o', T("Open")}, {'a', T("Save as")}}};
+  picked = 0xffffffffU;
+  window = ui_open(T("Paint"), WIDTH, HEIGHT, GEMOS_ICON_PAINT);
+  if (window < 0) return 1;
+  (void)ui_actions(window, &commands);
+  if (!blank()) return 1;
+  if (argc > 1 && argv[1][0]) (void)open_image(argv[1]);
   log_line("[PAINT] Ready\n");
-  while (!paint.done) {
+  for (;;) {
+    if (done) return 0;
+    if (dirty) { render(); dirty = false; }
     gemos_console_event_t event;
-    int32_t ready = gemos_canvas_wait(paint.window, &event, GEMOS_WAIT_FOREVER);
-    if (ready < 0) return 2;
-    if (!ready) continue;
-    gemos_point_t point = {(int32_t)event.key_code, (int32_t)event.character};
-    switch (event.type) {
-    case GEMOS_WINDOW_LEFT_PRESS: mouse_down(point); break;
-    case GEMOS_WINDOW_POINTER_MOVE: mouse_move(point, false); break;
-    case GEMOS_WINDOW_LEFT_RELEASE: mouse_move(point, true); break;
-    case GEMOS_CONSOLE_EVENT_KEY: handle_key(event.character, event.modifiers); break;
-    case GEMOS_CONSOLE_EVENT_CLOSE_REQUEST: request(ACTION_QUIT); break;
+    int32_t ready = gemos_console_wait_event(window, &event, GEMOS_WAIT_FOREVER);
+    while (ready == 1 && !done) {
+      handle(&event);
+      ready = gemos_console_poll_event(window, &event);
     }
+    if (ready < 0) return 2;
   }
-  return 0;
 }

@@ -71,6 +71,13 @@ enum {
   SYS_window_sheet = 48,  /* include/gemos/sheet_abi.h */
   SYS_window_answer = 49,
   SYS_window_title = 50,  /* (handle, title) */
+  /* (text, bytes | size << 16, width, uint32_t *used): how many of up to 512
+   * bytes fit in width points, whole letters; used: how wide they are */
+  SYS_text_fit = 51,
+  /* One clipboard of text for every program, at most 128 KB:
+   * put(text, bytes); get(buffer, capacity) returns its length */
+  SYS_clipboard_put = 52,
+  SYS_clipboard_get = 53,
 };
 
 /* timeout_ms for SYS_console_wait_event: no timeout */

@@ -591,6 +591,39 @@ static int syscall_window_title(int handle, const char *user) {
   return console_window_title(scheduler_get_current_pid(), handle, title);
 }
 
+static int syscall_text_fit(const char *user, uint32_t what, uint32_t width, uint32_t *user_used) {
+  char text[513];
+  uint32_t bytes = what & 0xffffU, size = what >> 16;
+  if (bytes > 512U || (size & 255U) < 10 || (size & 255U) > 24 || size > 511U) return GEMOS_ERR_INVAL;
+  if (!copy_from_user(text, user, bytes)) return GEMOS_ERR_FAULT;
+  text[bytes] = '\0';
+  int used = 0;
+  int fit = font_text_fit(text, (int)bytes, (int)size, width > 8192U ? 8192 : (int)width, &used);
+  uint32_t out = (uint32_t)used;
+  return copy_to_user(user_used, &out, sizeof(out)) ? fit : GEMOS_ERR_FAULT;
+}
+
+#define CLIPBOARD_MAX (128U * 1024U)
+static char *clipboard;
+static uint32_t clipboard_length;
+
+static int syscall_clipboard_put(const char *user, uint32_t length) {
+  if (length > CLIPBOARD_MAX) return GEMOS_ERR_TOO_BIG;
+  char *text = kalloc(length ? length : 1);
+  if (!text) return GEMOS_ERR_NOMEM;
+  if (!copy_from_user(text, user, length)) { kfree(text); return GEMOS_ERR_FAULT; }
+  if (clipboard) kfree(clipboard);
+  clipboard = text;
+  clipboard_length = length;
+  return GEMOS_OK;
+}
+
+static int syscall_clipboard_get(char *user, uint32_t capacity) {
+  uint32_t length = clipboard_length < capacity ? clipboard_length : capacity;
+  if (length && !copy_to_user(user, clipboard, length)) return GEMOS_ERR_FAULT;
+  return (int)clipboard_length;
+}
+
 static int syscall_text_width(const char *text_ptr, uint32_t size) {
   char text[GEMOS_DRAW_TEXT_BYTES];
   if ((size & 255U) < 10 || (size & 255U) > 24 || size > 511U) {
@@ -960,6 +993,16 @@ void syscall_interrupt_handler(registers_t *regs) {
     break;
   case SYS_window_title:
     regs->eax = (uint32_t)syscall_window_title((int)regs->ebx, (const char *)regs->ecx);
+    break;
+  case SYS_text_fit:
+    regs->eax = (uint32_t)syscall_text_fit((const char *)regs->ebx, regs->ecx, regs->edx,
+                                           (uint32_t *)regs->esi);
+    break;
+  case SYS_clipboard_put:
+    regs->eax = (uint32_t)syscall_clipboard_put((const char *)regs->ebx, regs->ecx);
+    break;
+  case SYS_clipboard_get:
+    regs->eax = (uint32_t)syscall_clipboard_get((char *)regs->ebx, regs->ecx);
     break;
   case SYS_window_pixels:
     regs->eax = (uint32_t)console_window_pixels(scheduler_get_current_pid(), (int)regs->ebx,

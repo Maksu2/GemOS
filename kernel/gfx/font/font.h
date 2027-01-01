@@ -25,6 +25,10 @@ void font_draw_pixels(gfx_context_t *ctx, int x, int y, const char *text,
 /* Logical width of the first line of text as font_draw_text draws it */
 int font_text_width(const char *text, int size);
 
+/* How many of the first bytes of a line fit in width points, and how wide
+ * they are */
+int font_text_fit(const char *text, int bytes, int size, int width, int *used);
+
 /* One line, clipped to width logical pixels and shortened with an ellipsis. */
 void font_draw_text_fit(gfx_context_t *ctx, int x, int y, const char *text,
                         int size, uint32_t color, int width);

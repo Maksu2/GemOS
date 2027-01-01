@@ -798,7 +798,8 @@ static int console_create_window(uint32_t owner_pid, const char *title,
     width = width < work.w ? width : work.w;
     height = height < work.h ? height : work.h;
   }
-  window_init(win, graphics ? 100 : 120, 100, width, height);
+  rect_t area = wm_work_area();
+  window_init(win, (area.w - width) / 2, (area.h - height) / 2, width, height);
   window_set_title(win, session->title);
   if (graphics) {
     win->flags = canvas && (flags & GEMOS_CANVAS_FIXED_WINDOW)
@@ -829,8 +830,6 @@ static int console_create_window(uint32_t owner_pid, const char *title,
                 user_draw_icon(icon);
   } else if (strcmp(session->title, "About GemOS") == 0) {
     win->icon = &icon_about;
-  } else if (strcmp(session->title, "Text Editor") == 0) {
-    win->icon = &icon_textedit;
   }
   win->user_data = session;
 

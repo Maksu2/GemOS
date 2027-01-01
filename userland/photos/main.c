@@ -1,345 +1,313 @@
-#include <gemos/utf8.h>
-#include <gemos/image.h>
+/* Photos: one picture at a time, the others of its folder next to it. Also
+ * the program that decodes the wallpaper (argv[0], wallpaper_abi.h). */
+#include "../common/malloc.h"
+#include "../common/ui.h"
 #include <gemos/fs_abi.h>
+#include <gemos/image.h>
 #include <gemos/paths.h>
 #include <gemos/wallpaper_abi.h>
-#include "../common/malloc.h"
-#include "../canvas/ui.h"
-#include <string.h>
 
-enum {
-  WIDTH = 620, HEIGHT = 450, VIEW_X = 0, VIEW_Y = UI_COMMAND_HEIGHT, VIEW_W = WIDTH,
-  FOOTER = HEIGHT - UI_STATUS_HEIGHT, VIEW_H = FOOTER - VIEW_Y, WALL_BUTTON_X = 482, WALL_BUTTON_W = 126,
-};
-enum { PAPER = UI_CHROME, RULE = UI_RULE, INK = UI_INK, ACCENT = UI_ACCENT };
-enum { OPEN, PREVIOUS, NEXT, FIT, SMALLER, LARGER, ROTATE };
-static const char *const labels[] = {"Open", "Previous", "Next", "Fit", "Zoom -", "Zoom +", "Rotate"};
+enum { WIDTH = 608, HEIGHT = 460, TOP = 40, PILL_W = 262, PILL_H = 38, ZOOMS = 9, PLAIN = 3 };
+/* Steps of a quarter around the size that fits, in 1/1000 */
+static const int32_t steps[ZOOMS] = {512, 640, 800, 1000, 1250, 1563, 1953, 2441, 3052};
 
-static struct {
-  gemos_surface_t screen, image;
-  char path[GEMOS_PATH_BYTES], input[GEMOS_PATH_BYTES];
-  size_t typed;
-  int32_t window, pan_x, pan_y;
-  uint32_t rotation, zoom;
-  bool prompt;
-  const char *message;
-} viewer;
+static ui_frame_t frame;
+static int32_t window, width = WIDTH, height = HEIGHT;
+static gemos_surface_t image, shown;
+static int32_t room_w, room_h; /* the window's pixels */
+static char path[128];
+static unsigned turns, zoom = PLAIN;
+static int32_t pan_x, pan_y, percent;
+static bool dirty = true, stale = true;
+static const char *note = "";
+static bool note_error;
 
 static int32_t min(int32_t a, int32_t b) { return a < b ? a : b; }
 static int32_t max(int32_t a, int32_t b) { return a > b ? a : b; }
+static void report(const char *line) { (void)gemos_debug_write(line, strlen(line)); }
+static void say(const char *text, bool error) { note = text; note_error = error; dirty = true; }
 
-static void submit(gemos_canvas_rect_t area) {
-  if (gemos_canvas_present(viewer.window, &viewer.screen, area) != GEMOS_OK)
-    gemos_exit(2);
+static ui_box_t ground(void) { return (ui_box_t){12, TOP, width - 24, height - 52}; }
+static ui_box_t edit_box(void) {
+  int32_t w = ui_button_width(T("Edit"));
+  return (ui_box_t){width - GEMOS_WINDOW_BUTTONS - 27 - w, 6, w, UI_CONTROL_HEIGHT};
+}
+static ui_box_t pill(void) {
+  ui_box_t g = ground();
+  return (ui_box_t){(width - PILL_W) / 2, g.y + g.h - PILL_H - 10, PILL_W, PILL_H};
+}
+enum { PREVIOUS, SMALLER, LARGER, FIT, TURN, NEXT, TOOLS };
+static ui_box_t tool_box(unsigned i) {
+  static const int16_t at[TOOLS] = {6, 46, 124, 156, 188, 228};
+  return (ui_box_t){pill().x + at[i], pill().y + 5, 28, 28};
 }
 
-static void text(int32_t x, int32_t y, int32_t room, const char *label, uint32_t color) {
-  gemos_surface_t clip = {viewer.screen.pixels + y * WIDTH + x, room, 20, WIDTH};
-  (void)gemos_draw_text(&clip, (gemos_point_t){0, 0}, label, 13, color);
+/* ---- the picture, scaled into the window's pixels ---- */
+
+static uint32_t sample(int32_t x, int32_t y) { /* x, y in the turned picture */
+  int32_t w = image.width, h = image.height, a = x, b = y;
+  if (turns == 1) { a = y; b = h - 1 - x; }
+  else if (turns == 2) { a = w - 1 - x; b = h - 1 - y; }
+  else if (turns == 3) { a = w - 1 - y; b = x; }
+  return image.pixels[b * image.stride + a];
 }
 
-static gemos_canvas_rect_t button(unsigned index) {
-  return (gemos_canvas_rect_t){8 + 79 * (int32_t)index, 3, 73, UI_GHOST_HEIGHT};
-}
-
-static void chrome(void) {
-  gemos_canvas_rect_t top = {0, 0, WIDTH, VIEW_Y};
-  gemos_canvas_rect_t footer = {0, FOOTER, WIDTH, HEIGHT - FOOTER};
-  gemos_draw_fill(&viewer.screen, top, PAPER);
-  gemos_draw_fill(&viewer.screen, footer, PAPER);
-  for (unsigned i = 0; i < sizeof(labels) / sizeof(*labels); ++i) {
-    gemos_canvas_rect_t box = button(i);
-    text(box.x + 9, box.y + 7, box.w - 16, labels[i], INK);
-  }
-  if (viewer.prompt) {
-    text(12, FOOTER + 4, 90, "Open path", ACCENT);
-    canvas_ui_field(&viewer.screen, (gemos_canvas_rect_t){96, FOOTER + 1, 372, 23}, RULE);
-    const char *tail = viewer.input;
-    size_t cells = gemos_utf8_count(tail, viewer.typed);
-    while (cells > 55) {
-      (void)gemos_utf8_znext(&tail);
-      --cells;
+static void scale(void) {
+  ui_box_t g = ground();
+  int32_t rw = turns & 1U ? image.height : image.width, rh = turns & 1U ? image.width : image.height;
+  int32_t fit = min(min((g.w - 24) * 1000 / rw, (g.h - 78) * 1000 / rh), 1600);
+  percent = max(1, fit * steps[zoom] / 1000);
+  int32_t w = max(1, rw * percent / 1000), h = max(1, rh * percent / 1000);
+  int32_t vw = min(min(w, g.w), (int32_t)GEMOS_CANVAS_MAX_WIDTH), vh = min(min(h, g.h), (int32_t)GEMOS_CANVAS_MAX_HEIGHT);
+  pan_x = max(0, min(w - vw, pan_x));
+  pan_y = max(0, min(h - vh, pan_y));
+  if (vw > room_w || vh > room_h) {
+    int32_t nw = max(vw, room_w), nh = max(vh, room_h);
+    uint32_t *pixels = malloc((size_t)nw * nh * 4U);
+    if (!pixels || gemos_syscall3(SYS_window_pixels, (uintptr_t)window, (uint32_t)nw, (uint32_t)nh) != GEMOS_OK) {
+      free(pixels);
+      say(T("There is not enough memory"), true);
+      return;
     }
-    text(102, FOOTER + 3, 360, tail, INK);
-    text(474, FOOTER + 4, 133, "Enter / Esc", INK);
+    free(shown.pixels);
+    shown.pixels = pixels;
+    room_w = nw;
+    room_h = nh;
+  }
+  shown.width = vw;
+  shown.height = vh;
+  shown.stride = room_w;
+  /* a smaller picture takes the mean of four points under each pixel */
+  int32_t half = percent < 900 ? 250000 / percent : 0;
+  for (int32_t y = 0; y < vh; ++y) {
+    int32_t sy = (y + pan_y) * 1000 / percent, sy2 = min(rh - 1, sy + (half + 499) / 500);
+    uint32_t *row = shown.pixels + y * room_w;
+    if (sy >= rh) sy = rh - 1;
+    for (int32_t x = 0; x < vw; ++x) {
+      int32_t sx = (x + pan_x) * 1000 / percent;
+      if (sx >= rw) sx = rw - 1;
+      if (!half) { row[x] = sample(sx, sy); continue; }
+      int32_t sx2 = min(rw - 1, sx + (half + 499) / 500);
+      uint32_t a = sample(sx, sy), b = sample(sx2, sy), c = sample(sx, sy2), d = sample(sx2, sy2);
+      uint32_t rb = ((a & 0xff00ffU) + (b & 0xff00ffU) + (c & 0xff00ffU) + (d & 0xff00ffU)) >> 2 & 0xff00ffU;
+      uint32_t green = ((a & 0xff00U) + (b & 0xff00U) + (c & 0xff00U) + (d & 0xff00U)) >> 2 & 0xff00U;
+      row[x] = rb | green;
+    }
+  }
+  if (gemos_canvas_present(window, &shown, (gemos_canvas_rect_t){0, 0, vw, vh}) != GEMOS_OK) gemos_exit(2);
+}
+
+static void render(void) {
+  ui_box_t g = ground(), p = pill();
+  frame.count = 0;
+  ui_fill(&frame, (ui_box_t){0, 0, width, height}, UI_PAPER);
+  char name[64] = T("Photos");
+  if (path[0]) ui_stem(path, name, sizeof(name));
+  ui_label(&frame, (ui_box_t){20, 0, edit_box().x - 30, GEMOS_WINDOW_BAR}, UI_STRONG, UI_MUTED, name);
+  ui_round(&frame, g, 9, UI_SIDE);
+  if (image.pixels) {
+    ui_button(&frame, edit_box(), 0, T("Edit"));
+    int32_t y = zoom == PLAIN ? g.y + (g.h - 54 - shown.height) / 2 : g.y + (g.h - shown.height) / 2;
+    ui_pixels(&frame, (ui_box_t){g.x + (g.w - shown.width) / 2, max(g.y, y), shown.width, shown.height}, 0, 0);
+    static const uint32_t signs[TOOLS] = {GEMOS_SIGN_BACK, GEMOS_SIGN_MIN, GEMOS_SIGN_PLUS, GEMOS_SIGN_FIT,
+                                          GEMOS_SIGN_RESTART, GEMOS_SIGN_NEXT};
+    ui_round(&frame, p, 19, UI_RING);
+    ui_round(&frame, (ui_box_t){p.x + 1, p.y + 1, p.w - 2, p.h - 2}, 18, UI_PAPER);
+    for (unsigned i = 0; i < TOOLS; ++i) ui_tool(&frame, tool_box(i), 0, signs[i]);
+    char text[12];
+    int32_t value = (percent + 5) / 10, n = 0;
+    char digits[6];
+    do digits[n++] = (char)('0' + value % 10); while (value /= 10);
+    for (int32_t i = 0; i < n; ++i) text[i] = digits[n - 1 - i];
+    strcpy(text + n, "%");
+    ui_label(&frame, (ui_box_t){p.x + 74, p.y, 50, p.h}, UI_STRONG | GEMOS_TEXT_MIDDLE, UI_INK, text);
   } else {
-    if (viewer.message) {
-      text(12, FOOTER + 4, viewer.image.pixels ? 457 : 595, viewer.message, ACCENT);
-    } else if (viewer.path[0]) {
-      text(12, FOOTER + 4, 300, viewer.path, INK);
-      text(318, FOOTER + 4, 156, "PgUp/PgDn | Arrows", INK);
-    } else {
-      text(12, FOOTER + 4, 596, "Open a picture from Files or enter its GemFS path.", INK);
-    }
-    if (viewer.image.pixels) {
-      gemos_canvas_rect_t box = {WALL_BUTTON_X, FOOTER + 1, WALL_BUTTON_W, 25};
-      text(box.x + 9, box.y + 4, box.w - 16, "Set wallpaper", INK);
-    }
+    ui_label(&frame, (ui_box_t){g.x, g.y, g.w, g.h - 40}, UI_TEXT | GEMOS_TEXT_MIDDLE, UI_MUTED, T("No picture is open"));
+    int32_t w = ui_button_width(T("Open"));
+    ui_button(&frame, (ui_box_t){(width - w) / 2, g.y + g.h / 2, w, UI_CONTROL_HEIGHT}, GEMOS_LOOK_MAIN, T("Open"));
   }
-  submit(top);
-  submit(footer);
+  ui_note(&frame, width, height - 60, note, note_error);
+  if (ui_show(window, &frame) < 0) gemos_exit(3);
 }
 
-static void draw_photo(void) {
-  gemos_canvas_rect_t area = {VIEW_X, VIEW_Y, VIEW_W, VIEW_H};
-  gemos_draw_fill(&viewer.screen, area, UI_SIDE);
-  const gemos_surface_t *image = &viewer.image;
-  if (image->pixels) {
-    int32_t w = image->width, h = image->height;
-    int32_t rw = viewer.rotation & 1U ? h : w;
-    int32_t rh = viewer.rotation & 1U ? w : h;
-    int32_t scale = viewer.zoom ? (1 << (15U + viewer.zoom)) :
-        min(65536, min((VIEW_W << 16) / rw, (VIEW_H << 16) / rh));
-    int32_t dw = max(1, rw * scale >> 16), dh = max(1, rh * scale >> 16);
-    viewer.pan_x = min(max(0, dw - VIEW_W), max(0, viewer.pan_x));
-    viewer.pan_y = min(max(0, dh - VIEW_H), max(0, viewer.pan_y));
-    int32_t ox = dw <= VIEW_W ? (VIEW_W - dw) / 2 : -viewer.pan_x;
-    int32_t oy = dh <= VIEW_H ? (VIEW_H - dh) / 2 : -viewer.pan_y;
-    int32_t x0 = max(0, ox), x1 = min(VIEW_W, ox + dw);
-    int32_t y0 = max(0, oy), y1 = min(VIEW_H, oy + dh);
-    uint16_t x_map[VIEW_W];
-    for (int32_t x = x0; x < x1; ++x) x_map[x] = (uint16_t)((x - ox) * rw / dw);
-    for (int32_t y = y0; y < y1; ++y) {
-      int32_t sy = (y - oy) * rh / dh;
-      uint32_t *dst = viewer.screen.pixels + (VIEW_Y + y) * WIDTH + VIEW_X;
-      for (int32_t x = x0; x < x1; ++x) {
-        int32_t sx = x_map[x], ix, iy;
-        switch (viewer.rotation) {
-        case 1: ix = sy; iy = h - 1 - sx; break;
-        case 2: ix = w - 1 - sx; iy = h - 1 - sy; break;
-        case 3: ix = w - 1 - sy; iy = sx; break;
-        default: ix = sx; iy = sy; break;
-        }
-        dst[x] = image->pixels[iy * image->stride + ix];
-      }
-    }
-  }
-  submit(area);
+/* ---- files ---- */
+
+static bool supported(const char *name) {
+  return gemos_image_suffix(name, ".png") || gemos_image_suffix(name, ".jpg") ||
+         gemos_image_suffix(name, ".jpeg") || gemos_image_suffix(name, ".bmp");
 }
 
-static bool supported(const char *path) {
-  return gemos_image_suffix(path, ".png") || gemos_image_suffix(path, ".jpg") ||
-         gemos_image_suffix(path, ".jpeg") || gemos_image_suffix(path, ".bmp");
-}
-
-static void report(const char *line) {
-  (void)gemos_debug_write(line, strlen(line));
-}
-
-static int set_wallpaper(const char *path, const gemos_surface_t *image, bool restore) {
-  gemos_wallpaper_t request = {image->pixels, image->width, image->height, image->stride,
-                               path, restore};
+static int set_wallpaper(const char *name, const gemos_surface_t *from, bool again) {
+  gemos_wallpaper_t request = {from->pixels, (uint32_t)from->width, (uint32_t)from->height, (uint32_t)from->stride, name, again};
   return gemos_syscall1(SYS_wallpaper, (uintptr_t)&request);
 }
 
-static void wallpaper_button(void) {
-  int result = set_wallpaper(viewer.path, &viewer.image, false);
-  viewer.message = result == GEMOS_OK ? "Wallpaper set and saved." :
-      result == GEMOS_ERR_NOMEM ? "Not enough memory for the wallpaper." :
-      result == GEMOS_ERR_NOENT ? "The source picture has moved or is missing." :
-      result == GEMOS_ERR_BUSY ? "A wallpaper change is in progress." :
-                                "Could not save wallpaper settings on GemFS.";
-  chrome();
-}
-
-static int apply_wallpaper(const char *path, bool restore) {
-  gemos_surface_t image;
-  int result = gemos_image_open(path, GEMOS_CANVAS_MAX_WIDTH, GEMOS_CANVAS_MAX_HEIGHT, &image);
+static int apply_wallpaper(const char *name, bool again) {
+  gemos_surface_t loaded;
+  int result = gemos_image_open(name, GEMOS_CANVAS_MAX_WIDTH, GEMOS_CANVAS_MAX_HEIGHT, &loaded);
   if (result == GEMOS_OK) {
-    result = set_wallpaper(path, &image, restore);
-    free(image.pixels);
+    result = set_wallpaper(name, &loaded, again);
+    free(loaded.pixels);
   }
   if (result != GEMOS_OK) report("[WALLPAPER] Image unavailable; using current background\n");
   return result == GEMOS_OK ? 0 : 1;
 }
 
-static void load(const char *path) {
-  viewer.message = "Reading image...";
-  chrome();
-  gemos_surface_t image;
-  int result = gemos_image_open(path, GEMOS_CANVAS_MAX_WIDTH, GEMOS_CANVAS_MAX_HEIGHT, &image);
-  viewer.message = NULL;
+static void load(const char *name) {
+  gemos_surface_t loaded;
+  int result = gemos_image_open(name, GEMOS_CANVAS_MAX_WIDTH, GEMOS_CANVAS_MAX_HEIGHT, &loaded);
   if (result != GEMOS_OK) {
-    if (result == GEMOS_ERR_FORMAT) viewer.message = "Invalid or unsupported image.";
-    else if (result == GEMOS_ERR_TOO_BIG) viewer.message = "Image exceeds the decoding limit.";
-    else if (result == GEMOS_ERR_NOENT) viewer.message = "Image file was not found.";
-    else viewer.message = "Could not read or allocate the image.";
+    say(result == GEMOS_ERR_FORMAT ? T("GemOS cannot read this picture") :
+        result == GEMOS_ERR_TOO_BIG ? T("This picture is too large") :
+        result == GEMOS_ERR_NOENT ? T("It is not there any more") : T("That did not work"), true);
     report("[PHOTOS] Open refused\n");
-    chrome();
     return;
   }
-  free(viewer.image.pixels);
-  viewer.image = image;
-  strcpy(viewer.path, path);
-  viewer.rotation = viewer.zoom = 0;
-  viewer.pan_x = viewer.pan_y = 0;
-  draw_photo();
-  chrome();
+  free(image.pixels);
+  image = loaded;
+  strcpy(path, name);
+  turns = 0;
+  zoom = PLAIN;
+  pan_x = pan_y = 0;
+  stale = dirty = true;
+  note = "";
   report("[PHOTOS] Opened image\n");
 }
 
-static void neighbor(bool forward) {
-  if (!viewer.path[0]) return;
-  const char *base = strrchr(viewer.path, '/');
-  if (!base) return;
-  size_t length = (size_t)(base - viewer.path);
-  ++base;
-  char dir[GEMOS_PATH_BYTES], target[GEMOS_PATH_BYTES];
-  size_t prefix = length + 1;
-  memcpy(dir, viewer.path, prefix);
-  dir[length ? length : 1] = 0;
-  memcpy(target, viewer.path, prefix);
-  char previous[GEMOS_NAME_BYTES] = {0};
+/* The picture before or after this one in its folder, around the ends */
+static void neighbour(bool forward) {
+  const char *slash = strrchr(path, '/');
+  if (!slash) return;
+  char folder[128], first[GEMOS_NAME_BYTES] = "", previous[GEMOS_NAME_BYTES] = "", target[GEMOS_NAME_BYTES] = "";
+  size_t prefix = (size_t)(slash - path) + 1;
+  memcpy(folder, path, prefix);
+  folder[prefix > 1 ? prefix - 1 : 1] = '\0';
   bool found = false;
-  uint32_t first = 0;
-  do {
-    gemos_directory_page_t page;
-    if (gemos_syscall3(SYS_directory_read, (uintptr_t)dir, first, (uintptr_t)&page) != GEMOS_OK)
-      break;
+  for (uint32_t at = 0;;) {
+    static gemos_directory_page_t page;
+    if (gemos_syscall3(SYS_directory_read, (uintptr_t)folder, at, (uintptr_t)&page) != GEMOS_OK) return;
     for (uint32_t i = 0; i < page.count; ++i) {
-      const gemos_directory_entry_t *entry = &page.entries[i];
-      const char *name = entry->name;
-      if (entry->type != GEMOS_FILE || !supported(name)) continue;
-      if (found || (!forward && !strcmp(name, base) && previous[0])) {
-        if (!forward) name = previous;
-        if (prefix + strlen(name) < sizeof(target)) {
-          strcpy(target + prefix, name);
-          load(target);
-        }
-        return;
-      }
-      if (!strcmp(name, base)) {
-        if (!forward) goto no_neighbor;
+      const char *name = page.entries[i].name;
+      if (page.entries[i].type != GEMOS_FILE || !supported(name)) continue;
+      if (!first[0]) strcpy(first, name);
+      if (found && forward && !target[0]) strcpy(target, name);
+      if (!strcmp(name, slash + 1)) {
         found = true;
+        if (!forward && previous[0]) strcpy(target, previous);
       }
       strcpy(previous, name);
     }
-    first += page.count;
-    if (!page.count || first >= page.total) break;
-  } while (true);
-no_neighbor:
-  viewer.message = forward ? "No next image in this folder." : "No previous image in this folder.";
-  chrome();
-}
-
-static void open_path(void) {
-  viewer.prompt = false;
-  if (!viewer.input[0]) { chrome(); return; }
-  char path[GEMOS_PATH_BYTES];
-  const char *prefix = viewer.input[0] == '/' ? "" : GEMOS_HOME_PATH "/";
-  if (strlen(prefix) + viewer.typed >= sizeof(path)) {
-    viewer.message = "Image path is too long.";
-    chrome();
-    return;
+    at += page.count;
+    if (!page.count || at >= page.total) break;
   }
-  strcpy(path, prefix);
-  strcpy(path + strlen(prefix), viewer.input);
-  load(path);
+  if (!target[0]) strcpy(target, forward ? first : previous);
+  if (!target[0] || !strcmp(target, slash + 1) || prefix + strlen(target) >= sizeof(folder)) return;
+  memcpy(folder, path, prefix);
+  strcpy(folder + prefix, target);
+  load(folder);
 }
 
-static void action(unsigned item) {
-  viewer.message = NULL;
-  switch (item) {
-  case OPEN:
-    viewer.prompt = true;
-    viewer.typed = 0;
-    viewer.input[0] = 0;
-    chrome();
-    return;
-  case NEXT: neighbor(true); return;
-  case PREVIOUS: neighbor(false); return;
-  case ROTATE:
-    viewer.rotation = (viewer.rotation + 1U) & 3U;
-    report("[PHOTOS] Rotated\n");
-    break;
-  case FIT: viewer.zoom = 0; break;
-  case LARGER:
-    if (!viewer.zoom && viewer.image.width <= VIEW_W && viewer.image.height <= VIEW_H)
-      viewer.zoom = 2;
-    else if (viewer.zoom < 3) ++viewer.zoom;
-    break;
-  case SMALLER: if (viewer.zoom) --viewer.zoom; break;
+static void open_sheet(void) { ui_ask_path(window, GEMOS_SHEET_OPEN, path[0] ? path : GEMOS_HOME_PATH, ".png.jpg.jpeg.bmp"); }
+
+static void wallpaper(void) {
+  if (!image.pixels) return;
+  int result = set_wallpaper(path, &image, false);
+  say(result == GEMOS_OK ? T("This is the wallpaper now") : result == GEMOS_ERR_NOMEM ? T("There is not enough memory") :
+                                                            T("That did not work"), result != GEMOS_OK);
+}
+
+static void act(unsigned i) {
+  if (!image.pixels) return;
+  note = "";
+  switch (i) {
+  case PREVIOUS: neighbour(false); return;
+  case NEXT: neighbour(true); return;
+  case SMALLER: if (zoom) --zoom; break;
+  case LARGER: if (zoom + 1 < ZOOMS) ++zoom; break;
+  case FIT: zoom = PLAIN; pan_x = pan_y = 0; break;
+  case TURN: turns = (turns + 1U) & 3U; pan_x = pan_y = 0; report("[PHOTOS] Rotated\n"); break;
   }
-  viewer.pan_x = viewer.pan_y = 0;
-  draw_photo();
-  chrome();
+  stale = dirty = true;
 }
 
-static void key(uint32_t key, uint32_t modifiers) {
-  if (viewer.prompt) {
-    if (key == GEMOS_KEY_ENTER) { open_path(); return; }
-    if (key == GEMOS_KEY_ESC) viewer.prompt = false;
-    else if (key == GEMOS_KEY_BACKSPACE && viewer.typed) {
-      viewer.typed = gemos_utf8_prev(viewer.input, viewer.typed);
-      viewer.input[viewer.typed] = 0;
-    } else if (!(modifiers & (GEMOS_KEYMOD_CTRL | GEMOS_KEYMOD_ALT)) && gemos_utf8_printable(key)) {
-      char bytes[4];
-      size_t n = gemos_utf8_encode(key, bytes);
-      if (n && viewer.typed + n < sizeof(viewer.input)) {
-        memcpy(viewer.input + viewer.typed, bytes, n);
-        viewer.typed += n;
-        viewer.input[viewer.typed] = 0;
-      }
+static bool handle(const gemos_console_event_t *event) {
+  static bool dragging;
+  static int32_t last_x, last_y;
+  int32_t x = (int32_t)event->key_code, y = (int32_t)event->character;
+  switch (event->type) {
+  case GEMOS_CONSOLE_EVENT_CLOSE_REQUEST: return false;
+  case GEMOS_CONSOLE_EVENT_KEY:
+    switch (event->character) {
+    case 'o': case 'O': open_sheet(); break;
+    case GEMOS_KEY_PAGE_UP: act(PREVIOUS); break;
+    case GEMOS_KEY_PAGE_DOWN: act(NEXT); break;
+    case 'r': case 'R': act(TURN); break;
+    case '0': act(FIT); break;
+    case '+': case '=': act(LARGER); break;
+    case '-': act(SMALLER); break;
+    case GEMOS_KEY_LEFT: if (zoom <= PLAIN) act(PREVIOUS); else { pan_x -= 48; stale = dirty = true; } break;
+    case GEMOS_KEY_RIGHT: if (zoom <= PLAIN) act(NEXT); else { pan_x += 48; stale = dirty = true; } break;
+    case GEMOS_KEY_UP: pan_y -= 48; stale = dirty = true; break;
+    case GEMOS_KEY_DOWN: pan_y += 48; stale = dirty = true; break;
+    case GEMOS_KEY_ESC: say("", false); break;
     }
-    chrome();
-    return;
+    break;
+  case GEMOS_WINDOW_RESIZE: width = x; height = y; stale = dirty = true; break;
+  case GEMOS_WINDOW_LEFT_PRESS: {
+    ui_box_t g = ground();
+    if (!image.pixels) { if (y > TOP) open_sheet(); break; }
+    if (ui_in(edit_box(), x, y)) { /* in Paint */
+      if (gemos_syscall2(SYS_open_path_as, (uintptr_t)path, GEMOS_OPEN_PAINT) < 0) say(T("That did not work"), true);
+      break;
+    }
+    bool tool = false;
+    for (unsigned i = 0; i < TOOLS; ++i) if (ui_in(tool_box(i), x, y)) { act(i); tool = true; break; }
+    dragging = !tool && !ui_in(pill(), x, y) && ui_in(g, x, y);
+    last_x = x;
+    last_y = y;
+    break;
   }
-  switch (key) {
-  case 'o': case 'O': action(OPEN); return;
-  case GEMOS_KEY_PAGE_UP: action(PREVIOUS); return;
-  case GEMOS_KEY_PAGE_DOWN: action(NEXT); return;
-  case 'r': case 'R': action(ROTATE); return;
-  case '0': action(FIT); return;
-  case '+': case '=': action(LARGER); return;
-  case '-': action(SMALLER); return;
-  case GEMOS_KEY_LEFT: viewer.pan_x -= 32; break;
-  case GEMOS_KEY_RIGHT: viewer.pan_x += 32; break;
-  case GEMOS_KEY_UP: viewer.pan_y -= 32; break;
-  case GEMOS_KEY_DOWN: viewer.pan_y += 32; break;
-  default: return;
+  case GEMOS_WINDOW_POINTER_MOVE:
+    if (!dragging || (x == last_x && y == last_y)) break;
+    pan_x -= x - last_x;
+    pan_y -= y - last_y;
+    last_x = x;
+    last_y = y;
+    stale = dirty = true;
+    break;
+  case GEMOS_WINDOW_LEFT_RELEASE: dragging = false; break;
+  case GEMOS_WINDOW_ANSWER: {
+    char chosen[128];
+    if (event->key_code == 1 && ui_answer(window, chosen) == GEMOS_OK) load(chosen);
+    break;
   }
-  draw_photo();
+  case GEMOS_WINDOW_MENU_ACTION: if (event->key_code == 'o') open_sheet(); else wallpaper(); break;
+  default: break;
+  }
+  return true;
 }
 
 int main(int argc, char **argv) {
-  if (argc > 1 && !strcmp(argv[0], GEMOS_WALLPAPER_WORKER)) {
-    return apply_wallpaper(argv[1], true);
-  }
-  if (argc > 1 && !strcmp(argv[0], GEMOS_WALLPAPER_SETTER)) {
-    return apply_wallpaper(argv[1], false);
-  }
-  viewer.screen = (gemos_surface_t){malloc((size_t)WIDTH * HEIGHT * 4), WIDTH, HEIGHT, WIDTH};
-  if (!viewer.screen.pixels) return 1;
-  viewer.window = gemos_canvas_open("Photos", WIDTH, HEIGHT,
-                                   GEMOS_CANVAS_FIXED_WINDOW | GEMOS_ICON_PHOTOS | GEMOS_WINDOW_UNICODE);
-  if (viewer.window < 0) return 1;
-  gemos_canvas_rect_t all = {0, 0, WIDTH, HEIGHT};
-  gemos_draw_fill(&viewer.screen, all, PAPER);
-  submit(all);
-  draw_photo();
-  chrome();
-  if (argc > 1) load(argv[1]);
+  if (argc > 1 && !strcmp(argv[0], GEMOS_WALLPAPER_WORKER)) return apply_wallpaper(argv[1], true);
+  if (argc > 1 && !strcmp(argv[0], GEMOS_WALLPAPER_SETTER)) return apply_wallpaper(argv[1], false);
+  static const gemos_window_menu_t commands = {.count = 2, .items = {
+      {'o', T("Open")}, {'w', T("Set as wallpaper")}}};
+  window = ui_open(T("Photos"), WIDTH, HEIGHT, GEMOS_ICON_PHOTOS);
+  if (window < 0) return 1;
+  (void)ui_actions(window, &commands);
+  render();
+  if (argc > 1 && argv[1][0]) load(argv[1]);
   report("[PHOTOS] Ready\n");
   for (;;) {
+    if (image.pixels && stale) scale();
+    stale = false;
+    if (dirty) { render(); dirty = false; }
     gemos_console_event_t event;
-    int32_t result = gemos_canvas_wait(viewer.window, &event, GEMOS_WAIT_FOREVER);
-    if (result < 0) return 2;
-    if (!result) continue;
-    if (event.type == GEMOS_CONSOLE_EVENT_CLOSE_REQUEST) return 0;
-    if (event.type == GEMOS_CONSOLE_EVENT_KEY) key(event.character, event.modifiers);
-    if (event.type != GEMOS_WINDOW_LEFT_PRESS || viewer.prompt) continue;
-    int32_t x = (int32_t)event.key_code, y = (int32_t)event.character;
-    if (viewer.image.pixels && x >= WALL_BUTTON_X && x < WALL_BUTTON_X + WALL_BUTTON_W &&
-        y >= FOOTER + 1 && y < FOOTER + 26) {
-      wallpaper_button();
-      continue;
+    int32_t ready = gemos_console_wait_event(window, &event, GEMOS_WAIT_FOREVER);
+    while (ready == 1) {
+      if (!handle(&event)) return 0;
+      ready = gemos_console_poll_event(window, &event);
     }
-    for (unsigned i = 0; i < sizeof(labels) / sizeof(*labels); ++i) {
-      gemos_canvas_rect_t box = button(i);
-      if (x >= box.x && x < box.x + box.w && y >= box.y && y < box.y + box.h) {
-        action(i);
-        break;
-      }
-    }
+    if (ready < 0) return 2;
   }
 }

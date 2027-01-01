@@ -5,24 +5,19 @@
 
 #include <gemos/console_abi.h>
 
-#define UTERM2_TITLE "GemOS Terminal"
-#define UTERM2_PROMPT "gemos> "
-#define UTERM2_HEADER_HINT "pid="
-#define UTERM2_FOOTER_HINT "help  echo  clear  exit  pid  ticks"
-#define UTERM2_FOOTER_CLOSE_HINT "Esc close"
+#define UTERM2_TITLE "\1Terminal"
+#define UTERM2_PROMPT "> "
 
 /* The window opens with this grid; it can be resized (term_model_t's cols
- * and rows), and the footer and the prompt are its last two rows. */
-#define UTERM2_START_COLS 80U
-#define UTERM2_START_ROWS 25U
+ * and rows). The line being typed stands right below the last one said. */
+#define UTERM2_START_COLS 64U
+#define UTERM2_START_ROWS 16U
 #define UTERM2_SCROLLBACK_LINES 32U
 #define UTERM2_LINE_MAX 128U /* a longer line is cut; the view wraps lines */
 #define UTERM2_INPUT_MAX 96U
 #define UTERM2_HISTORY_MAX 4U
 
-#define UTERM2_HEADER_ROW 0U
-#define UTERM2_TRANSCRIPT_ROW 2U
-#define UTERM2_CONTENT_COL GEMOS_APP_LAYOUT_MARGIN_X
+#define UTERM2_CONTENT_COL 1U
 
 #define UTERM2_STATUS_STYLE GEMOS_APP_STYLE_STATUS
 #define UTERM2_TEXT_STYLE GEMOS_APP_STYLE_TEXT

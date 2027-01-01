@@ -183,6 +183,22 @@ int font_text_width(const char *text, int size) {
   return (line(NULL, size, ui_scale, 0, 0, text, NULL, 0) + ui_scale - 1) / ui_scale;
 }
 
+int font_text_fit(const char *text, int bytes, int size, int width, int *used) {
+  pen_t p = pen(size, ui_scale);
+  const char *next = text, *end = text + bytes;
+  int room = width * ui_scale * 64, fit = 0, at = 0;
+  while (next < end && *next && *next != '\n') {
+    const font_t *f;
+    int n = letter(&p, gemos_utf8_znext(&next), &f);
+    p.at += advance(f, n);
+    if (p.at > room || next > end) break;
+    fit = (int)(next - text);
+    at = p.at;
+  }
+  *used = (at / 64 + ui_scale - 1) / ui_scale;
+  return fit;
+}
+
 /* The line from x (pixels), no wider than room: shortened where needed */
 static int fitted(gfx_context_t *ctx, int x, int baseline, const char *text, int size,
                   int scale, uint32_t color, int room, int align) {

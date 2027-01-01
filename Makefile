@@ -181,9 +181,7 @@ ABOUT_SOURCES := $(USERLAND_DIR)/about/main.c \
                  $(USERLAND_DIR)/about/about_state.c \
                  $(USERLAND_DIR)/about/about_render.c
 UTEXTEDIT_SOURCES := $(USERLAND_DIR)/textedit/main.c \
-                     $(USERLAND_DIR)/textedit/textedit_document.c \
-                     $(USERLAND_DIR)/textedit/textedit_state.c \
-                     $(USERLAND_DIR)/textedit/textedit_render.c
+                     $(USERLAND_DIR)/textedit/textedit_document.c
 
 # =============================================================================
 # Objects (build/obj mirrors the source tree)
@@ -311,7 +309,7 @@ $(BUILD_DIR)/uterm.elf: $(USER_CRT0_OBJ) $(UTERM_OBJS) $(USER_LDSCRIPT)
 $(BUILD_DIR)/about.elf: $(USER_CRT0_OBJ) $(ABOUT_OBJS) $(USER_LDSCRIPT)
 	$(link-user)
 
-$(BUILD_DIR)/utextedit.elf: $(USER_CRT0_OBJ) $(UTEXTEDIT_OBJS) $(USER_LDSCRIPT)
+$(BUILD_DIR)/utextedit.elf: $(USER_CRT0_OBJ) $(UTEXTEDIT_OBJS) $(USER_MALLOC_OBJ) $(call obj,lib/string.c) $(USER_LDSCRIPT)
 	$(link-user)
 
 $(BUILD_DIR)/paint.elf: $(USER_CRT0_OBJ) $(PAINT_OBJS) $(CANVAS_OBJS) $(IMAGE_OBJS) $(USER_MALLOC_OBJ) $(call obj,lib/string.c) $(USER_LDSCRIPT)

@@ -26,8 +26,6 @@ typedef struct {
   uint32_t length;
   uint32_t cursor;
   uint32_t anchor; /* the other end of the selection; == cursor: none */
-  uint32_t preferred_visual_col;
-  uint8_t preferred_visual_col_valid;
 
   /* history: steps[0 .. applied) are done, steps[applied .. count) undone */
   utextedit_step_t steps[UTEXTEDIT_HISTORY_STEPS];
@@ -87,27 +85,11 @@ int utextedit_document_move_home(utextedit_document_t *document, int extend);
 int utextedit_document_move_end(utextedit_document_t *document, int extend);
 int utextedit_document_move_start(utextedit_document_t *document, int extend);
 int utextedit_document_move_finish(utextedit_document_t *document, int extend);
-int utextedit_document_move_up(utextedit_document_t *document,
-                               uint32_t wrap_cols, uint32_t rows, int extend);
-int utextedit_document_move_down(utextedit_document_t *document,
-                                 uint32_t wrap_cols, uint32_t rows, int extend);
-/* Put the cursor on a cell of the wrapped text (the mouse). */
-int utextedit_document_move_to_visual(utextedit_document_t *document,
-                                      uint32_t wrap_cols, uint32_t row,
-                                      uint32_t col, int extend);
+int utextedit_document_move_to(utextedit_document_t *document, uint32_t offset, int extend);
 
 /* The next match of needle at or after from, wrapping round to the start,
  * ignoring ASCII case. Selects it; 0 if there is none. */
 int utextedit_document_find(utextedit_document_t *document,
                             const char *needle, uint32_t from);
-
-void utextedit_document_visual_position(const utextedit_document_t *document,
-                                        uint32_t offset, uint32_t wrap_cols,
-                                        uint32_t *row, uint32_t *col);
-void utextedit_document_cursor_visual_position(
-    const utextedit_document_t *document, uint32_t wrap_cols, uint32_t *row,
-    uint32_t *col);
-uint32_t utextedit_document_total_visual_rows(
-    const utextedit_document_t *document, uint32_t wrap_cols);
 
 #endif /* GEMOS_USERLAND_TEXTEDIT_DOCUMENT_H */
