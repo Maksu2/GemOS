@@ -68,6 +68,9 @@ enum {
   /* (handle, width, height): pixels for a window of drawing commands.
    * SYS_canvas_present fills them, GEMOS_DRAW_CANVAS shows them. */
   SYS_window_pixels = 47,
+  SYS_window_sheet = 48,  /* include/gemos/sheet_abi.h */
+  SYS_window_answer = 49,
+  SYS_window_title = 50,  /* (handle, title) */
 };
 
 /* timeout_ms for SYS_console_wait_event: no timeout */

@@ -16,6 +16,7 @@
 #include "include/gui_loop.h"
 #include "include/heap.h"
 #include "process.h"
+#include "gui/sheet.h"
 #include "ui/palette.h"
 #include "ui/menu.h"
 #include "ui/theme.h"
@@ -72,6 +73,7 @@ typedef struct {
   gemos_draw_command_t *commands; /* command-list windows */
   uint32_t command_count;
   gemos_window_menu_t *actions;
+  char answer[128]; /* the file chosen in Open or Save as */
   uint32_t *pixels;
   uint32_t pixel_width, pixel_height;
   window_t *window;
@@ -821,7 +823,10 @@ static int console_create_window(uint32_t owner_pid, const char *title,
   win->app = &console_window_app;
   if (graphics) win->client_hover = console_client_hover;
   if (graphics) {
-    win->icon = user_draw_icon(flags & 0xffU);
+    /* a program's own sign, not that of what it opens */
+    uint32_t icon = flags & 0xffU;
+    win->icon = icon == GEMOS_ICON_FOLDER ? &icon_files : icon == GEMOS_ICON_TEXT ? &icon_textedit :
+                user_draw_icon(icon);
   } else if (strcmp(session->title, "About GemOS") == 0) {
     win->icon = &icon_about;
   } else if (strcmp(session->title, "Text Editor") == 0) {
@@ -939,6 +944,36 @@ int console_window_pixels(uint32_t owner_pid, int handle, uint32_t width, uint32
   session->pixels = pixels;
   session->pixel_width = width;
   session->pixel_height = height;
+  return GEMOS_OK;
+}
+
+static void console_sheet_answer(window_t *owner, uint32_t answer, const char *path) {
+  console_session_t *session = owner->user_data;
+  if (!session) return;
+  strcpy(session->answer, path);
+  console_push_event(session, (gemos_console_event_t){GEMOS_WINDOW_ANSWER, answer, 0, 0});
+}
+
+int console_window_sheet(uint32_t owner_pid, int handle, const gemos_sheet_t *sheet) {
+  console_session_t *session = console_find_owned(owner_pid, handle);
+  if (!session || !session->window) return GEMOS_ERR_INVAL;
+  menu_close_for_window(session->window);
+  if (!sheet) { sheet_close(session->window); return GEMOS_OK; }
+  if (sheet->kind > GEMOS_SHEET_SAVE || sheet->sign >= GEMOS_SIGN_COUNT) return GEMOS_ERR_INVAL;
+  return sheet_open(session->window, sheet, console_sheet_answer);
+}
+
+const char *console_window_answer(uint32_t owner_pid, int handle) {
+  console_session_t *session = console_find_owned(owner_pid, handle);
+  return session ? session->answer : NULL;
+}
+
+int console_window_title(uint32_t owner_pid, int handle, const char *title) {
+  console_session_t *session = console_find_owned(owner_pid, handle);
+  if (!session || !session->window) return GEMOS_ERR_INVAL;
+  window_set_title(session->window, title);
+  window_t *win = session->window;
+  kernel_damage(win->x, win->y, win->width, UI_BAR_HEIGHT);
   return GEMOS_OK;
 }
 

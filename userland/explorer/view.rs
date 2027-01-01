@@ -1,26 +1,20 @@
-use gemos::fs::{DirectoryEntry, DirectoryPage};
-use gemos::window::{Frame, Icon, Rect, Window, text_width};
 use gemos::Result;
-use gemos::theme::{ACCENT, COMMAND_HEIGHT, ERROR, HOVER, INK, MUTED, PAPER, PAPER_SHADED, RULE,
-                   SELECTION_INK, STATUS_HEIGHT};
+use gemos::fs::{self, DirectoryEntry, DirectoryPage};
+use gemos::t;
+use gemos::theme::*;
+use gemos::window::{Align, Frame, Rect, Window, look, text_width};
 
-use super::{Confirm, Explorer, Kind, NameAction, NamePrompt, PATH_BYTES};
+use super::{Explorer, Kind, NameAction, NamePrompt};
 
-const TOOLBAR: i32 = COMMAND_HEIGHT as i32;
-const HEADER: i32 = 25;
-const ROW: i32 = 28;
-const FOOTER: i32 = STATUS_HEIGHT as i32;
-const SCROLLBAR: i32 = 14;
-const TYPE_WIDTH: i32 = 88;
-const SIZE_WIDTH: i32 = 62;
-pub(super) const FONT: u32 = 13;
+const BAR: i32 = BAR_HEIGHT as i32;
+const ROW: i32 = ROW_HEIGHT as i32;
+pub(super) const FONT: u32 = TEXT;
 
 pub(super) struct Layout {
-    pub width: i32,
     pub rows: u32,
     pub last_top: u32,
     pub back: Rect,
-    pub up: Rect,
+    pub find: Rect,
     pub new_folder: Rect,
     pub home: Rect,
     pub system: Rect,
@@ -28,49 +22,41 @@ pub(super) struct Layout {
     pub list: Rect,
     pub track: Rect,
     pub content: Rect,
-    pub field: Rect,
-    pub accept: Rect,
-    pub cancel: Rect,
-    pub delete: Rect,
-    sidebar: Rect,
-    path: Rect,
-    footer: Rect,
+    side: Rect,
+    title: Rect,
+    note: Rect,
 }
 
 impl Layout {
-    pub fn new(width: i32, height: i32, total: u32) -> Self {
-        let sidebar = if width >= 480 { 134 } else { 102 };
-        let available = (height - TOOLBAR - HEADER - FOOTER).max(0);
-        // The retained frame has a fixed command budget in every video mode.
-        let rows = ((available / ROW) as u32).min(36);
+    pub fn new(width: i32, height: i32, total: u32, back: bool) -> Self {
+        let side = if width >= 440 { 138 } else { 110 };
+        let top = BAR + 5;
+        // The frame has a fixed number of commands in every video mode.
+        let rows = (((height - top - 6).max(0) / ROW) as u32).min(30);
         let last_top = total.saturating_sub(rows);
-        let list_y = TOOLBAR + HEADER;
-        let list_width = width - sidebar - SCROLLBAR - 8;
-        let list_height = rows as i32 * ROW;
-        let right = width - 8;
+        let bar = if last_top > 0 { 14 } else { 0 };
+        let right = width - 90;
+        let place = |index: i32, gap: i32| Rect::new(8, 12 + index * 31 + gap, side - 16, 29);
+        let title = side + 20 + if back { 24 } else { 0 };
         Self {
-            width, rows, last_top,
-            back: Rect::new(8, 3, 32, 32),
-            up: Rect::new(42, 3, 32, 32),
-            new_folder: Rect::new(right - 102, 3, 102, 32),
-            home: Rect::new(6, TOOLBAR + 30, sidebar - 12, 30),
-            system: Rect::new(6, TOOLBAR + 60, sidebar - 12, 30),
-            usb: Rect::new(6, TOOLBAR + 120, sidebar - 12, 30),
-            sidebar: Rect::new(0, TOOLBAR, sidebar, height - TOOLBAR - FOOTER),
-            path: Rect::new(80, 3, right - 188, 32),
-            list: Rect::new(sidebar + 6, list_y, list_width, list_height),
-            track: Rect::new(sidebar + 6 + list_width, list_y, SCROLLBAR, list_height),
-            content: Rect::new(sidebar, list_y, width - sidebar, available),
-            field: Rect::new(96, 3, right - 206, 32),
-            accept: Rect::new(right - 106, 3, 38, 32),
-            cancel: Rect::new(right - 60, 3, 60, 32),
-            delete: Rect::new(right - 128, 3, 60, 32),
-            footer: Rect::new(0, height - FOOTER, width, FOOTER),
+            rows, last_top,
+            side: Rect::new(0, 0, side, height),
+            back: Rect::new(side + 12, 7, 28, 28),
+            find: Rect::new(right - 68, 6, 28, 28),
+            new_folder: Rect::new(right - 38, 6, 28, 28),
+            home: place(0, 0),
+            system: place(1, 0),
+            usb: place(2, 12),
+            title: Rect::new(title, 1, right - title - 72, BAR),
+            list: Rect::new(side + 10, top, width - side - 20 - bar, rows as i32 * ROW),
+            track: Rect::new(width - 22, top, 14, rows as i32 * ROW),
+            content: Rect::new(side, top, width - side, height - top),
+            note: Rect::new(side + 10, height - 38, width - side - 20, 30),
         }
     }
 
     pub fn cd(&self, media: u32) -> Rect {
-        let y = if media & gemos::fs::MEDIA_USB != 0 { self.usb.y + self.usb.h } else { self.usb.y };
+        let y = if media & fs::MEDIA_USB != 0 { self.usb.y + 31 } else { self.usb.y };
         Rect::new(self.usb.x, y, self.usb.w, self.usb.h)
     }
 
@@ -78,115 +64,91 @@ impl Layout {
         ((y - self.list.y).max(0) / ROW) as u32
     }
 
+    pub fn row(&self, row: u32) -> Rect {
+        Rect::new(self.list.x, self.list.y + row as i32 * ROW, self.list.w, ROW - 2)
+    }
+
+    /// Where a name is written: in its row, or after the last one.
+    pub fn field(&self, row: u32) -> Rect {
+        let row = self.row(row.min(self.rows.saturating_sub(1)));
+        Rect::new(row.x + 30, row.y, row.w - 34, row.h)
+    }
+
     pub fn thumb(&self, first: u32, total: u32) -> Rect {
-        let height = (self.track.h * self.rows as i32 / total as i32).max(16).min(self.track.h);
+        let height = (self.track.h * self.rows as i32 / total.max(1) as i32).max(24).min(self.track.h);
         let y = self.track.y +
-            (self.track.h - height) * first.min(self.last_top) as i32 / self.last_top as i32;
-        Rect::new(self.track.x + 3, y, self.track.w - 6, height)
+            (self.track.h - height) * first.min(self.last_top) as i32 / self.last_top.max(1) as i32;
+        Rect::new(self.track.x + 4, y, 6, height)
     }
 }
 
-fn button(frame: &mut Frame, area: Rect, label: &[u8], color: u32) {
-    if color != MUTED { frame.ghost(area); }
-    let width = text_width(label, FONT).min(area.w - 8);
-    frame.text(area.x + (area.w - width) / 2, area.y + 7, width, FONT, color, label);
-}
-
-fn field_box(frame: &mut Frame, area: Rect, edge: u32) {
-    frame.round(area, 7, edge);
-    frame.round(Rect::new(area.x + 1, area.y + 1, area.w - 2, area.h - 2), 6, PAPER);
-}
-
-fn place(frame: &mut Frame, area: Rect, icon: Icon, label: &[u8], selected: bool) {
-    if selected {
-        frame.round(area, 7, HOVER);
-        frame.round(Rect::new(area.x, area.y + 8, 3, 14), 1, ACCENT);
-    }
-    frame.icon(area.x + 8, area.y + 7, icon, INK);
-    frame.text(area.x + 33, area.y + 6, area.w - 36, FONT, INK, label);
+fn place(frame: &mut Frame, area: Rect, sign: u32, label: &[u8], chosen: bool) {
+    frame.row(area, if chosen { look::CHOSEN } else { 0 });
+    frame.sign(area.x + 9, area.y + 6, 17, sign, ACCENT);
+    frame.label(Rect::new(area.x + 35, area.y, area.w - 37, area.h),
+                if chosen { STRONG } else { TEXT }, Align::Left, INK, label);
 }
 
 pub(super) fn visible_name(prompt: &NamePrompt, field_width: i32) -> usize {
     let mut start = 0;
-    while start < prompt.caret && text_width(&prompt.name[start..prompt.caret], FONT) > field_width - 13 {
+    while start < prompt.caret && text_width(&prompt.name[start..prompt.caret], FONT) > field_width - 20 {
         start = super::next_name_byte(prompt.bytes(), start);
     }
     start
 }
 
-fn name_toolbar(frame: &mut Frame, layout: &Layout, prompt: &NamePrompt) {
-    let field = layout.field;
-    let label: &[u8] = match prompt.action {
-        NameAction::Create => b"New Folder",
-        NameAction::CreateText => b"New File",
-        NameAction::Rename(_) => b"Rename",
+fn name_field(frame: &mut Frame, field: Rect, prompt: &NamePrompt) {
+    let sign = match prompt.action {
+        NameAction::Create => SIGN_FOLDER,
+        NameAction::CreateText => SIGN_TEXT,
+        NameAction::Rename(_) => 0,
     };
-    frame.text(8, field.y + 7, field.x - 15, FONT, INK, label);
-    field_box(frame, field, ACCENT);
-    button(frame, layout.accept, b"OK", INK);
-    button(frame, layout.cancel, b"Cancel", MUTED);
-
-    let start = visible_name(prompt, field.w);
-    let text_x = field.x + 6;
-    let available = field.w - 12;
-    if prompt.selected {
-        frame.fill(Rect::new(text_x, field.y + 3, text_width(prompt.bytes(), FONT).min(available),
-                             field.h - 6), ACCENT);
-    }
-    frame.text(text_x, field.y + 7, available, FONT,
-               if prompt.selected { SELECTION_INK } else { INK }, &prompt.bytes()[start..]);
-    if !prompt.selected {
-        let caret = text_x + text_width(&prompt.name[start..prompt.caret], FONT);
-        frame.fill(Rect::new(caret, field.y + 4, 1, field.h - 8), ACCENT);
-    }
-}
-
-fn confirm_toolbar(frame: &mut Frame, layout: &Layout, confirm: &Confirm) {
-    let question: &[u8] = if confirm.directory {
-        b"Delete this folder and everything in it?"
+    frame.fill(Rect::new(field.x - 30, field.y, field.w + 34, field.h), PAPER);
+    if sign != 0 {
+        frame.picture(field.x - 20, field.y + 5, 20, sign);
     } else {
-        b"Delete this file?"
-    };
-    let name = confirm.path.name();
-    let question_width = text_width(question, FONT);
-    let room = layout.delete.x - 16;
-    frame.text(8, 8, room, FONT, ERROR, question);
-    frame.text(8 + question_width + 6, 8, room - question_width - 6, FONT, INK, name);
-    button(frame, layout.delete, b"Delete", ERROR);
-    button(frame, layout.cancel, b"Cancel", MUTED);
+        frame.picture(field.x - 20, field.y + 5, 20, prompt.sign);
+    }
+    let start = visible_name(prompt, field.w);
+    let shown = &prompt.bytes()[start..];
+    // The system draws a caret after the text; one inside it is ours.
+    if prompt.selected {
+        frame.field(field, look::FOCUS | look::CHOSEN, shown);
+    } else if prompt.caret == prompt.len {
+        frame.field(field, look::FOCUS, shown);
+    } else {
+        frame.field(field, 0, shown);
+        frame.round(Rect::new(field.x, field.y, field.w, field.h), 7, ACCENT);
+        frame.round(Rect::new(field.x + 2, field.y + 2, field.w - 4, field.h - 4), 5, FIELD);
+        frame.label(Rect::new(field.x + 10, field.y, field.w - 16, field.h), TEXT, Align::Left, INK, shown);
+        let caret = field.x + 10 + text_width(&prompt.name[start..prompt.caret], FONT);
+        frame.fill(Rect::new(caret, field.y + 7, 1, field.h - 14), ACCENT);
+    }
 }
 
-fn draw_entry(frame: &mut Frame, row: Rect, type_x: i32, size_x: i32,
-              entry: &DirectoryEntry, info: Option<gemos::fs::DirectoryInfo>, selected: bool) {
-    let (icon, label): (_, &[u8]) = match Kind::of(entry) {
-        Kind::Directory => (Icon::Folder, b"Folder"),
-        Kind::Text => (Icon::Text, b"Text file"),
-        Kind::RichText => (Icon::RichText, b"RTF document"),
-        Kind::Bitmap => (Icon::Paint, b"BMP image"),
-        Kind::Photo => (Icon::Photos, b"Photo"),
-        Kind::Program => (Icon::Program, b"Program"),
-        Kind::File => (Icon::File, b"File"),
-    };
-    if selected {
-        frame.round(row, 6, ACCENT);
+pub(super) fn sign_of(entry: &DirectoryEntry) -> u32 {
+    match Kind::of(entry) {
+        Kind::Directory => SIGN_FOLDER,
+        Kind::RichText => SIGN_RICH,
+        Kind::Bitmap | Kind::Photo => SIGN_IMAGE,
+        Kind::Program => SIGN_PACK,
+        Kind::Text | Kind::File => SIGN_TEXT,
     }
-    let ink = if selected { SELECTION_INK } else { INK };
-    let muted = if selected { SELECTION_INK } else { MUTED };
-    frame.icon(row.x + 8, row.y + 6, icon, ink);
-    frame.text(row.x + 31, row.y + 5, type_x - row.x - 39, FONT, ink, entry.name());
-    if type_x != size_x {
-        frame.text(type_x, row.y + 5, size_x - type_x - 8, FONT, muted, label);
-    }
-    if !entry.is_directory() {
+}
+
+fn draw_entry(frame: &mut Frame, row: Rect, entry: &DirectoryEntry,
+              info: Option<fs::DirectoryInfo>, home: bool, chosen: bool) {
+    frame.row(row, if chosen { look::CHOSEN } else { 0 });
+    frame.picture(row.x + 10, row.y + 5, 20, sign_of(entry));
+    let mut room = row.w - 50;
+    if let Some(info) = info && !entry.is_directory() && info.known() {
         let mut size = [0; 20];
-        let value = match info {
-            Some(info) if info.known() => size_text(info.size, &mut size),
-            _ => "—".as_bytes(),
-        };
-        let end = row.x + row.w - 8;
-        let width = text_width(value, FONT).min(end - size_x);
-        frame.text(end - width, row.y + 5, width, FONT, muted, value);
+        let text = size_text(info.size, &mut size);
+        room -= text_width(text, SMALL) + 8;
+        frame.label(Rect::new(row.x, row.y, row.w - 12, row.h), SMALL, Align::Right, MUTED, text);
     }
+    frame.label(Rect::new(row.x + 40, row.y, room, row.h), if chosen { STRONG } else { TEXT },
+                Align::Left, INK, if home { t!("Home") } else { entry.name() });
 }
 
 fn entry_at(page: &DirectoryPage, base: u32, index: u32) -> Option<&DirectoryEntry> {
@@ -194,13 +156,12 @@ fn entry_at(page: &DirectoryPage, base: u32, index: u32) -> Option<&DirectoryEnt
 }
 
 fn size_text(bytes: u32, out: &mut [u8; 20]) -> &[u8] {
-    if bytes >= 1024 * 1024 { number_text(bytes / (1024 * 1024), b" MiB", out) }
-    else if bytes >= 1024 { number_text(bytes / 1024, b" KiB", out) }
+    if bytes >= 1024 * 1024 { number_text(bytes / (1024 * 1024), b" MB", out) }
+    else if bytes >= 1024 { number_text(bytes / 1024, b" KB", out) }
     else { number_text(bytes, b" B", out) }
 }
 
 fn number_text<'a>(mut total: u32, suffix: &[u8], out: &'a mut [u8; 20]) -> &'a [u8] {
-
     out[10..10 + suffix.len()].copy_from_slice(suffix);
     let mut first = 10;
     loop {
@@ -215,102 +176,79 @@ fn number_text<'a>(mut total: u32, suffix: &[u8], out: &'a mut [u8; 20]) -> &'a 
 pub(super) fn render(explorer: &mut Explorer, window: &Window) -> Result<()> {
     let layout = explorer.layout();
     let total = explorer.total();
-    let Explorer { frame, path, usb, prompt, confirm, loaded, page, base, first, selected, status,
-                   status_len, error, back_len, media, .. } = explorer;
+    let writable = explorer.writable();
+    let back = explorer.can_go_back();
+    let Explorer { frame, path, usb, prompt, loaded, page, base, first, selected, status,
+                   status_len, error, media, width, height, query, .. } = explorer;
     frame.clear();
-    frame.chrome(Rect::new(0, 0, layout.width, TOOLBAR));
+    frame.fill(layout.side, SIDE);
+    frame.fill(Rect::new(layout.side.w, 0, *width - layout.side.w, *height), PAPER);
 
-    if let Some(confirm) = confirm {
-        confirm_toolbar(frame, &layout, confirm);
-    } else if let Some(prompt) = prompt {
-        name_toolbar(frame, &layout, prompt);
-    } else {
-        button(frame, layout.back, "‹".as_bytes(), if *back_len > 0 || usb.is_some() { INK } else { MUTED });
-        button(frame, layout.up, "↑".as_bytes(), if path.len > 1 || usb.is_some() { INK } else { MUTED });
-        if usb.is_none() && *media & gemos::fs::MEDIA_GEMFS != 0 {
-            button(frame, layout.new_folder, b"New folder", INK);
-        }
-        let bytes = &path.bytes[..path.len];
-        let home = gemos::fs::home().to_bytes();
-        let mut alias = [0; PATH_BYTES];
-        let shown = if let Some(usb) = usb {
-            if usb.depth == 0 {
-                &b"USB /"[..]
-            } else {
-                let label = usb.levels[usb.depth].label();
-                alias[..6].copy_from_slice(b"USB / ");
-                alias[6..6 + label.len()].copy_from_slice(label);
-                &alias[..6 + label.len()]
-            }
-        } else if bytes.starts_with(home) &&
-            (bytes.len() == home.len() || bytes.get(home.len()) == Some(&b'/'))
-        {
-            let tail = &bytes[home.len()..];
-            alias[..4].copy_from_slice(b"Home");
-            alias[4..4 + tail.len()].copy_from_slice(tail);
-            &alias[..4 + tail.len()]
+    let bytes = &path.bytes[..path.len];
+    let home = fs::home().to_bytes();
+    let in_home = bytes == home || (bytes.starts_with(home) && bytes.get(home.len()) == Some(&b'/'));
+    if *media & fs::MEDIA_GEMFS != 0 {
+        place(frame, layout.home, SIGN_HOME, t!("Home"), usb.is_none() && in_home);
+        place(frame, layout.system, SIGN_SYSTEM, t!("System"), usb.is_none() && !in_home);
+    }
+    if *media & fs::MEDIA_USB != 0 {
+        place(frame, layout.usb, SIGN_USB, t!("USB stick"), usb.is_some());
+    }
+    if *media & fs::MEDIA_CD != 0 {
+        place(frame, layout.cd(*media), SIGN_CD, t!("CD"), false);
+    }
+
+    if back { frame.tool(layout.back, 0, SIGN_BACK); }
+    if let Some(query) = query {
+        if query.len == 0 {
+            frame.label(layout.title, TITLE, Align::Left, MUTED, t!("Search"));
         } else {
-            bytes
-        };
-        field_box(frame, layout.path, RULE);
-        frame.icon(layout.path.x + 9, layout.path.y + 8, Icon::Folder, MUTED);
-        frame.text(layout.path.x + 33, layout.path.y + 7, layout.path.w - 41, FONT, INK, shown);
+            frame.label(layout.title, TITLE, Align::Left, INK, query.bytes());
+        }
+        let x = layout.title.x + if query.len == 0 { -3 } else { text_width(query.bytes(), TITLE) + 1 };
+        frame.fill(Rect::new(x, 12, 1, 18), ACCENT);
+    } else {
+        let name = if let Some(usb) = usb {
+            if usb.depth == 0 { t!("USB stick") } else { usb.levels[usb.depth].label() }
+        } else if bytes == home { t!("Home") } else if path.len == 1 { t!("System") } else { path.name() };
+        frame.label(layout.title, TITLE, Align::Left, INK, name);
     }
+    frame.tool(layout.find, if query.is_some() { look::CHOSEN } else { 0 }, SIGN_SEARCH);
+    frame.tool(layout.new_folder, if writable { 0 } else { look::OFF }, SIGN_PLUS);
 
-    frame.fill(layout.sidebar, PAPER_SHADED);
-    if *media & gemos::fs::MEDIA_GEMFS != 0 {
-        frame.text(14, TOOLBAR + 13, layout.sidebar.w - 22, 12, MUTED, b"Places");
-        let at_home = path.cstr().to_bytes() == gemos::fs::home().to_bytes();
-        place(frame, layout.home, Icon::Folder, b"Home", usb.is_none() && at_home);
-        place(frame, layout.system, Icon::System, b"System", usb.is_none() && path.len == 1);
-    }
-    if *media & (gemos::fs::MEDIA_USB | gemos::fs::MEDIA_CD) != 0 {
-        frame.text(14, TOOLBAR + 100, layout.sidebar.w - 22, 12, MUTED, b"Drives");
-        if *media & gemos::fs::MEDIA_USB != 0 {
-            place(frame, layout.usb, Icon::Usb, b"USB stick", usb.is_some());
-        }
-        if *media & gemos::fs::MEDIA_CD != 0 {
-            place(frame, layout.cd(*media), Icon::Cd, b"CD drive", false);
-        }
-    }
-    let size_x = layout.list.x + layout.list.w - SIZE_WIDTH;
-    let type_x = size_x - if layout.list.w >= 280 { TYPE_WIDTH } else { 0 };
-    let name_x = layout.list.x + 8;
-    frame.text(name_x, TOOLBAR + 5, type_x - name_x, FONT, MUTED, b"Name");
-    if type_x != size_x {
-        frame.text(type_x, TOOLBAR + 5, TYPE_WIDTH - 8, FONT, MUTED, b"Type");
-    }
-    frame.text(size_x + 28, TOOLBAR + 5, SIZE_WIDTH - 28, FONT, MUTED, b"Size");
     if *loaded {
         for index in *first..(*first + layout.rows).min(total) {
             if let Some(entry) = entry_at(page, *base, index) {
-                let y = layout.list.y + (index - *first) as i32 * ROW;
-                draw_entry(frame, Rect::new(layout.list.x, y, layout.list.w, ROW), type_x,
-                           size_x, entry, page.info((index - *base) as usize), *selected == Some(index));
+                let home_row = path.len == 1 && usb.is_none() && entry.is_directory() && entry.name() == &home[1..];
+                draw_entry(frame, layout.row(index - *first), entry, page.info((index - *base) as usize),
+                           home_row, *selected == Some(index));
             }
+        }
+        if total == 0 && prompt.is_none() {
+            let middle = Rect::new(layout.content.x, layout.content.y, layout.content.w, layout.content.h - BAR);
+            frame.label(middle, TEXT, Align::Middle, MUTED,
+                        if query.is_some() { t!("Nothing like that here") } else { t!("Nothing here yet") });
         }
     }
     if layout.last_top > 0 && layout.rows > 0 {
-        frame.fill(layout.track, PAPER_SHADED);
-        frame.round(layout.thumb(*first, total), 4, RULE);
+        frame.round(layout.thumb(*first, total), 3, TRACK);
     }
-
-    frame.chrome(layout.footer);
-    let mut count = [0; 20];
-    frame.text(10, layout.footer.y + 4, 100, FONT, MUTED, number_text(total, if total == 1 { b" item" } else { b" items" }, &mut count));
-    let current = if *loaded {
-        selected.and_then(|index| entry_at(page, *base, index)).map(DirectoryEntry::name)
-    } else {
-        None
-    };
-    if *status_len > 0 && *error {
-        frame.fill(Rect::new(0, layout.footer.y + 1, 2, FOOTER - 1), ERROR);
+    if let Some(prompt) = prompt {
+        let row = match prompt.action {
+            NameAction::Rename(_) => selected.map_or(0, |index| index.saturating_sub(*first)),
+            _ => total - (*first).min(total),
+        };
+        name_field(frame, layout.field(row), prompt);
     }
-    let (detail, color) = if *status_len > 0 {
-        (&status[..*status_len], if *error { ERROR } else { INK })
-    } else {
-        (current.unwrap_or(b""), MUTED)
-    };
-    frame.text(116, layout.footer.y + 4, layout.width - 126, FONT, color, detail);
+    if *status_len > 0 {
+        let text = &status[..*status_len];
+        let note = layout.note;
+        let width = (text_width(text, TEXT) + 32).min(note.w);
+        let note = Rect::new(note.x + (note.w - width) / 2, note.y, width, note.h);
+        frame.round(Rect::new(note.x, note.y, note.w, note.h), 9, RING);
+        frame.round(Rect::new(note.x + 1, note.y + 1, note.w - 2, note.h - 2), 8, SIDE);
+        frame.label(Rect::new(note.x + 12, note.y, note.w - 24, note.h), TEXT, Align::Middle,
+                    if *error { ERROR } else { INK }, text);
+    }
     window.present(frame)
 }

@@ -10,6 +10,7 @@
 #include "../../ui/theme.h"
 #include "../../ui/ui_scale.h"
 #include "../../include/gui_loop.h"
+#include "../sheet.h"
 #include "../topbar/topbar.h"
 #include "../../ui/kit.h"
 #include "../../ui/round.h"
@@ -127,6 +128,11 @@ static void wm_damage_frame(const window_t *win) {
   if (win && wm_visible(win)) {
     rect_t r = win->maximized ? win->frame_rect : ui_shadow_bounds(win->frame_rect, &ui_shadow_window);
     kernel_damage(r.x, r.y, r.w, r.h);
+    rect_t sheet = sheet_area(win);
+    if (sheet.w) {
+      sheet = ui_shadow_bounds(sheet, &ui_shadow_sheet);
+      kernel_damage(sheet.x, sheet.y, sheet.w, sheet.h);
+    }
   }
 }
 
@@ -305,6 +311,7 @@ void wm_remove_window(window_t *win) {
   if (wm_press_window == win) {
     wm_press_window = NULL;
   }
+  sheet_close(win);
   wm_damage_frame(win);
   wm_unlink(win);
   if (focused_window == win) {
@@ -446,6 +453,8 @@ static window_t *wm_resize_target(int x, int y, int *edges) {
     if (!wm_visible(win)) {
       continue;
     }
+    rect_t sheet = sheet_area(win);
+    if (rect_contains(&sheet, x, y)) return NULL;
     found = wm_resizable(win) ? wm_edges_at(win, x, y) : 0;
     if (found) {
       *edges = found;
@@ -590,6 +599,8 @@ static void wm_render_window(window_t *win) {
   } else {
     gfx_draw_rect(ctx, frame.x, frame.y, frame.w, frame.h, UI_PAPER);
   }
+  gfx_reset_clip(ctx);
+  sheet_render(win);
 }
 
 static bool wm_in_bound(const window_t *win) {
@@ -598,6 +609,12 @@ static bool wm_in_bound(const window_t *win) {
   rect_t bound = wm_screen_ctx->bound_rect;
   rect_t out;
 
+  rect_t sheet = sheet_area(win);
+  if (sheet.w) {
+    sheet = ui_shadow_bounds(sheet, &ui_shadow_sheet);
+    sheet = (rect_t){sheet.x * ui_scale, sheet.y * ui_scale, sheet.w * ui_scale, sheet.h * ui_scale};
+    if (rect_intersect(&sheet, &bound, &out)) return true;
+  }
   return rect_intersect(&area, &bound, &out);
 }
 
@@ -642,7 +659,8 @@ void wm_damage_app_clients(const struct app *app) {
 /* Hit test in front-to-back order. Hidden windows remain in the dock. */
 static window_t *wm_window_at(int x, int y) {
   for (window_t *win = windows_tail; win; win = win->prev) {
-    if (wm_visible(win) && rect_contains(&win->frame_rect, x, y)) {
+    rect_t sheet = sheet_area(win);
+    if (wm_visible(win) && (rect_contains(&win->frame_rect, x, y) || rect_contains(&sheet, x, y))) {
       return win;
     }
   }
@@ -663,7 +681,7 @@ void wm_update_hover(int x, int y) {
   window_t *win = wm_window_at(x, y);
   int index = -1;
   rect_t client = {0};
-  if (win) {
+  if (win && !sheet_area(win).w) {
     for (int i = 0; i < wm_control_count(win); ++i) {
       rect_t r = wm_button(win, i);
       if (rect_contains(&r, x, y)) { index = i; break; }
@@ -719,6 +737,19 @@ static void wm_handle_click(event_t *event) {
   }
   wm_focus_window(win);
 
+  rect_t sheet = sheet_area(win);
+  if (sheet.w) { /* a question waits: only it answers, and the bar moves */
+    if (rect_contains(&sheet, x, y)) {
+      wm_press_window = win;
+      sheet_event(win, event);
+    } else if (y < win->y + UI_BAR_HEIGHT) {
+      wm_is_dragging = !win->maximized;
+      wm_drag_offset_x = win->x - x;
+      wm_drag_offset_y = win->y - y;
+    }
+    return;
+  }
+
   rect_t close = wm_button(win, 0);
   if (rect_contains(&close, x, y)) {
     if (!win->app || !win->app->request_close || !win->app->request_close(win)) {
@@ -771,7 +802,7 @@ static void wm_handle_context_click(event_t *event) {
     return;
   }
   window_t *win = wm_window_at(x, y);
-  if (win && win->app && win->app->handle_event &&
+  if (win && !sheet_area(win).w && win->app && win->app->handle_event &&
       rect_contains(&win->client_rect, x, y)) {
     if (focused_window != win) {
       wm_focus_window(win);
@@ -814,7 +845,8 @@ void wm_handle_event(event_t *event) {
       wm_damage_frame(focused_window);
     } else {
       window_t *win = wm_press_window ? wm_press_window : focused_window;
-      if (win && wm_visible(win) && win->app && win->app->handle_event) {
+      if (win && sheet_area(win).w) sheet_event(win, event);
+      else if (win && wm_visible(win) && win->app && win->app->handle_event) {
         win->app->handle_event(win, event);
       }
     }
@@ -830,12 +862,15 @@ void wm_handle_event(event_t *event) {
     wm_is_dragging = false;
     wm_resize_edges = 0;
     wm_press_window = NULL;
-    if (pressed && pressed->app && pressed->app->handle_event) {
+    if (pressed && sheet_area(pressed).w) sheet_event(pressed, event);
+    else if (pressed && pressed->app && pressed->app->handle_event) {
       pressed->app->handle_event(pressed, event);
     }
   } else if (event->type == EVENT_KEY_PRESS ||
              event->type == EVENT_KEY_RELEASE) {
-    if (focused_window) {
+    if (focused_window && sheet_area(focused_window).w) {
+      sheet_event(focused_window, event);
+    } else if (focused_window) {
       if (focused_window->app && focused_window->app->handle_event) {
         focused_window->app->handle_event(focused_window, event);
       }

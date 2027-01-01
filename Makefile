@@ -132,7 +132,7 @@ KERNEL_C_SOURCES := kernel/kernel.c kernel/boot_log.c kernel/console.c kernel/gd
                     kernel/gfx/rect.c kernel/gfx/context.c kernel/gfx/primitives.c \
                     kernel/gfx/icons.c \
                     kernel/gfx/font/font.c \
-                    kernel/gui/desktop.c kernel/gui/default_wallpaper.c kernel/gui/wallpaper.c kernel/gui/user_draw.c kernel/gui/window/window.c \
+                    kernel/gui/desktop.c kernel/gui/default_wallpaper.c kernel/gui/wallpaper.c kernel/gui/user_draw.c kernel/gui/sheet.c kernel/gui/window/window.c \
                     kernel/gui/wm/wm.c kernel/gui/topbar/topbar.c kernel/ui/round.c \
                     kernel/ui/ui_scale.c kernel/ui/menu.c kernel/ui/dock/dock.c \
                     kernel/ui/cursor.c kernel/ui/focus.c kernel/ui/textcon.c \
@@ -320,9 +320,9 @@ $(BUILD_DIR)/paint.elf: $(USER_CRT0_OBJ) $(PAINT_OBJS) $(CANVAS_OBJS) $(IMAGE_OB
 $(BUILD_DIR)/photos.elf: $(USER_CRT0_OBJ) $(PHOTOS_OBJS) $(CANVAS_OBJS) $(IMAGE_OBJS) $(USER_MALLOC_OBJ) $(call obj,lib/string.c) $(USER_LDSCRIPT)
 	$(link-user)
 
-$(RUST_BUILD_DIR)/theme.rs: kernel/ui/theme.h Makefile
+$(RUST_BUILD_DIR)/theme.rs: kernel/ui/theme.h include/gemos/signs.h Makefile
 	@mkdir -p $(@D)
-	awk '{ sub(/ *\/\*.*/, "") } $$1 == "#define" && $$2 ~ /^UI_/ && NF == 3 { sub(/^UI_/, "", $$2); sub(/^UI_/, "", $$3); print "pub const " $$2 ": u32 = " $$3 ";" }' $< > $@
+	awk '{ sub(/ *\/\*.*/, "") } $$1 == "#define" && $$2 ~ /^UI_/ && NF == 3 { sub(/^UI_/, "", $$2); sub(/^UI_/, "", $$3); print "pub const " $$2 ": u32 = " $$3 ";" } $$2 ~ /^GEMOS_SIGN_/ && NF == 3 { sub(/^GEMOS_/, "", $$2); print "pub const " $$2 ": u32 = " $$3 ";" }' $< include/gemos/signs.h > $@
 
 $(RUST_SDK): $(RUST_DIR)/gemos.rs $(RUST_DIR)/window.rs $(RUST_DIR)/fs.rs $(RUST_DIR)/canvas.rs \
              $(RUST_DIR)/package.rs $(RUST_DIR)/setup.rs $(RUST_DIR)/memory.rs \

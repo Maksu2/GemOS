@@ -568,6 +568,29 @@ static int syscall_window_menu(int handle, const void *request, bool actions) {
                    console_window_menu(owner, handle, &menu);
 }
 
+static int syscall_window_sheet(int handle, const void *user) {
+  static gemos_sheet_t sheet;
+  uint32_t owner = scheduler_get_current_pid();
+  if (!user) return console_window_sheet(owner, handle, NULL);
+  if (!copy_from_user(&sheet, user, sizeof(sheet))) return GEMOS_ERR_FAULT;
+  sheet.title[sizeof(sheet.title) - 1] = sheet.text[sizeof(sheet.text) - 1] = '\0';
+  sheet.path[sizeof(sheet.path) - 1] = sheet.endings[sizeof(sheet.endings) - 1] = '\0';
+  for (unsigned i = 0; i < GEMOS_SHEET_BUTTONS; ++i) sheet.button[i][sizeof(sheet.button[i]) - 1] = '\0';
+  return console_window_sheet(owner, handle, &sheet);
+}
+
+static int syscall_window_answer(int handle, void *user) {
+  const char *path = console_window_answer(scheduler_get_current_pid(), handle);
+  if (!path) return GEMOS_ERR_INVAL;
+  return copy_to_user(user, path, 128) ? GEMOS_OK : GEMOS_ERR_FAULT;
+}
+
+static int syscall_window_title(int handle, const char *user) {
+  char title[GEMOS_CONSOLE_MAX_TITLE + 1];
+  if (!copy_user_string(title, user, sizeof(title))) return GEMOS_ERR_FAULT;
+  return console_window_title(scheduler_get_current_pid(), handle, title);
+}
+
 static int syscall_text_width(const char *text_ptr, uint32_t size) {
   char text[GEMOS_DRAW_TEXT_BYTES];
   if ((size & 255U) < 10 || (size & 255U) > 24 || size > 511U) {
@@ -928,6 +951,15 @@ void syscall_interrupt_handler(registers_t *regs) {
   case SYS_window_actions:
     regs->eax = syscall_window_menu((int)regs->ebx, (const void *)regs->ecx,
                                     regs->eax == SYS_window_actions);
+    break;
+  case SYS_window_sheet:
+    regs->eax = (uint32_t)syscall_window_sheet((int)regs->ebx, (const void *)regs->ecx);
+    break;
+  case SYS_window_answer:
+    regs->eax = (uint32_t)syscall_window_answer((int)regs->ebx, (void *)regs->ecx);
+    break;
+  case SYS_window_title:
+    regs->eax = (uint32_t)syscall_window_title((int)regs->ebx, (const char *)regs->ecx);
     break;
   case SYS_window_pixels:
     regs->eax = (uint32_t)console_window_pixels(scheduler_get_current_pid(), (int)regs->ebx,
