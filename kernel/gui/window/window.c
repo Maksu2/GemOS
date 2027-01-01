@@ -17,6 +17,11 @@ void window_update_rects(window_t *win) {
   win->client_rect.w = win->width - (2 * WINDOW_BORDER_W);
   win->client_rect.h = win->height - (2 * WINDOW_BORDER_W) - WINDOW_TITLE_BAR_H;
 
+  if (win->flags & WINDOW_FLAG_UNIFIED) {
+    win->client_rect.y = win->y + WINDOW_BORDER_W;
+    win->client_rect.h = win->height - (2 * WINDOW_BORDER_W);
+  }
+
   // Safety clamp
   if (win->client_rect.w < 0)
     win->client_rect.w = 0;

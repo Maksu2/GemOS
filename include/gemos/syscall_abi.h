@@ -65,6 +65,9 @@ enum {
   SYS_files_media = 44,
   SYS_open_path_as = 45,
   SYS_window_actions = 46, /* gemos_window_menu_t, position supplied by WM */
+  /* (handle, width, height): pixels for a window of drawing commands.
+   * SYS_canvas_present fills them, GEMOS_DRAW_CANVAS shows them. */
+  SYS_window_pixels = 47,
 };
 
 /* timeout_ms for SYS_console_wait_event: no timeout */

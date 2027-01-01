@@ -10,11 +10,16 @@
 #define WINDOW_FLAG_MODAL 0x01
 #define WINDOW_FLAG_NO_RESIZE 0x02
 #define WINDOW_FLAG_NO_DOCK 0x04
+/* The program draws the whole window, its title bar too; the window manager
+ * adds only the buttons on the right. */
+#define WINDOW_FLAG_UNIFIED 0x08
+/* Dark whatever the system: a terminal */
+#define WINDOW_FLAG_NIGHT 0x10
 
 /* Window chrome in logical pixels: a border around the whole window and a
  * title bar below the top border. The client area is what is left. */
 #define WINDOW_BORDER_W 1
-#define WINDOW_TITLE_BAR_H 34
+#define WINDOW_TITLE_BAR_H 39 /* with the border: UI_BAR_HEIGHT */
 
 typedef struct window {
   char title[32];
@@ -46,6 +51,9 @@ typedef struct window {
   void *user_data;
   rect_t (*client_hover)(struct window *owner, int x, int y);
   void (*show_actions)(struct window *owner, int x, int y);
+  /* Unified windows: whether the program has a control at this point of the
+   * title bar. Elsewhere a press there drags the window. */
+  bool (*bar_control)(struct window *owner, int x, int y);
 
   // Graphics Context
   gfx_context_t ctx;

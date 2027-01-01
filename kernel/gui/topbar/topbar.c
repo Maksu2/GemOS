@@ -7,79 +7,68 @@
 #include "../../app/app_manager.h"
 #include "../../fs/disk_work.h"
 #include "../../fs/gemfs.h"
-#include "../../gfx/font/font.h"
 #include "../../include/gui_loop.h"
 #include "../../syscall.h"
 #include "../../ui/dock/dock.h"
-#include "../../ui/round.h"
-#include "../../ui/theme.h"
+#include "../../ui/kit.h"
 #include "../../ui/ui_scale.h"
+#include "../../ui/words.h"
+#include "../desktop.h"
 #include "../wm/wm.h"
 #include <gemos/console_abi.h>
 #include <gemos/utf8.h>
 #include <string.h>
 
-#define START_WIDTH 420
-#define START_HEIGHT 444
-#define PAGE_TILES 12
+#define WIDTH 480
+#define FIELD 48
+#define PACE 40
+#define FOOT 43
 #define RECENT_CAPACITY 6
 #define INSTALLED_CAPACITY 8
 #define CHOICE_CAPACITY 32
+#define FOUND_LIMIT 7 /* once something is typed */
 
 typedef struct {
   const char *label, *name;
   const icon_t *icon;
 } builtin_t;
 
+/* The first eight are in the dock, in this order. */
 static const builtin_t builtins[] = {
-    {"Files", "Files", &icon_folder},
-    {"Terminal", "User Terminal", &icon_terminal},
-    {"Text Editor", "Text Editor", &icon_textedit},
-    {"Rich Text", NULL, &icon_richtext},
-    {"Paint", "Paint", &icon_paint},
-    {"Photos", "Photos", &icon_photos},
-    {"Task Manager", "Task Manager", &icon_task},
-    {"Versions", "Version Manager", &icon_versions},
-    {"Settings", NULL, &icon_settings},
-    {"Hardware", "Hardware Info", &icon_hardware},
-    {"Log Viewer", "Log Viewer", &icon_log},
-    {"About", "About GemOS", &icon_about},
+    {T("Files"), "Files", &icon_files},
+    {T("Editor"), "Text Editor", &icon_textedit},
+    {T("Terminal"), "User Terminal", &icon_terminal},
+    {T("Rich Text"), NULL, &icon_richtext},
+    {T("Paint"), "Paint", &icon_paint},
+    {T("Photos"), "Photos", &icon_photos},
+    {T("Tasks"), "Task Manager", &icon_task},
+    {T("Settings"), "Settings", &icon_settings},
+    {T("Versions"), "Version Manager", &icon_versions},
+    {T("Log"), "Log Viewer", &icon_log},
 };
+#define BUILTINS (sizeof(builtins) / sizeof(builtins[0]))
 
 typedef struct {
   char label[32];
   menu_action_t action;
 } installed_t;
 
-enum { RICH_TEXT = 3, SETTINGS = 8, FIRST_INSTALLED = 12, FIRST_SYSTEM = 20,
-       FIRST_RECENT = 22, CHOICE_ALL = 28, CHOICE_MORE = 29,
-       CHOICE_RESTART = 30, CHOICE_SHUTDOWN = 31 };
+enum { RICH_TEXT = 3, FIRST_INSTALLED = 10, FIRST_SYSTEM = 18, FIRST_RECENT = 20,
+       RESTART = 30, POWER_OFF = 31 };
 static installed_t installed[INSTALLED_CAPACITY], system_items[2];
 static unsigned installed_count, system_count;
 static int rich_text = -1;
-static menu_t *settings, *restart;
 static char recent[RECENT_CAPACITY][GEMFS_PATH_MAX];
 static unsigned recent_count;
 static char query[48];
 static unsigned query_length;
-static int hover = -1, focused = -1;
-static int choices[CHOICE_CAPACITY], choice_count, page;
-static bool open, all, more;
+static int choices[CHOICE_CAPACITY], choice_count, chosen, hover = -1;
+static bool open;
 static rtc_date_t clock_value;
-static bool clock_valid, usb_attached;
+static bool clock_valid;
 
-static int bar_top(void) { return (int)(vbe_get_height() / ui_scale) - DOCK_HEIGHT; }
-
-static rect_t start_button(void) { return (rect_t){4, bar_top() + 4, 44, 36}; }
-
-static rect_t tray(void) {
-  return (rect_t){(int)(vbe_get_width() / ui_scale) - SHELL_TRAY_WIDTH,
-                  bar_top(), SHELL_TRAY_WIDTH, DOCK_HEIGHT};
-}
-
-static rect_t panel(void) {
-  return (rect_t){6, bar_top() - START_HEIGHT - 8, START_WIDTH, START_HEIGHT};
-}
+static int screen_w(void) { return (int)(vbe_get_width() / ui_scale); }
+static int screen_h(void) { return (int)(vbe_get_height() / ui_scale); }
 
 static void invalidate(rect_t r) { kernel_damage(r.x, r.y, r.w, r.h); }
 
@@ -92,167 +81,179 @@ static const char *label(int id) {
   if (id < FIRST_INSTALLED) return builtins[id].label;
   if (id < FIRST_SYSTEM) return installed[id - FIRST_INSTALLED].label;
   if (id < FIRST_RECENT) return system_items[id - FIRST_SYSTEM].label;
-  if (id < CHOICE_ALL) return name_of_path(recent[id - FIRST_RECENT]);
-  return "";
+  return name_of_path(recent[id - FIRST_RECENT]);
 }
 
-static unsigned folded(unsigned c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
-
-static bool matches(const char *label_text) {
-  if (!query_length) return true;
-  for (; *label_text; ++label_text) {
-    unsigned n = 0;
-    while (n < query_length && label_text[n] &&
-           folded((unsigned char)label_text[n]) == folded((unsigned char)query[n])) ++n;
-    if (n == query_length) return true;
-  }
-  return false;
-}
-
-static void update_choices(void) {
-  choice_count = 0;
-  if (!more) {
-    for (int id = 0; id < FIRST_INSTALLED; ++id) {
-      if (matches(label(id))) choices[choice_count++] = id;
-    }
-    if (all || query_length) {
-      for (unsigned i = 0; i < installed_count; ++i) {
-        if ((int)i != rich_text && matches(installed[i].label))
-          choices[choice_count++] = FIRST_INSTALLED + (int)i;
-      }
-    }
-    for (unsigned i = 0; i < system_count; ++i) {
-      if (matches(system_items[i].label)) choices[choice_count++] = FIRST_SYSTEM + (int)i;
-    }
-  }
-  if (more || query_length) {
-    for (unsigned i = 0; i < recent_count; ++i) {
-      if (matches(recent[i])) choices[choice_count++] = FIRST_RECENT + (int)i;
-    }
-  }
-  if (page * PAGE_TILES >= choice_count) page = 0;
-}
-
-static bool enabled(int id) { return id != RICH_TEXT || rich_text >= 0; }
-
-static int tile_id(int slot) {
-  int index = page * PAGE_TILES + slot;
-  return index < choice_count ? choices[index] : -1;
-}
-
-static rect_t tile(rect_t p, int slot) {
-  return (rect_t){p.x + 10 + (slot % 4) * 100, p.y + 84 + (slot / 4) * 66, 98, 64};
-}
-
-static rect_t option_rect(rect_t p, int id) {
-  switch (id) {
-  case CHOICE_ALL: return (rect_t){p.x + 321, p.y + 57, 84, 25};
-  case CHOICE_MORE: return (rect_t){p.x + 333, p.y + 290, 72, 25};
-  case CHOICE_RESTART: return (rect_t){p.x + 219, p.y + 400, 86, 36};
-  case CHOICE_SHUTDOWN: return (rect_t){p.x + 307, p.y + 400, 104, 36};
-  default: return (rect_t){p.x + 8, p.y + 318 + (id - FIRST_RECENT) * 31, 404, 30};
-  }
+static bool has_ending(const char *path, const char *ending) {
+  size_t n = strlen(path), m = strlen(ending);
+  if (n < m) return false;
+  for (path += n - m; *ending; ++path, ++ending)
+    if ((*path | 32) != (*ending | 32)) return false;
+  return true;
 }
 
 static const icon_t *choice_icon(int id) {
   if (id < FIRST_INSTALLED) return builtins[id].icon;
   if (id < FIRST_SYSTEM) return &icon_package;
   if (id < FIRST_RECENT) return &icon_setup;
-  return &icon_generic_file;
+  const char *path = recent[id - FIRST_RECENT];
+  if (has_ending(path, ".rtf")) return &icon_richtext;
+  if (has_ending(path, ".png") || has_ending(path, ".jpg") || has_ending(path, ".bmp"))
+    return &icon_photos;
+  return &icon_textfile;
 }
 
-static void ghost(gfx_context_t *ctx, rect_t r, int id, const char *title, int size) {
-  if (hover == id || focused == id) ui_round_fill(ctx, r, 7, UI_HOVER);
-  font_draw_text_fit(ctx, r.x + 8, r.y + (r.h - size) / 2 - 1, title, size, UI_INK, r.w - 16);
+static bool enabled(int id) { return id != RICH_TEXT || rich_text >= 0; }
+
+/* Small letters, and Polish ones without their marks: "zdj" finds Zdjęcia,
+ * "zakladki" finds Zakładki. */
+static uint32_t folded(uint32_t c) {
+  static const uint16_t marks[][2] = {
+      {0x104, 'a'}, {0x105, 'a'}, {0x106, 'c'}, {0x107, 'c'}, {0x118, 'e'}, {0x119, 'e'},
+      {0x141, 'l'}, {0x142, 'l'}, {0x143, 'n'}, {0x144, 'n'}, {0xd3, 'o'}, {0xf3, 'o'},
+      {0x15a, 's'}, {0x15b, 's'}, {0x179, 'z'}, {0x17a, 'z'}, {0x17b, 'z'}, {0x17c, 'z'}};
+  if (c >= 'A' && c <= 'Z') return c + 32;
+  for (unsigned i = 0; i < sizeof(marks) / sizeof(marks[0]); ++i)
+    if (marks[i][0] == c) return marks[i][1];
+  return c;
+}
+
+static bool matches(const char *text) {
+  text = ui_words(text);
+  while (*text) {
+    const char *a = text, *b = query;
+    while (*b && *a && folded(gemos_utf8_znext(&a)) == folded(gemos_utf8_znext(&b))) {
+      if (!*b) return true;
+    }
+    (void)gemos_utf8_znext(&text);
+  }
+  return !query_length;
+}
+
+static void add_choice(int id) {
+  int limit = query_length ? FOUND_LIMIT : CHOICE_CAPACITY;
+  if (choice_count < limit && enabled(id) && matches(label(id))) choices[choice_count++] = id;
+}
+
+static int columns(void) { return query_length ? 1 : 2; }
+static int rows(void) {
+  int n = (choice_count + columns() - 1) / columns();
+  return n ? n : 1;
+}
+
+static rect_t panel(void) {
+  int h = FIELD + 14 + rows() * PACE + 50;
+  int y = screen_h() * 262 / 600 - h / 2;
+  return (rect_t){(screen_w() - WIDTH) / 2, y < 16 ? 16 : y, WIDTH, h};
+}
+
+static rect_t tile(rect_t p, int i) {
+  int w = (WIDTH - 20) / columns();
+  return (rect_t){p.x + 11 + i % columns() * w, p.y + FIELD + 7 + i / columns() * PACE, w - 2, PACE - 2};
+}
+
+static rect_t foot(rect_t p, int id) {
+  int off = font_text_width(T("Shut down"), UI_TEXT) + 40;
+  int again = font_text_width(T("Restart"), UI_TEXT) + 40;
+  int right = p.x + p.w - 10 - (id == RESTART ? off : 0), w = id == RESTART ? again : off;
+  return (rect_t){right - w, p.y + p.h - 37, w, 30};
+}
+
+static void damage_panel(void) { invalidate(ui_shadow_bounds(panel(), &ui_shadow_start)); }
+
+static void update_choices(void) {
+  damage_panel();
+  choice_count = 0;
+  for (int id = 0; id < (int)BUILTINS; ++id) add_choice(id);
+  for (int i = 0; i < (int)installed_count; ++i)
+    if (i != rich_text) add_choice(FIRST_INSTALLED + i);
+  for (int i = 0; i < (int)system_count; ++i) add_choice(FIRST_SYSTEM + i);
+  for (int i = 0; query_length && i < (int)recent_count; ++i) add_choice(FIRST_RECENT + i);
+  if (chosen >= choice_count) chosen = 0;
+  damage_panel();
 }
 
 static void draw_panel(gfx_context_t *ctx) {
-  rect_t p = panel();
-  if (ctx->clip_rect.y >= (p.y + p.h) * ui_scale ||
-      ctx->clip_rect.y + ctx->clip_rect.h <= p.y * ui_scale) return;
-  ui_round_fill(ctx, p, 12, UI_FRAME);
-  ui_round_fill(ctx, (rect_t){p.x + 1, p.y + 1, p.w - 2, p.h - 2}, 11, UI_PANEL);
-  rect_t search = {p.x + 16, p.y + 14, 388, 38};
-  ui_round_fill(ctx, search, 19, UI_FRAME);
-  ui_round_fill(ctx, (rect_t){search.x + 2, search.y + 2, search.w - 4, search.h - 4}, 17, COLOR_WHITE);
-  gfx_draw_rect(ctx, search.x + 13, search.y + 11, 10, 10, UI_MUTED);
-  gfx_draw_line(ctx, search.x + 22, search.y + 20, search.x + 27, search.y + 25, UI_MUTED);
-  font_draw_text_fit(ctx, search.x + 39, search.y + 10,
-                     query_length ? query : "Type to search apps and files", 14,
-                     query_length ? UI_INK : UI_MUTED, search.w - 52);
-
-  font_draw_text(ctx, p.x + 18, p.y + 62, query_length ? "Search results" :
-                 more ? "Recent" : all ? "All apps" : "Pinned", 13, UI_INK);
-  const char *all_label = !all && !more ? "All apps >" :
-                          (page + 1) * PAGE_TILES < choice_count ? "Next >" : "Pinned";
-  ghost(ctx, option_rect(p, CHOICE_ALL), CHOICE_ALL, all_label, 13);
-  for (int slot = 0; slot < PAGE_TILES; ++slot) {
-    int id = tile_id(slot);
-    if (id < 0) break;
-    rect_t r = tile(p, slot);
-    if (hover == id || focused == id) ui_round_fill(ctx, r, 8, UI_HOVER);
-    uint32_t color = enabled(id) ? UI_INK : UI_MUTED;
-    icon_draw_ui(ctx, r.x + 37, r.y + 8, choice_icon(id), color, 24);
-    const char *name = label(id);
-    int w = font_text_width(name, 13);
-    int left = w < r.w - 8 ? (r.w - w) / 2 : 4;
-    font_draw_text_fit(ctx, r.x + left, r.y + 35, name, 13, color, r.w - left - 4);
-    if (!enabled(id)) font_draw_text(ctx, r.x + 18, r.y + 48, "Install first", 12, UI_MUTED);
+  rect_t p = panel(), all = ui_shadow_bounds(p, &ui_shadow_start), clip;
+  rect_t px = {all.x * ui_scale, all.y * ui_scale, all.w * ui_scale, all.h * ui_scale};
+  if (!rect_intersect(&px, &ctx->clip_rect, &clip)) return;
+  ui_shadow(ctx, p, UI_SHEET_RADIUS, &ui_shadow_start);
+  ui_round_fill(ctx, p, UI_SHEET_RADIUS, UI_PAPER);
+  sign_draw(ctx, p.x + 18, p.y + FIELD / 2 - 10, 20, GEMOS_SIGN_SEARCH, UI_MUTED);
+  rect_t field = {p.x + 50, p.y, p.w - 80, FIELD};
+  int end = font_label(ctx, field, query_length ? query : T("Search"), UI_LARGE,
+                       query_length ? UI_INK : UI_MUTED, 0);
+  gfx_fill_rect(ctx, query_length ? end + 1 : p.x + 47, p.y + FIELD / 2 - 10, 1, 20, UI_ACCENT);
+  ui_rule(ctx, p.x, p.y + FIELD, p.w);
+  if (!choice_count)
+    font_label(ctx, (rect_t){p.x + 20, p.y + FIELD + 7, p.w - 40, PACE}, T("Nothing like that here"),
+               UI_TEXT, UI_MUTED, 1);
+  for (int i = 0; i < choice_count; ++i) {
+    rect_t r = tile(p, i);
+    if (i == chosen) ui_round_fill(ctx, r, 8, UI_PICK);
+    icon_draw(ctx, r.x + 10, r.y + 7, 24, choice_icon(choices[i]));
+    font_label(ctx, (rect_t){r.x + 46, r.y, r.w - 56, r.h}, label(choices[i]),
+               i == chosen ? UI_STRONG : UI_TEXT, UI_INK, 0);
   }
-
-  if (!query_length && !more) {
-    font_draw_text(ctx, p.x + 18, p.y + 296, "Recent", 13, UI_INK);
-    if (recent_count > 2) ghost(ctx, option_rect(p, CHOICE_MORE), CHOICE_MORE, "More >", 13);
-    if (!recent_count) font_draw_text(ctx, p.x + 18, p.y + 326, "No recent files", 13, UI_MUTED);
-    for (unsigned i = 0; i < recent_count && i < 2; ++i) {
-      int id = FIRST_RECENT + (int)i;
-      rect_t r = option_rect(p, id);
-      if (hover == id || focused == id) ui_round_fill(ctx, r, 7, UI_HOVER);
-      icon_draw_outline(ctx, r.x + 10, r.y + 7, &icon_generic_file, UI_INK);
-      font_draw_text_fit(ctx, r.x + 36, r.y + 6, label(id), 13, UI_INK, r.w - 46);
-    }
+  ui_rule(ctx, p.x, p.y + p.h - FOOT, p.w);
+  font_label(ctx, (rect_t){p.x + 20, p.y + p.h - FOOT, 120, FOOT}, "GemOS 2.0", UI_SMALL, UI_MUTED, 0);
+  for (int id = RESTART; id <= POWER_OFF; ++id) {
+    rect_t r = foot(p, id);
+    ui_row(ctx, r, 0, hover == id);
+    sign_draw(ctx, r.x + 9, r.y + 7, 16, id == RESTART ? GEMOS_SIGN_RESTART : GEMOS_SIGN_POWER, UI_MUTED);
+    font_label(ctx, (rect_t){r.x + 30, r.y, r.w - 32, r.h}, id == RESTART ? T("Restart") : T("Shut down"),
+               UI_TEXT, UI_INK, 0);
   }
-  /* Flat footer, clipped by the panel's own curved lower outline. */
-  ui_round_fill(ctx, (rect_t){p.x + 1, p.y + 394, p.w - 2, 49}, 11, 0xE3DFD7);
-  gfx_fill_rect(ctx, p.x + 1, p.y + 394, p.w - 2, 14, 0xE3DFD7);
-  icon_draw_ui(ctx, p.x + 17, p.y + 407, &icon_system, UI_ACCENT, 20);
-  font_draw_text(ctx, p.x + 43, p.y + 409, "GemOS 1.1", 14, UI_INK);
-  ghost(ctx, option_rect(p, CHOICE_RESTART), CHOICE_RESTART, "Restart", 14);
-  ghost(ctx, option_rect(p, CHOICE_SHUTDOWN), CHOICE_SHUTDOWN, "Shut down", 14);
+  ui_round_ring(ctx, p, UI_SHEET_RADIUS, 1, UI_LINE);
 }
 
-static void digits(char *out, unsigned value) {
-  out[0] = (char)('0' + value / 10U % 10U);
-  out[1] = (char)('0' + value % 10U);
+/* ---- the clock, straight on the desktop ---- */
+
+static rect_t tray(void) { return (rect_t){screen_w() - 108, screen_h() - 60, 108, 54}; }
+
+static char *put(char *out, const char *text) {
+  while (*text) *out++ = *text++;
+  *out = '\0';
+  return out;
 }
 
-static void draw_tray(gfx_context_t *ctx) {
+void shell_date_text(char *out, unsigned year, unsigned month, unsigned day) {
+  static const char *const days[] = {T("Sun,"), T("Mon,"), T("Tue,"), T("Wed,"), T("Thu,"), T("Fri,"), T("Sat,")};
+  static const char *const months[] = {T("Jan"), T("Feb"), T("Mar"), T("Apr"), T("May"), T("Jun"),
+                                       T("Jul"), T("Aug"), T("Sep"), T("Oct"), T("Nov"), T("Dec")};
+  static const uint8_t shift[] = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};
+  unsigned y = month < 3 ? year - 1 : year;
+  unsigned week = (y + y / 4 - y / 100 + y / 400 + shift[(month - 1) % 12] + day) % 7;
+  out = put(out, ui_words(days[week]));
+  *out++ = ' ';
+  if (day > 9) *out++ = (char)('0' + day / 10);
+  *out++ = (char)('0' + day % 10);
+  *out++ = ' ';
+  (void)put(out, ui_words(months[(month - 1) % 12]));
+}
+
+static void draw_clock(gfx_context_t *ctx) {
   rect_t r = tray();
-  char time[6] = "--:--";
-  char date[11] = "RTC unset";
+  char time[6] = "--:--", date[40] = "";
   if (clock_valid) {
-    digits(time, clock_value.hour);
-    digits(time + 3, clock_value.minute);
-    digits(date, clock_value.day);
-    date[2] = '.';
-    digits(date + 3, clock_value.month);
-    date[5] = '.';
-    digits(date + 6, clock_value.year / 100U);
-    digits(date + 8, clock_value.year);
+    char *out = time;
+    if (clock_value.hour > 9) *out++ = (char)('0' + clock_value.hour / 10);
+    *out++ = (char)('0' + clock_value.hour % 10);
+    *out++ = ':';
+    *out++ = (char)('0' + clock_value.minute / 10);
+    *out++ = (char)('0' + clock_value.minute % 10);
+    *out = '\0';
+    shell_date_text(date, clock_value.year, clock_value.month, clock_value.day);
   }
-  if (usb_attached) icon_draw_ui(ctx, r.x + 4, r.y + 12, &icon_usb, UI_BAR_INK, 20);
-  int right = r.x + r.w - 12;
-  font_draw_text(ctx, right - font_text_width(time, 15), r.y + 4, time, 15, UI_BAR_INK);
-  font_draw_text(ctx, right - font_text_width(date, 12), r.y + 23, date, 12, UI_BAR_MUTED);
+  if (desktop_has_picture())
+    ui_round_veil(ctx, (rect_t){r.x + 8, r.y + 4, r.w - 20, r.h - 8}, 12, 0, 97);
+  font_label(ctx, (rect_t){r.x, r.y + 6, r.w - 20, 22}, time, UI_TITLE, 0xffffff, 2);
+  font_label(ctx, (rect_t){r.x, r.y + 28, r.w - 20, 18}, date, UI_SMALL, 0xffffff, 2);
 }
 
 void shell_render(gfx_context_t *ctx) {
-  rect_t button = start_button();
-  if (ctx->clip_rect.y + ctx->clip_rect.h > bar_top() * ui_scale) {
-    if (open || hover == CHOICE_CAPACITY) ui_round_fill(ctx, button, 8, UI_BAR_HI);
-    icon_draw_ui(ctx, button.x + 11, button.y + 6, &icon_system, UI_ACCENT_DARK, 24);
-    draw_tray(ctx);
-  }
+  if (ctx->clip_rect.y + ctx->clip_rect.h > tray().y * ui_scale &&
+      ctx->clip_rect.x + ctx->clip_rect.w > tray().x * ui_scale) draw_clock(ctx);
   if (open) draw_panel(ctx);
 }
 
@@ -261,29 +262,19 @@ void shell_clock_damage(void) { invalidate(tray()); }
 void shell_tick(void) {
   rtc_date_t now;
   bool valid = rtc_read(&now) != RTC_UNSET;
-  bool plugged = usb_port_attached();
-  bool changed = plugged != usb_attached || valid != clock_valid ||
+  bool changed = valid != clock_valid ||
       (valid && (now.minute != clock_value.minute || now.hour != clock_value.hour ||
                  now.day != clock_value.day || now.month != clock_value.month ||
                  now.year != clock_value.year));
-  usb_attached = plugged;
   clock_valid = valid;
   if (valid) clock_value = now;
   if (changed) shell_clock_damage();
 }
 
-static void date_app(void) { app_open("Date & Time"); }
-static void wallpaper_app(void) { app_open("Wallpaper"); }
-static void confirm_restart(void) { kernel_request_restart(); }
+/* ---- what is in Start ---- */
 
 void shell_init(void) {
   menu_init();
-  settings = menu_create();
-  menu_add_item(settings, "Date & Time", date_app);
-  menu_add_item(settings, "Wallpaper", wallpaper_app);
-  restart = menu_create();
-  menu_add_item(restart, "Restart now", confirm_restart);
-  menu_add_item(restart, "Cancel", NULL);
   shell_tick();
 }
 
@@ -300,7 +291,7 @@ int shell_add_app(const char *id, const char *title, menu_action_t action) {
 void shell_rename_app(int i, const char *title) {
   if (i < 0 || i >= (int)installed_count) return;
   strncpy(installed[i].label, title, sizeof(installed[i].label) - 1U);
-  if (open) { update_choices(); invalidate(panel()); }
+  if (open) update_choices();
 }
 
 void shell_add_system_item(const char *title, menu_action_t action) {
@@ -308,7 +299,7 @@ void shell_add_system_item(const char *title, menu_action_t action) {
   installed_t *item = &system_items[system_count++];
   strncpy(item->label, title, sizeof(item->label) - 1U);
   item->action = action;
-  if (open) { update_choices(); invalidate(panel()); }
+  if (open) update_choices();
 }
 
 void shell_note_recent(const char *path) {
@@ -318,7 +309,7 @@ void shell_note_recent(const char *path) {
   if (n >= RECENT_CAPACITY) n = RECENT_CAPACITY - 1U;
   for (unsigned i = n; i > 0; --i) strcpy(recent[i], recent[i - 1U]);
   strncpy(recent[0], path, GEMFS_PATH_MAX - 1U);
-  if (open) { update_choices(); invalidate(panel()); }
+  if (open) update_choices();
 }
 
 static void launch_file(const void *path) { (void)gui_open_path(path); }
@@ -326,56 +317,36 @@ static void launch_file(const void *path) { (void)gui_open_path(path); }
 void shell_open_window_menu(menu_t *menu, int x, int title_bottom) {
   rect_t bounds = wm_work_area();
   if (!menu || !menu->item_count) return;
-  if (x + menu->width > bounds.w) x = bounds.w - menu->width;
+  int w = menu_width(menu);
+  if (x + w > bounds.w) x = bounds.w - w;
   if (title_bottom + menu->height > bounds.h) title_bottom -= menu->height;
   menu_show(menu, x < 0 ? 0 : x, title_bottom < 0 ? 0 : title_bottom);
 }
 
-static void show_above_bar(menu_t *menu, int x) {
-  if (menu) shell_open_window_menu(menu, x, bar_top() - menu->height - 8);
-}
-
 static void set_open(bool value) {
   if (open == value) return;
+  if (!value) damage_panel();
   open = value;
+  hover = -1;
+  chosen = 0;
   if (open) {
     menu_hide();
     query_length = 0;
     query[0] = 0;
-    page = 0;
-    all = more = false;
     update_choices();
   }
-  focused = hover = -1;
-  invalidate(panel());
-  invalidate(start_button());
+  dock_damage_start();
 }
 
 void shell_close(void) { set_open(false); }
+void shell_toggle(void) { set_open(!open); }
+bool shell_is_open(void) { return open; }
 
 static void launch(int id) {
-  if (id < 0 || !enabled(id)) return;
-  if (id == CHOICE_ALL) {
-    if ((page + 1) * PAGE_TILES < choice_count) ++page;
-    else { all = !all && !more; more = false; page = 0; }
-    update_choices();
-    focused = -1;
-    invalidate(panel());
-    return;
-  }
-  if (id == CHOICE_MORE) {
-    more = true;
-    all = false;
-    page = 0;
-    update_choices();
-    focused = -1;
-    invalidate(panel());
-    return;
-  }
+  if (id < 0 || (id < RESTART && !enabled(id))) return;
   shell_close();
-  if (id == CHOICE_RESTART) show_above_bar(restart, 226);
-  else if (id == CHOICE_SHUTDOWN) kernel_request_shutdown();
-  else if (id == SETTINGS) show_above_bar(settings, 25);
+  if (id == RESTART) kernel_request_restart();
+  else if (id == POWER_OFF) kernel_request_shutdown();
   else if (id == RICH_TEXT) installed[rich_text].action();
   else if (id < FIRST_INSTALLED) app_open(builtins[id].name);
   else if (id < FIRST_SYSTEM) installed[id - FIRST_INSTALLED].action();
@@ -387,80 +358,38 @@ static void launch(int id) {
 }
 
 const icon_t *shell_pin_icon(unsigned pin) { return builtins[pin].icon; }
-const char *shell_pin_label(unsigned pin) { return builtins[pin].label; }
 bool shell_pin_available(unsigned pin) { return enabled((int)pin); }
 void shell_open_pin(unsigned pin) { launch((int)pin); }
 
-static int hit(int x, int y) {
-  rect_t r = start_button();
-  if (rect_contains(&r, x, y)) return CHOICE_CAPACITY;
-  if (!open) return -1;
+/* ---- pointer and keys ---- */
+
+static int tile_at(int x, int y) {
   rect_t p = panel();
-  for (int i = 0; i < PAGE_TILES; ++i) {
-    r = tile(p, i);
-    if (rect_contains(&r, x, y)) return tile_id(i);
-  }
-  for (int id = CHOICE_ALL; id <= CHOICE_SHUTDOWN; ++id) {
-    if (id == CHOICE_MORE && (query_length || more || recent_count <= 2)) continue;
-    r = option_rect(p, id);
-    if (rect_contains(&r, x, y)) return id;
-  }
-  if (!query_length && !more) {
-    for (unsigned i = 0; i < recent_count && i < 2; ++i) {
-      r = option_rect(p, FIRST_RECENT + (int)i);
-      if (rect_contains(&r, x, y)) return FIRST_RECENT + (int)i;
-    }
+  for (int i = 0; i < choice_count; ++i) {
+    rect_t r = tile(p, i);
+    if (rect_contains(&r, x, y)) return i;
   }
   return -1;
 }
 
-static void damage_choice(int id) {
-  if (id < 0) return;
-  if (id == CHOICE_CAPACITY) { invalidate(start_button()); return; }
-  for (int i = 0; i < PAGE_TILES; ++i) {
-    if (tile_id(i) == id) { invalidate(tile(panel(), i)); return; }
-  }
-  invalidate(option_rect(panel(), id));
-}
-
-static int selected_slot(void) {
-  for (int slot = 0; slot < PAGE_TILES; ++slot)
-    if (tile_id(slot) >= 0 && tile_id(slot) == focused) return slot;
-  return -1;
-}
-
-static void select_slot(int key) {
-  int max = choice_count - page * PAGE_TILES;
-  if (max > PAGE_TILES) max = PAGE_TILES;
-  if (max <= 0) return;
-  int old = selected_slot();
-  int step = key == GEMOS_KEY_UP ? -4 : key == GEMOS_KEY_DOWN ? 4 :
-             key == GEMOS_KEY_LEFT ? -1 : 1;
-  int next = old < 0 ? 0 : (old + step + max) % max;
-  damage_choice(focused);
-  focused = tile_id(next);
-  damage_choice(focused);
+static void choose(int i) {
+  if (i < 0 || i >= choice_count || i == chosen) return;
+  rect_t p = panel();
+  invalidate(tile(p, chosen));
+  chosen = i;
+  invalidate(tile(p, chosen));
 }
 
 static void handle_key(const event_t *event) {
   uint32_t key = event->data.key.character;
-  if (key == GEMOS_KEY_ESC) { shell_close(); return; }
-  if (key == GEMOS_KEY_ENTER) {
-    if (focused >= 0) launch(focused);
-    else for (int slot = 0; slot < PAGE_TILES && tile_id(slot) >= 0; ++slot)
-      if (enabled(tile_id(slot))) { launch(tile_id(slot)); break; }
-    return;
-  }
-  if (key >= GEMOS_KEY_UP && key <= GEMOS_KEY_RIGHT) {
-    select_slot((int)key);
-    return;
-  }
-  if (key == GEMOS_KEY_PAGE_DOWN || key == GEMOS_KEY_PAGE_UP) {
-    if (key == GEMOS_KEY_PAGE_DOWN && (page + 1) * PAGE_TILES < choice_count) ++page;
-    if (key == GEMOS_KEY_PAGE_UP && page) --page;
-    focused = hover = -1;
-    invalidate(panel());
-    return;
+  int across = columns() == 2 ? 1 : 0, down = columns();
+  switch (key) {
+  case GEMOS_KEY_ESC: shell_close(); return;
+  case GEMOS_KEY_ENTER: if (choice_count) launch(choices[chosen]); return;
+  case GEMOS_KEY_UP: choose(chosen - down); return;
+  case GEMOS_KEY_DOWN: choose(chosen + down); return;
+  case GEMOS_KEY_LEFT: choose(chosen - across); return;
+  case GEMOS_KEY_RIGHT: choose(chosen + across); return;
   }
   if (key == GEMOS_KEY_BACKSPACE) {
     query_length = (unsigned)gemos_utf8_prev(query, query_length);
@@ -469,21 +398,21 @@ static void handle_key(const event_t *event) {
     char bytes[4];
     unsigned n = (unsigned)gemos_utf8_encode(key, bytes);
     if (query_length + n >= sizeof(query)) return;
+    damage_panel();
     memcpy(query + query_length, bytes, n);
     query_length += n;
   } else return;
+  damage_panel();
   query[query_length] = 0;
-  page = 0;
-  focused = hover = -1;
+  chosen = 0;
   update_choices();
-  invalidate(panel());
 }
 
 bool shell_event(event_t *event) {
   if (event->type == EVENT_KEY_PRESS) {
     if (event->data.key.character == GEMOS_KEY_ESC &&
         (event->data.key.modifiers & GEMOS_KEYMOD_CTRL)) {
-      set_open(!open);
+      shell_toggle();
       return true;
     }
     if (!open) return false;
@@ -492,30 +421,38 @@ bool shell_event(event_t *event) {
   }
   if (event->type == EVENT_KEY_RELEASE) return open;
   if (event->type != EVENT_MOUSE_MOVE && event->type != EVENT_MOUSE_CLICK) return false;
-
   int x = event->data.mouse.x, y = event->data.mouse.y;
-  int id = hit(x, y);
-  rect_t p = panel();
-  bool inside = open && rect_contains(&p, x, y);
-  if (event->type == EVENT_MOUSE_MOVE) {
-    if (hover != id) {
-      damage_choice(hover);
-      hover = id;
-      damage_choice(hover);
+  if (event->type == EVENT_MOUSE_CLICK) {
+    rect_t r = tray();
+    if (!open) {
+      if (event->data.mouse.button != MOUSE_BUTTON_LEFT || !rect_contains(&r, x, y)) return false;
+      app_open("Settings");
+      return true;
     }
-    return inside || id == CHOICE_CAPACITY;
   }
-  if (event->data.mouse.button != MOUSE_BUTTON_LEFT) {
-    shell_close();
+  if (!open) return false;
+  rect_t p = panel();
+  bool inside = rect_contains(&p, x, y);
+  int button = -1;
+  for (int id = RESTART; id <= POWER_OFF; ++id) {
+    rect_t r = foot(p, id);
+    if (rect_contains(&r, x, y)) button = id;
+  }
+  if (event->type == EVENT_MOUSE_MOVE) {
+    if (button != hover) {
+      if (hover >= 0) invalidate(foot(p, hover));
+      hover = button;
+      if (hover >= 0) invalidate(foot(p, hover));
+    }
+    choose(tile_at(x, y));
     return inside;
   }
-  if (id == CHOICE_CAPACITY) {
-    set_open(!open);
-    return true;
+  if (!inside || event->data.mouse.button != MOUSE_BUTTON_LEFT) {
+    /* the gem closes Start itself */
+    if (y < wm_work_area().h) { shell_close(); return true; }
+    return false;
   }
-  if (inside) { if (id >= 0) launch(id); return true; }
-  if (open) { shell_close(); return true; }
-  rect_t r = tray();
-  if (rect_contains(&r, x, y)) { date_app(); return true; }
-  return false;
+  if (button >= 0) launch(button);
+  else if (tile_at(x, y) >= 0) launch(choices[tile_at(x, y)]);
+  return true;
 }

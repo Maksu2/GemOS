@@ -1,28 +1,23 @@
-/**
- * GemOS outline icons defined in kernel/gfx/icons.c.
- */
-
+/* Signs: solid shapes of one colour, drawn from outlines
+ * (kernel/gfx/signs_data.h, docs/design/page/icons.js). Programs and files
+ * have signs in their own two shades; tools and buttons one in the ink of
+ * the text next to it. */
 #ifndef ICONS_H
 #define ICONS_H
 
 #include "primitives.h"
+#include <gemos/signs.h>
 
-/* Applications (dock, launchers, hosted-app console) */
 extern const icon_t icon_terminal;
 extern const icon_t icon_about;
 extern const icon_t icon_textedit;
-
-/* Dock fallback for apps without an icon */
 extern const icon_t icon_missing;
-
-/* Version Manager and packages: drawn only as outlines, like every icon
- * on screen (icon_draw_outline); they have no bitmap */
 extern const icon_t icon_versions;
 extern const icon_t icon_package;
 extern const icon_t icon_floppy;
 extern const icon_t icon_system;
-extern const icon_t icon_setup; /* GemOS Setup: an arrow down into a disk */
-extern const icon_t icon_disk;  /* a hard disk */
+extern const icon_t icon_setup;
+extern const icon_t icon_disk;
 extern const icon_t icon_cd;
 extern const icon_t icon_paint;
 extern const icon_t icon_photos;
@@ -31,17 +26,22 @@ extern const icon_t icon_task;
 extern const icon_t icon_settings;
 extern const icon_t icon_hardware;
 extern const icon_t icon_log;
-extern const icon_t icon_usb; /* a USB stick */
-
-/* File explorer */
+extern const icon_t icon_usb;
 extern const icon_t icon_folder;
+extern const icon_t icon_files;
 extern const icon_t icon_textfile;
 extern const icon_t icon_generic_file;
 
-/* Precompute outlines at the chosen display scale. Sizes are logical. */
-void icons_init(void);
-void icon_draw_ui(gfx_context_t *ctx, int x, int y, const icon_t *icon, uint32_t ink, int size);
-void icon_draw_outline(gfx_context_t *ctx, int x, int y, const icon_t *icon,
-                       uint32_t ink);
+/* x, y and size are points. */
+void sign_draw(gfx_context_t *ctx, int x, int y, int size, unsigned sign, uint32_t ink);
+/* In its own colours */
+void sign_draw_color(gfx_context_t *ctx, int x, int y, int size, unsigned sign);
+/* The same into a picture with one pixel a point */
+void sign_draw_pixels(gfx_context_t *ctx, int x, int y, int size, unsigned sign,
+                      uint32_t ink, bool color);
+
+static inline void icon_draw(gfx_context_t *ctx, int x, int y, int size, const icon_t *icon) {
+  sign_draw_color(ctx, x, y, size, icon->sign);
+}
 
 #endif /* ICONS_H */

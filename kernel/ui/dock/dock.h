@@ -7,7 +7,7 @@
 #include <stdbool.h>
 
 #define MAX_DOCK_ITEMS 16
-#define DOCK_HEIGHT 44
+#define DOCK_HEIGHT 62 /* what windows leave free below them */
 
 /* Global API */
 void dock_init(void);
@@ -21,5 +21,6 @@ bool dock_handle_event(event_t *event);
 void dock_render(gfx_context_t *ctx);
 /* Draw the dock again in the next frame (kernel_damage) */
 void dock_damage(void);
+void dock_damage_start(void);
 
 #endif

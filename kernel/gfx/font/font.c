@@ -1,305 +1,248 @@
-#include <gemos/utf8.h>
 #include "font.h"
-#include <string.h>
-#include "../../font/font_cache.h"
-#include "../../font/scanline.h"
-#include "../../font/truetype.h"
-#include "../../font/font_mem.h"
+#include "../../ui/palette.h"
 #include "../../ui/ui_scale.h"
+#include "../../ui/words.h"
 #include "../primitives.h"
-#include <stddef.h>
+#include <gemos/utf8.h>
+#include <string.h>
 
-static tt_font_t g_font;
-static rasterizer_t g_raster;
-static uint8_t *g_raster_buf = NULL;
-static bool g_font_loaded = false;
+/* assets/ui.gfb: a count, then these records, then what they point to.
+ * docs/design/bake_ui.py writes it. */
+typedef struct {
+  uint8_t size, strong, mono, scale;
+  int16_t cap; /* height of a capital, pixels */
+  uint16_t phases, glyphs, pairs;
+  uint32_t codes, advance, cells, pair, kern, data;
+} font_t;
 
-/* Extern from aa.c */
-extern void aa_blend_pixel(gfx_context_t *ctx, int x, int y, uint32_t color,
-                           uint8_t alpha);
+typedef struct {
+  uint32_t at;
+  int8_t left, top;
+  uint8_t width, height;
+} cell_t;
 
-void font_load_ttf(uint8_t *data, size_t size) {
-  if (tt_load(&g_font, data, size)) {
-    g_font_loaded = true;
+static const uint8_t *file;
+static const font_t *fonts;
+static unsigned font_count;
 
-    // Initialize rasterizer buffer (256x256 max glyph size for now)
-    if (!g_raster_buf) {
-      g_raster_buf = font_alloc(256 * 256);
-      if (g_raster_buf) {
-        rasterizer_init(&g_raster, 256, 256, g_raster_buf);
-        font_cache_init();
-      } else {
-        g_font_loaded = false; // Mem fail
-      }
-    }
-  }
+void font_init(const uint8_t *data) {
+  file = data;
+  font_count = *(const uint32_t *)(const void *)(data + 4);
+  fonts = (const font_t *)(const void *)(data + 8);
 }
 
-/* The glyph of cp at size_phys pixels, from the cache, or rasterized and
- * put there; NULL if the font has no outline for it or memory ran out. The
- * entry stays valid until the next glyph is put in the cache. */
-static glyph_cache_entry_t *font_glyph(uint32_t cp, int size_phys,
-                                       float scale) {
-  uint16_t gid = tt_get_glyph_index(&g_font, cp);
-  if (!gid && cp != '?') gid = tt_get_glyph_index(&g_font, '?');
-  glyph_cache_entry_t *entry = font_cache_get(gid, (uint16_t)size_phys);
-  tt_glyph_t glyph;
-
-  if (entry) {
-    return entry;
+static const font_t *pick(int size, int scale, bool mono) {
+  bool strong = (size & FONT_BOLD) != 0;
+  const font_t *best = fonts;
+  int lowest = 1 << 20;
+  size &= FONT_BOLD - 1;
+  for (unsigned i = 0; i < font_count; ++i) {
+    const font_t *f = &fonts[i];
+    if (f->scale != scale || (f->mono != 0) != mono) continue;
+    int miss = f->size > size ? f->size - size : size - f->size;
+    /* the sizes of titles exist only as strong cuts */
+    if (!mono && size < 15 && (f->strong != 0) != strong) miss += 100;
+    if (!mono && f->size == 15 && size != 15) miss += 50;
+    if (miss < lowest) { lowest = miss; best = f; }
   }
-  if (!tt_load_glyph(&g_font, gid, &glyph)) {
-    return NULL;
-  }
-
-  int advance = glyph.advance_width * scale;
-
-  if (glyph.point_count > 0) {
-    rasterizer_clear(&g_raster);
-
-    float buf_off_x = 32.0f;
-    float buf_off_y = 192.0f;
-
-    // Draw with Y-flip (scale_y = -scale)
-    rasterizer_draw_glyph(&g_raster, &glyph, scale, -scale, buf_off_x,
-                          buf_off_y);
-
-    /* Find bounding box of actual pixels */
-    int min_x = 256, max_x = -1, min_y = 256, max_y = -1;
-
-    // Scan the raster buffer, limited to the outline's bounds, for the
-    // tight bitmap bounds
-    int b_min_x = (int)((glyph.x_min * scale) + buf_off_x) - 1;
-    int b_max_x = (int)((glyph.x_max * scale) + buf_off_x) + 2;
-    int b_min_y = (int)((glyph.y_max * -scale) + buf_off_y) - 1;
-    int b_max_y = (int)((glyph.y_min * -scale) + buf_off_y) + 2;
-
-    /* Clamp */
-    if (b_min_x < 0)
-      b_min_x = 0;
-    if (b_max_x > 255)
-      b_max_x = 255;
-    if (b_min_y < 0)
-      b_min_y = 0;
-    if (b_max_y > 255)
-      b_max_y = 255;
-
-    for (int by = b_min_y; by <= b_max_y; by++) {
-      for (int bx = b_min_x; bx <= b_max_x; bx++) {
-        if (g_raster_buf[by * 256 + bx] > 0) {
-          if (bx < min_x)
-            min_x = bx;
-          if (bx > max_x)
-            max_x = bx;
-          if (by < min_y)
-            min_y = by;
-          if (by > max_y)
-            max_y = by;
-        }
-      }
-    }
-
-    if (max_x >= min_x && max_y >= min_y) {
-      int w = max_x - min_x + 1;
-      int h = max_y - min_y + 1;
-      int off_x = min_x - (int)buf_off_x;
-      int off_y = min_y - (int)buf_off_y;
-
-      /* Extract Bitmap */
-      uint8_t *bmp = font_alloc(w * h);
-      if (bmp) {
-        for (int r = 0; r < h; r++) {
-          // memcpy row
-          memcpy(bmp + r * w, g_raster_buf + (min_y + r) * 256 + min_x, w);
-        }
-
-        /* Store in Cache: it keeps its own copy */
-        font_cache_put(gid, (uint16_t)size_phys, bmp, w, h, off_x, off_y,
-                       advance);
-        font_free(bmp);
-      }
-    } else {
-      // Empty glyph (space?)
-      font_cache_put(gid, (uint16_t)size_phys, NULL, 0, 0, 0, 0, advance);
-    }
-  } else {
-    // Empty glyph
-    font_cache_put(gid, (uint16_t)size_phys, NULL, 0, 0, 0, 0, advance);
-  }
-
-  tt_free_glyph(&glyph);
-  return font_cache_get(gid, (uint16_t)size_phys);
+  return best;
 }
 
-/* Test against the font-wide ink bounds, conservatively rounded out.
- * Skip off-band glyph lookup and rasterization for clipped text. */
-static bool font_visible_y(const gfx_context_t *ctx, float baseline, float scale) {
+static int find16(const uint16_t *list, int count, unsigned value) {
+  int low = 0, high = count;
+  while (low < high) {
+    int middle = (low + high) / 2;
+    if (list[middle] < value) low = middle + 1;
+    else high = middle;
+  }
+  return low < count && list[low] == value ? low : -1;
+}
+
+typedef struct {
+  const font_t *font, *spare; /* spare has every letter the files may hold */
+  int at;                     /* 1/64 px from the start of the line */
+  int last;
+} pen_t;
+
+static pen_t pen(int size, int scale) {
+  const font_t *f = pick(size, scale, false);
+  return (pen_t){f, pick(14, scale, false), 0, -1};
+}
+
+/* The next letter: which font has it and its number there; moves the pen
+ * over the kerning. */
+static int letter(pen_t *p, uint32_t code, const font_t **from) {
+  const font_t *f = p->font;
+  int n = find16((const uint16_t *)(const void *)(file + f->codes), f->glyphs, code);
+  if (n < 0) {
+    f = p->spare;
+    n = find16((const uint16_t *)(const void *)(file + f->codes), f->glyphs, code);
+    if (n < 0) {
+      f = p->font;
+      n = find16((const uint16_t *)(const void *)(file + f->codes), f->glyphs, '?');
+    }
+  }
+  if (f == p->font && p->last >= 0) {
+    const uint32_t *list = (const uint32_t *)(const void *)(file + f->pair);
+    uint32_t want = (uint32_t)p->last << 16 | (uint32_t)n;
+    int low = 0, high = f->pairs;
+    while (low < high) {
+      int middle = (low + high) / 2;
+      if (list[middle] < want) low = middle + 1;
+      else high = middle;
+    }
+    if (low < f->pairs && list[low] == want)
+      p->at += ((const int8_t *)(file + f->kern))[low];
+  }
+  p->last = f == p->font ? n : -1;
+  *from = f;
+  return n;
+}
+
+static int advance(const font_t *f, int n) {
+  return ((const uint16_t *)(const void *)(file + f->advance))[n];
+}
+
+/* x, y: the pen on the baseline, pixels */
+static void blit(gfx_context_t *ctx, const font_t *f, int cell, int x, int y, uint32_t color) {
+  const cell_t *c = (const cell_t *)(const void *)(file + f->cells) + cell;
+  const uint8_t *data = file + f->data + c->at;
   const rect_t *clip = &ctx->clip_rect;
-  return clip->h > 0 &&
-         baseline - g_font.y_max * scale - 2.0f < clip->y + clip->h &&
-         baseline - g_font.y_min * scale + 2.0f >= clip->y;
-}
-
-bool font_line_visible(const gfx_context_t *ctx, int y, int size_px) {
-  if (!g_font_loaded) return false;
-  float scale = (float)(size_px * ui_scale) / g_font.units_per_em;
-  return font_visible_y(ctx, (float)(y * ui_scale) + g_font.ascender * scale, scale);
-}
-
-/* The glyph's bitmap with its top left corner at physical (x, y) */
-static void font_blit(gfx_context_t *ctx, const glyph_cache_entry_t *entry,
-                      int x, int y, uint32_t color) {
-  if (!entry->bitmap) {
-    return;
-  }
-  rect_t ink = {x, y, entry->width, entry->height};
-  rect_t clipped;
-  if (!rect_intersect(&ink, &ctx->clip_rect, &clipped)) return;
-  for (int r = clipped.y - y; r < clipped.y - y + clipped.h; r++) {
-    for (int c = clipped.x - x; c < clipped.x - x + clipped.w; c++) {
-      uint8_t a = entry->bitmap[r * entry->width + c];
-      if (a > 0) {
-        aa_blend_pixel(ctx, x + c, y + r, color, a);
-      }
+  int pitch = (c->width + 1) / 2;
+  x += c->left;
+  y -= c->top;
+  int from = clip->x > x ? clip->x - x : 0;
+  int to = clip->x + clip->w < x + c->width ? clip->x + clip->w - x : c->width;
+  int row = clip->y > y ? clip->y - y : 0;
+  int end = clip->y + clip->h < y + c->height ? clip->y + clip->h - y : c->height;
+  for (; row < end; ++row) {
+    const uint8_t *line = data + row * pitch;
+    uint32_t *out = ctx->framebuffer + (y + row) * (int)(ctx->pitch / 4U) + x;
+    for (int i = from; i < to; ++i) {
+      uint32_t a = i & 1 ? line[i >> 1] & 15U : (uint32_t)line[i >> 1] >> 4;
+      if (a == 15U) out[i] = color;
+      else if (a) out[i] = gfx_blend(out[i], color, a * 17U);
     }
   }
 }
 
-static void font_draw_scaled(gfx_context_t *ctx, int x, int y, const char *text,
-                             int size_px, uint32_t color, int scale) {
-  if (!g_font_loaded || !text || !g_raster_buf)
-    return;
-
-  // Scale calculation
-  /* Apply UI Scale to font size */
-  int size_phys = size_px * scale;
-  float combined_scale = (float)size_phys / g_font.units_per_em;
-
-  // Coordinates
-  /* Apply UI Scale to position */
-  float pen_x = (float)(x * scale);
-  float pen_y = (float)(y * scale);
-
-  // Baseline adjustment
-  float ascent_px = g_font.ascender * combined_scale;
-  float baseline_y = pen_y + ascent_px;
-
-  while (*text) {
-    uint32_t c = gemos_utf8_znext(&text);
-
-    if (c == '\n') {
-      float line_height =
-          (g_font.ascender - g_font.descender + g_font.line_gap) *
-          combined_scale;
-      pen_y += line_height;
-      pen_x = (float)(x * scale);
-      baseline_y = pen_y + ascent_px;
-      continue;
+/* Draws up to the end of the line; x and y in pixels, y the baseline.
+ * Returns the width in pixels. */
+static int line(gfx_context_t *ctx, int size, int scale, int x, int y, const char *text,
+                const char *end, uint32_t color) {
+  pen_t p = pen(size, scale);
+  bool seen = !ctx || (y - 2 * (size & 255) * scale < ctx->clip_rect.y + ctx->clip_rect.h &&
+                       y + (size & 255) * scale > ctx->clip_rect.y);
+  while (*text && *text != '\n' && text != end) {
+    const font_t *f;
+    int n = letter(&p, gemos_utf8_znext(&text), &f);
+    if (ctx && seen) {
+      int place = (p.at * f->phases + 32) >> 6;
+      blit(ctx, f, n * f->phases + place % f->phases, x + place / f->phases, y, color);
     }
+    p.at += advance(f, n);
+  }
+  return (p.at + 32) >> 6;
+}
 
-    if (!font_visible_y(ctx, baseline_y, combined_scale)) continue;
-    glyph_cache_entry_t *entry =
-        font_glyph(c, size_phys, combined_scale);
-    if (entry) {
-      font_blit(ctx, entry, (int)(pen_x + entry->offset_x),
-                (int)(baseline_y + entry->offset_y), color);
-      pen_x += entry->advance;
-    } else {
-      pen_x += (float)size_phys / 2.0f;
-    }
+static int ascent(int size, int scale) { return ((size & 255) * scale * 31 + 16) / 32; }
+
+bool font_line_visible(const gfx_context_t *ctx, int y, int size) {
+  int top = y * ui_scale, height = (size & 255) * ui_scale * 3 / 2;
+  return ctx->clip_rect.h > 0 && top < ctx->clip_rect.y + ctx->clip_rect.h &&
+         top + height > ctx->clip_rect.y;
+}
+
+static void text_at(gfx_context_t *ctx, int x, int y, const char *text, int size,
+                    uint32_t color, int scale) {
+  if (!file || !text) return;
+  text = ui_words(text);
+  color = ui_color(color);
+  for (;;) {
+    line(ctx, size, scale, x * scale, y * scale + ascent(size, scale), text, NULL, color);
+    text = strchr(text, '\n');
+    if (!text) return;
+    ++text;
+    y += (size & 255) * 5 / 4;
   }
 }
 
-void font_draw_text(gfx_context_t *ctx, int x, int y, const char *text,
-                    int size_px, uint32_t color) {
-  font_draw_scaled(ctx, x, y, text, size_px, color, (int)ui_scale);
+void font_draw_text(gfx_context_t *ctx, int x, int y, const char *text, int size,
+                    uint32_t color) {
+  text_at(ctx, x, y, text, size, color, ui_scale);
 }
 
-void font_draw_pixels(gfx_context_t *ctx, int x, int y, const char *text,
-                      int size_px, uint32_t color) {
-  font_draw_scaled(ctx, x, y, text, size_px, color, 1);
+void font_draw_pixels(gfx_context_t *ctx, int x, int y, const char *text, int size,
+                      uint32_t color) {
+  text_at(ctx, x, y, text, size, color, 1);
 }
 
-int font_text_width(const char *text, int size_px) {
-  if (!g_font_loaded || !text || !g_raster_buf)
-    return 0;
-
-  int size_phys = size_px * ui_scale;
-  float combined_scale = (float)size_phys / g_font.units_per_em;
-  float width = 0.0f;
-
-  /* the pen as font_draw_text moves it */
-  while (*text && *text != '\n') {
-    glyph_cache_entry_t *entry =
-        font_glyph(gemos_utf8_znext(&text), size_phys, combined_scale);
-    width += entry ? (float)entry->advance : (float)size_phys / 2.0f;
-  }
-  return (int)width / ui_scale;
+int font_text_width(const char *text, int size) {
+  if (!file || !text) return 0;
+  text = ui_words(text);
+  return (line(NULL, size, ui_scale, 0, 0, text, NULL, 0) + ui_scale - 1) / ui_scale;
 }
 
-void font_draw_text_fit(gfx_context_t *ctx, int x, int y, const char *text,
-                        int size_px, uint32_t color, int width) {
-  if (!text || width <= 0) return;
-  if (!font_line_visible(ctx, y, size_px)) {
-    const char *line_end = text;
-    while (*line_end && *line_end != '\n') ++line_end;
-    if (!*line_end) return;
+/* The line from x (pixels), no wider than room: shortened where needed */
+static int fitted(gfx_context_t *ctx, int x, int baseline, const char *text, int size,
+                  int scale, uint32_t color, int room, int align) {
+  static const char dots[] = "…";
+  int width = line(NULL, size, scale, 0, 0, text, NULL, 0);
+  if (width <= room)
+    return x + (room - width) * align / 2 +
+           line(ctx, size, scale, x + (room - width) * align / 2, baseline, text, NULL, color);
+  room -= line(NULL, size, scale, 0, 0, dots, NULL, 0);
+  if (room < 0) return x;
+  pen_t p = pen(size, scale);
+  const char *end = text, *next = text;
+  while (*next && *next != '\n') {
+    const font_t *f;
+    int n = letter(&p, gemos_utf8_znext(&next), &f);
+    p.at += advance(f, n);
+    if ((p.at >> 6) > room) break;
+    end = next;
   }
-  rect_t area = {x * ui_scale, ctx->clip_rect.y, width * ui_scale,
-                 ctx->clip_rect.h};
-  gfx_context_t clipped = *ctx;
-  if (!rect_intersect(&area, &ctx->clip_rect, &clipped.clip_rect)) {
-    return;
-  }
-
-  if (font_text_width(text, size_px) <= width) {
-    font_draw_text(&clipped, x, y, text, size_px, color);
-    return;
-  }
-
-  int dots = font_text_width("...", size_px);
-  if (dots > width) {
-    return;
-  }
-  int size_phys = size_px * ui_scale;
-  float scale = (float)size_phys / g_font.units_per_em;
-  float room = (float)((width - dots) * ui_scale);
-  char label[128];
-  size_t length = 0;
-  while (*text && *text != '\n') {
-    const char *next = text;
-    uint32_t cp = gemos_utf8_znext(&next);
-    size_t n = (size_t)(next - text);
-    if (length + n + 4 > sizeof(label)) break;
-    glyph_cache_entry_t *entry = font_glyph(cp, size_phys, scale);
-    float advance = entry ? (float)entry->advance : (float)size_phys / 2.0f;
-    if (advance > room) break;
-    memcpy(label + length, text, n);
-    length += n;
-    text = next;
-    room -= advance;
-  }
-  memcpy(label + length, "...", 4);
-  font_draw_text(&clipped, x, y, label, size_px, color);
+  while (end > text && (end[-1] == ' ' || end[-1] == '.' || end[-1] == ',')) --end;
+  x += line(ctx, size, scale, x, baseline, text, end, color);
+  return x + line(ctx, size, scale, x, baseline, dots, NULL, color);
 }
 
-void font_draw_cell(gfx_context_t *ctx, int x, int y, int cell_w, uint32_t c,
-                    int size_px, uint32_t color) {
-  if (!g_font_loaded || !g_raster_buf)
-    return;
+void font_draw_text_fit(gfx_context_t *ctx, int x, int y, const char *text, int size,
+                        uint32_t color, int width) {
+  if (!file || !text || width <= 0) return;
+  text = ui_words(text);
+  fitted(ctx, x * ui_scale, y * ui_scale + ascent(size, ui_scale), text, size, ui_scale,
+         ui_color(color), width * ui_scale, 0);
+}
 
-  int size_phys = size_px * ui_scale;
-  float combined_scale = (float)size_phys / g_font.units_per_em;
-  glyph_cache_entry_t *entry =
-      font_glyph(c, size_phys, combined_scale);
+static int label(gfx_context_t *ctx, rect_t box, const char *text, int size, uint32_t color,
+                 int align, int scale) {
+  if (!file || !text || box.w <= 0) return box.x;
+  text = ui_words(text);
+  int cap = pick(size, scale, false)->cap;
+  int baseline = box.y * scale + (box.h * scale + cap + 1) / 2;
+  return fitted(ctx, box.x * scale, baseline, text, size, scale, ui_color(color),
+                box.w * scale, align) / scale;
+}
 
-  if (!entry || !entry->bitmap) {
-    return;
-  }
-  /* centred in physical pixels: at ui_scale 2 a logical coordinate could
-   * not reach an odd pixel */
-  int left = x * ui_scale + (cell_w * ui_scale - entry->width) / 2;
-  int baseline = (int)((float)(y * ui_scale) + g_font.ascender * combined_scale);
+int font_label(gfx_context_t *ctx, rect_t box, const char *text, int size, uint32_t color,
+               int align) {
+  return label(ctx, box, text, size, color, align, ui_scale);
+}
 
-  font_blit(ctx, entry, left, baseline + entry->offset_y, color);
+int font_label_pixels(gfx_context_t *ctx, rect_t box, const char *text, int size,
+                      uint32_t color, int align) {
+  return label(ctx, box, text, size, color, align, 1);
+}
+
+void font_draw_cell(gfx_context_t *ctx, int x, int y, int cell_w, uint32_t c, int size,
+                    uint32_t color) {
+  if (!file) return;
+  const font_t *f = pick(size, ui_scale, true);
+  int n = find16((const uint16_t *)(const void *)(file + f->codes), f->glyphs, c);
+  if (n < 0) n = find16((const uint16_t *)(const void *)(file + f->codes), f->glyphs, '?');
+  if (n < 0) return;
+  /* every letter of the typeface is as wide: the cell only adds air */
+  int left = x * ui_scale + (cell_w * ui_scale * 64 - advance(f, n) + 64) / 128;
+  blit(ctx, f, n * f->phases, left, y * ui_scale + ascent(size, ui_scale), ui_color(color));
 }

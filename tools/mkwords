@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""Turn assets/words.tsv (English, tab, Polish) into a sorted C table:
+mkwords IN.tsv OUT.h. With --check FILE..., every T("...") of those files
+must have a line in the table. Standard library only."""
+
+import re
+import sys
+
+
+def read(path):
+    words = {}
+    for number, line in enumerate(open(path, encoding="utf-8"), 1):
+        line = line.rstrip("\n")
+        if not line or line.startswith("#"):
+            continue
+        english, tab, polish = line.partition("\t")
+        if not tab or not polish or english in words:
+            sys.exit("%s:%d: bad or repeated line: %r" % (path, number, line))
+        if english.count("%") != polish.count("%"):
+            sys.exit("%s:%d: %% differs" % (path, number))
+        words[english] = polish
+    return words
+
+
+def main():
+    words = read(sys.argv[1])
+    if sys.argv[2] == "--check":
+        missing = set()
+        for path in sys.argv[3:]:
+            text = open(path, encoding="utf-8").read()
+            for found in re.findall(r'\b[Tt]!?\("((?:[^"\\]|\\.)*)"\)', text):
+                if found not in words:
+                    missing.add("%s: %s" % (path, found))
+        if missing:
+            sys.exit("Not in %s:\n%s" % (sys.argv[1], "\n".join(sorted(missing))))
+        return
+    quote = lambda s: '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    with open(sys.argv[2], "w", encoding="utf-8") as out:
+        out.write("/* Made by tools/mkwords from assets/words.tsv. */\n"
+                  "static const char *const words_table[][2] = {\n")
+        for english in sorted(words, key=lambda s: s.encode()):
+            out.write("    {%s, %s},\n" % (quote(english), quote(words[english])))
+        out.write("};\n")
+
+
+if __name__ == "__main__":
+    main()

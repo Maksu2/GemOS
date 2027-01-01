@@ -82,7 +82,7 @@ static void chrome(void) {
 
 static void draw_photo(void) {
   gemos_canvas_rect_t area = {VIEW_X, VIEW_Y, VIEW_W, VIEW_H};
-  gemos_draw_fill(&viewer.screen, area, UI_DESKTOP);
+  gemos_draw_fill(&viewer.screen, area, UI_SIDE);
   const gemos_surface_t *image = &viewer.image;
   if (image->pixels) {
     int32_t w = image->width, h = image->height;

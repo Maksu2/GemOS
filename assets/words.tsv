@@ -1,0 +1,98 @@
+# English in the code, Polish on the screen. tools/mkwords checks that every
+# T("...") has a line here. % stands for a name or a number.
+Files	Pliki
+Editor	Edytor
+Terminal	Terminal
+Rich Text	Rich Text
+Paint	Paint
+Photos	Zdjęcia
+Tasks	Zadania
+Settings	Ustawienia
+Versions	Wersje
+Log	Dziennik
+Install GemOS	Zainstaluj GemOS
+Search	Szukaj
+Nothing like that here	Nic takiego nie ma
+Shut down	Wyłącz
+Restart	Uruchom ponownie
+You can turn the computer off	Możesz wyłączyć komputer
+Sun,	nd.
+Mon,	pn.
+Tue,	wt.
+Wed,	śr.
+Thu,	czw.
+Fri,	pt.
+Sat,	sob.
+Jan	sty
+Feb	lut
+Mar	mar
+Apr	kwi
+May	maj
+Jun	cze
+Jul	lip
+Aug	sie
+Sep	wrz
+Oct	paź
+Nov	lis
+Dec	gru
+January	styczeń
+February	luty
+March	marzec
+April	kwiecień
+June	czerwiec
+July	lipiec
+August	sierpień
+September	wrzesień
+October	październik
+November	listopad
+December	grudzień
+Look	Wygląd
+Date and time	Data i czas
+Language	Język
+This computer	Ten komputer
+About GemOS	O GemOS
+Colour	Kolor
+Brightness	Jasność
+Light	Jasny
+Dark	Ciemny
+Wallpaper	Tapeta
+Colour only	Sam kolor
+Your picture	Twój obraz
+Another picture	Inny obraz
+This did not reach the disk	To nie trafiło na dysk
+Emerald	Szmaragd
+Sapphire	Szafir
+Ruby	Rubin
+Amethyst	Ametyst
+Amber	Bursztyn
+Onyx	Onyks
+Date	Data
+Time	Godzina
+Set	Ustaw
+The clock keeps going when the computer is off.	Zegar chodzi także po wyłączeniu komputera.
+The clock is set.	Zegar ustawiony.
+Set until the computer is turned off: its clock did not take it.	Ustawiony do wyłączenia: zegar komputera go nie przyjął.
+This computer cannot hold that date.	Ten komputer nie zapamięta takiej daty.
+It changes at once, in every program.	Zmienia się od razu, we wszystkich programach.
+MIT licence	Licencja MIT
+An operating system written from scratch: loader, kernel, file system, drivers and programs.	System operacyjny pisany od zera: loader, jądro, system plików, sterowniki i programy.
+Processor	Procesor
+Memory	Pamięć
+Screen	Ekran
+Disk	Dysk
+Drives	Napędy
+% × %, % bits	% × %, % bity
+% free	% wolne
+% of %	% z %
+% programs	Programy: %
+Processes	Procesy
+Process	Proces
+Load	Wydajność
+End	Zakończ
+End %?	Zakończyć „%”?
+What it has not saved will be lost.	Niezapisane zmiany przepadną.
+Cancel	Anuluj
+GemOS and the desktop	GemOS i pulpit
+Everything	Wszystko
+Errors	Błędy
+Delete	Usuń

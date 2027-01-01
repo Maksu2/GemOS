@@ -8,7 +8,8 @@
 #include "../drivers/serial.h"
 #include "../drivers/vbe.h"
 #include "../apps/explorer/explorer.h"
-#include "../apps/system/system_ui.h"
+#include "../apps/system/zones.h"
+#include "gui/default_wallpaper.h"
 #include "../apps/versions/versions.h"
 #include "pkg/package.h"
 #include "setup/setup.h"
@@ -37,7 +38,8 @@
 #include "../kernel/fs/gemfs.h"
 #include "fs/disk_work.h"
 #include "../kernel/include/boot_layout.h"
-#include "../kernel/font/font_mem.h"
+#include "ui/choices.h"
+#include "ui/kit.h"
 #include "../kernel/gfx/context.h"
 #include "../kernel/gfx/font/font.h" // Font Logic
 #include "../kernel/gfx/primitives.h"
@@ -170,8 +172,8 @@ void kernel_damage(int x, int y, int w, int h) {
 static void render_scene(void) {
   desktop_draw(&screen_ctx);
   wm_render_all();
-  dock_render(&screen_ctx);
   shell_render(&screen_ctx);
+  dock_render(&screen_ctx);
   menu_render(&screen_ctx);
 }
 
@@ -303,7 +305,6 @@ static void frame_step(frame_work_t *frame, uint32_t *front) {
  * an editor is lost. */
 static void kernel_shutdown(void *backbuffer, void *vbe_buffer,
                             uint32_t buffer_size, int use_page_flip) {
-  const char *message = "It is now safe to turn off the computer.";
   int width = (int)(screen_ctx.width / ui_scale);
   int height = (int)(screen_ctx.height / ui_scale);
 
@@ -313,9 +314,11 @@ static void kernel_shutdown(void *backbuffer, void *vbe_buffer,
 
   screen_ctx.framebuffer = (uint32_t *)backbuffer;
   gfx_reset_clip(&screen_ctx);
-  gfx_fill_rect(&screen_ctx, 0, 0, width, height, 0x000000);
-  font_draw_text(&screen_ctx, (width - font_text_width(message, 16)) / 2,
-                 height / 2 - 10, message, 16, 0xFFFFFF);
+  default_wallpaper_draw(&screen_ctx);
+  int top = height / 2 - 114;
+  sign_draw(&screen_ctx, width / 2 - 44, top, 88, GEMOS_SIGN_GEM, 0xffffff);
+  font_label(&screen_ctx, (rect_t){0, top + 116, width, 32}, T("You can turn the computer off"),
+             UI_HEAD, 0xffffff, 1);
   present_frame(backbuffer, vbe_buffer, buffer_size, use_page_flip);
   power_off();
 }
@@ -578,13 +581,9 @@ void kernel_main(const boot_info_t *loader_info) {
   __asm__ volatile("sti");
 
   /* Load Font */
-  extern uint8_t _binary_font_ttf_start[];
-  extern uint8_t _binary_font_ttf_end[];
-  size_t font_size = (size_t)(_binary_font_ttf_end - _binary_font_ttf_start);
-
-  serial_print("[BOOT] Loading Font System...\n");
-  font_mem_init();
-  font_load_ttf(_binary_font_ttf_start, font_size);
+  extern const uint8_t _binary_ui_gfb_start[];
+  font_init(_binary_ui_gfb_start);
+  ui_choices_load();
 
   serial_print("\n[BOOT] Kernel initialization complete\n");
   serial_print("[BOOT] Entering main loop (UX-FIX-1 Mode)...\n");
@@ -595,7 +594,6 @@ void kernel_main(const boot_info_t *loader_info) {
   /* Initialize Subsystems */
   wm_init(&screen_ctx);
   ui_round_init();
-  icons_init();
   shell_init();
   dock_init();
   app_manager_init();
@@ -620,10 +618,8 @@ void kernel_main(const boot_info_t *loader_info) {
   versions_init();
   paint_init();
   photos_init();
-  date_time_register();
   task_manager_register();
-  hardware_info_register();
-  wallpaper_settings_register();
+  settings_register();
 
   serial_print("[BOOT] Window Manager Active\n");
 

@@ -25,6 +25,7 @@ int console_open_window(uint32_t owner_pid, const char *title,
                         uint32_t width, uint32_t height, uint32_t icon);
 int console_open_canvas(uint32_t owner_pid, const char *title, uint32_t width,
                         uint32_t height, uint32_t flags);
+int console_window_pixels(uint32_t owner_pid, int handle, uint32_t width, uint32_t height);
 int console_present_canvas(uint32_t owner_pid, int handle,
                            const gemos_canvas_update_t *update);
 int console_present_window(uint32_t owner_pid, int handle,

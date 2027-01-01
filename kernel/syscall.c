@@ -26,6 +26,7 @@
 #include "pkg/package.h"
 #include "setup/setup.h"
 #include "gfx/font/font.h"
+#include "ui/palette.h"
 #include "../include/gemos/console_abi.h"
 #include <gemos/fs_abi.h>
 #include <gemos/memory_abi.h>
@@ -530,7 +531,8 @@ static int syscall_canvas_text(const void *pointer) {
       !request.height || request.height > GEMOS_CANVAS_MAX_HEIGHT ||
       request.stride < request.width || request.stride > GEMOS_CANVAS_MAX_WIDTH ||
       request.x < -2048 || request.x > 2048 || request.y < -2048 || request.y > 2048 ||
-      request.size < 10 || request.size > 24 || request.color > 0xffffffU)
+      (request.size & 255U) < 10 || (request.size & 255U) > 24 || request.size > 511U ||
+      (request.color > 0xffffffU && !ui_is_name(request.color)))
     return GEMOS_ERR_INVAL;
   process_t *process = syscall_current_process();
   size_t span = ((request.height - 1U) * request.stride + request.width) * 4U;
@@ -542,13 +544,7 @@ static int syscall_canvas_text(const void *pointer) {
   gfx_context_t ctx;
   gfx_init_context(&ctx, request.pixels, request.width, request.height,
                    request.stride * 4U, 32);
-  static fpu_state_t process_fpu;
-  static fpu_state_t clean_fpu;
-  fpu_save(&process_fpu);
-  fpu_init_state(&clean_fpu);
-  fpu_restore(&clean_fpu);
   font_draw_pixels(&ctx, request.x, request.y, text, (int)request.size, request.color);
-  fpu_restore(&process_fpu);
   return GEMOS_OK;
 }
 
@@ -574,22 +570,13 @@ static int syscall_window_menu(int handle, const void *request, bool actions) {
 
 static int syscall_text_width(const char *text_ptr, uint32_t size) {
   char text[GEMOS_DRAW_TEXT_BYTES];
-  if (size < 10 || size > 24) {
+  if ((size & 255U) < 10 || (size & 255U) > 24 || size > 511U) {
     return GEMOS_ERR_INVAL;
   }
   if (!copy_user_string(text, text_ptr, sizeof(text))) {
     return GEMOS_ERR_FAULT;
   }
-  /* The font engine computes with floats. In a syscall the FPU holds the
-   * process's state: keep it aside and measure from a clean state. */
-  static fpu_state_t process_fpu;
-  static fpu_state_t clean_fpu;
-  fpu_save(&process_fpu);
-  fpu_init_state(&clean_fpu);
-  fpu_restore(&clean_fpu);
-  int width = font_text_width(text, (int)size);
-  fpu_restore(&process_fpu);
-  return width;
+  return font_text_width(text, (int)size);
 }
 
 static int directory_error(int error) {
@@ -941,6 +928,10 @@ void syscall_interrupt_handler(registers_t *regs) {
   case SYS_window_actions:
     regs->eax = syscall_window_menu((int)regs->ebx, (const void *)regs->ecx,
                                     regs->eax == SYS_window_actions);
+    break;
+  case SYS_window_pixels:
+    regs->eax = (uint32_t)console_window_pixels(scheduler_get_current_pid(), (int)regs->ebx,
+                                                regs->ecx, regs->edx);
     break;
   case SYS_text_width:
     regs->eax = syscall_text_width((const char *)regs->ebx, regs->ecx);

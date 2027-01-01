@@ -6,10 +6,11 @@
 #include "../gui/wm/wm.h"
 #include "../include/gui_loop.h"
 #include "theme.h"
+#include "kit.h"
 #include "round.h"
 #include <gemos/console_abi.h>
 #include <string.h>
-#include "ui_scale.h"
+#include "words.h"
 #include <stddef.h>
 
 /* Global active menu */
@@ -75,18 +76,28 @@ void menu_add_item(menu_t *menu, const char *label, menu_action_t action) {
   menu->item_count++;
 
   /* Recalculate height */
-  menu->height = menu->item_count * MENU_ITEM_HEIGHT + 2; /* +2 for border */
+  menu->height = menu->item_count * MENU_ITEM_HEIGHT + 2 * MENU_PAD;
 }
 
-/* The menu's rectangle; a topbar menu also underlines its title there */
 static void menu_damage(const menu_t *menu) {
-  kernel_damage(menu->x, menu->y, menu->width, menu->height);
+  rect_t r = ui_shadow_bounds((rect_t){menu->x, menu->y, menu->width, menu->height}, &ui_shadow_menu);
+  kernel_damage(r.x, r.y, r.w, r.h);
+}
+
+int menu_width(const menu_t *menu) {
+  int width = 120;
+  for (int i = 0; i < menu->item_count; ++i) {
+    int w = font_text_width(menu->items[i].label, UI_TEXT) + 40;
+    if (w > width) width = w;
+  }
+  return width;
 }
 
 void menu_show(menu_t *menu, int x, int y) {
   if (!menu)
     return;
   menu_hide();
+  menu->width = menu_width(menu);
   active_menu = menu;
   active_menu->x = x;
   active_menu->y = y;
@@ -129,6 +140,7 @@ void menu_show_context(struct window *owner, int x, int y,
     context_items[i] = items[i].action;
   }
 
+  context_menu.width = menu_width(&context_menu);
   rect_t area = wm_work_area();
   int right = area.x + area.w - context_menu.width;
   int bottom = area.y + area.h - context_menu.height;
@@ -159,19 +171,15 @@ void menu_render(gfx_context_t *ctx) {
   int w = active_menu->width;
   int h = active_menu->height;
 
-  ui_round_fill(ctx, (rect_t){x, y, w, h}, 10, UI_FRAME);
-  ui_round_fill(ctx, (rect_t){x + 1, y + 1, w - 2, h - 2}, 9, UI_PANEL);
-  int item_y = y + 1;
-
+  ui_shadow(ctx, (rect_t){x, y, w, h}, 12, &ui_shadow_menu);
+  ui_round_fill(ctx, (rect_t){x, y, w, h}, 12, UI_PAPER);
+  ui_round_ring(ctx, (rect_t){x, y, w, h}, 12, 1, UI_RING);
   for (int i = 0; i < active_menu->item_count; i++) {
-    if (i == active_menu->hover_index) {
-      ui_round_fill(ctx, (rect_t){x + 5, item_y, w - 10, MENU_ITEM_HEIGHT}, 6, UI_SELECTION);
-    }
-
-    font_draw_text_fit(ctx, x + 10, item_y + 4, active_menu->items[i].label,
-                       14, i == active_menu->hover_index ? UI_SELECTION_INK : UI_INK, w - 18);
-
-    item_y += MENU_ITEM_HEIGHT;
+    rect_t row = {x + 5, y + MENU_PAD + i * MENU_ITEM_HEIGHT, w - 10, MENU_ITEM_HEIGHT};
+    const char *label = active_menu->items[i].label;
+    ui_row(ctx, row, i == active_menu->hover_index ? GEMOS_LOOK_CHOSEN : 0, 0);
+    font_label(ctx, (rect_t){row.x + 12, row.y, row.w - 20, row.h}, label, UI_TEXT,
+               strcmp(label, T("Delete")) ? UI_INK : UI_ERROR, 0);
   }
 }
 
@@ -226,7 +234,7 @@ bool menu_handle_event(event_t *event) {
                    active_menu->height};
     int y = event->data.mouse.y;
     bool inside = rect_contains(&area, event->data.mouse.x, y);
-    int row = inside && y > area.y ? (y - area.y - 1) / MENU_ITEM_HEIGHT : -1;
+    int row = inside && y >= area.y + MENU_PAD ? (y - area.y - MENU_PAD) / MENU_ITEM_HEIGHT : -1;
     if (row >= active_menu->item_count) {
       row = -1;
     }
