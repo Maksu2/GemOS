@@ -1,30 +1,30 @@
-# GemOS 2.0: wzorzec wyglądu
+# GemOS 2.0: the reference look
 
-Komplet ekranów przyjęty przez autora 1 stycznia 2027. Kod w jądrze i programach ma wyglądać tak jak te makiety. Gdy coś się nie zgadza, rację ma makieta.
+The full set of screens, accepted by the author on 1 January 2027. The code of the kernel and the programs should look like these mock-ups. Where they differ, the mock-up is right.
 
-Otwórz `page/index.html` przez dowolny serwer plików, na przykład:
+Open `page/index.html` through any file server, for example:
 
 ```bash
 python3 -m http.server -d docs/design/page 8000
 ```
 
-## Wybrane ustawienia
+## The choices
 
-| Co | Wybór |
+| What | Choice |
 |---|---|
-| Ikony | znaki: pełne, kolorowe kształty bez kafelków |
-| Litery | Hanken Grotesk, 13 px w interfejsie; JetBrains Mono w Terminalu |
-| Rogi | okno 12 px, kontrolka 7 px, dok 16 px, menu i pytania 14 px |
-| Wymiary | pasek okna 40 px, wiersz listy 32 px, dok 38 px, przycisk 28 px |
-| Kolor | Szmaragd (`#0f7c61` → `#064a3a`, akcent `#0b7a5e`), jasny; pięć innych i ciemny w Ustawieniach |
+| Icons | signs: solid, colourful shapes without tiles |
+| Letters | Hanken Grotesk, 13 px in the interface; JetBrains Mono in the Terminal |
+| Corners | window 12 px, control 7 px, dock 16 px, menus and questions 14 px |
+| Sizes | window bar 40 px, list row 32 px, dock 38 px, button 28 px |
+| Colour | Emerald (`#0f7c61` → `#064a3a`, accent `#0b7a5e`), light; five more, and dark, in Settings |
 
-Wszystkie liczby są w `page/look.js` (`STONES`, `SIZE`, `ROUND`, `palette()`).
+All the numbers are in `page/look.js` (`STONES`, `SIZE`, `ROUND`, `palette()`).
 
-## Pliki
+## Files
 
-- `page/engine.js`: rysowanie własnym kodem na buforze pikseli, tylko tym, co GemOS policzy sam.
-- `page/look.js`: kolory, wymiary i kontrolki. `page/icons.js`: znaki. `page/words.js` i `page/content.js`: napisy po polsku i angielsku.
-- `page/apps.js`, `page/sheets.js`: programy, pytania, instalator, start i wyłączanie, arkusze kontrolek i znaków.
-- `page/font.js`: litery wypieczone przez `bake.py` (fonty na licencji SIL OFL 1.1). Litery systemu wypieka `bake_ui.py` do `assets/ui.gfb`, a znaki `signs.js`.
-- `page/strona.html`: makieta nowej strony.
-- `check.js` liczy kontrasty, 16 bitów i mieszczenie się napisów, `use.js` klika po makietach, `shot.js` robi zrzuty bez przeglądarki.
+- `page/engine.js`: drawing with its own code on a pixel buffer, only with what GemOS can compute itself.
+- `page/look.js`: colours, sizes and controls. `page/icons.js`: signs. `page/words.js` and `page/content.js`: texts in Polish and English.
+- `page/apps.js`, `page/sheets.js`: programs, questions, the installer, starting and shutting down, sheets of controls and signs.
+- `page/font.js`: letters baked by `bake.py` (fonts under the SIL OFL 1.1). The system's letters are baked by `bake_ui.py` into `assets/ui.gfb`, and its signs by `signs.js`.
+- `page/strona.html`: a mock-up of the new website.
+- `check.js` computes contrasts, 16-bit colours and whether texts fit, `use.js` clicks through the mock-ups, `shot.js` takes screenshots without a browser.

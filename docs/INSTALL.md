@@ -137,9 +137,9 @@ If it stops before that, in text mode, the last line names the step that did
 not end ([the loader](PACKAGES.md#the-loader)). After an update, a start with
 **Shift** held down uses the loader from before it. A USB stick in the port at
 power-on stopped GemOS up to 1.1.0 on the Toshiba; see
-[hardware](HARDWARE-091.md#start-z-podłączonym-pendriveem).
+[hardware](HARDWARE-091.md#starting-with-a-usb-stick-plugged-in).
 
-See the [candidate checklist](STABILITY-RC.md#próba-na-toshibie) for what to
+See the [candidate checklist](STABILITY-RC.md#the-trial-on-the-toshiba) for what to
 compare on the laptop.
 
 ## Not yet

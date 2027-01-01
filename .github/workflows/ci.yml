@@ -651,14 +651,14 @@ jobs:
             false) gh release view "$GITHUB_REF_NAME" --json url --jq .url ;;
             true)
               gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
-              gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease
+              gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease=false --latest
               ;;
             *)
               cat tools/release/notes.md > "$RUNNER_TEMP/release-notes.md"
               printf '\n[CI results](%s/%s/actions/runs/%s)\n' \
                 "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> "$RUNNER_TEMP/release-notes.md"
-              gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease \
-                --title "GemOS $GITHUB_REF_NAME (QEMU)" --notes-file "$RUNNER_TEMP/release-notes.md" \
+              gh release create "$GITHUB_REF_NAME" --verify-tag --latest \
+                --title "GemOS ${GITHUB_REF_NAME#v}" --notes-file "$RUNNER_TEMP/release-notes.md" \
                 "${assets[@]}"
               ;;
           esac

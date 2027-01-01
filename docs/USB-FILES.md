@@ -1,24 +1,21 @@
-# Pliki z USB
+# Files from USB
 
-W Files wybierz **USB**, otwórz folder, zaznacz plik lub folder i naciśnij
-Ctrl+C. Wybierz **GemFS**, przejdź do katalogu docelowego i naciśnij Ctrl+V.
-Ctrl+U przełącza źródło, a R w widoku USB ponownie odczytuje katalog główny.
-Pendrive pozostaje tylko do odczytu.
+In Files choose the USB stick on the left, open a folder, select a file or a
+folder and press Ctrl+C. Choose **Home** or **System**, go to the target folder
+and press Ctrl+V. The stick stays read only.
 
-GemOS przegląda FAT12/16/32 z sektorem 512 B na całym pendrivie lub w
-pierwszej partycji FAT w MBR. Długie nazwy VFAT są sprawdzane względem
-metadanych krótkiej nazwy. Polskie litery tracą znaki diakrytyczne, a
-pozostałe znaki spoza ASCII są zastępowane podkreśleniem. W nazwach
-przekraczających 55 bajtów stosowany jest identyfikator po skróconym
-rdzeniu, z zachowaniem zwykłego rozszerzenia. Ukryte pliki i macOS-owe
-`._` są pomijane.
+GemOS browses FAT12/16/32 with 512 B sectors on the whole stick or in the first
+FAT partition of an MBR. Long VFAT names are checked against the metadata of
+the short name. A name longer than 55 bytes gets an identifier after its
+shortened stem and keeps an ordinary extension. Hidden files and the `._`
+files of macOS are skipped. Polish letters in names: [UTF8.md](UTF8.md).
 
-Kopiowanie odczytuje pliki porcjami i przy błędzie wycofuje nową kopię.
-Napotkanie sprzecznych nazw, ścieżek poza limitem GemFS, uszkodzonego
-łańcucha klastrów albo niedozwolonego pliku ELF kończy import folderu
-błędem. Limit zagnieżdżenia to 32 poziomy. Do istniejących wywołań
-systemowych dodano 36 i 37. Odczyt katalogu zwraca identyfikator nośnika,
-a operacje na wierszach odrzucają identyfikatory z innego woluminu.
+Copying reads files in portions and rolls the new copy back on an error.
+Conflicting names, paths beyond the limit of GemFS, a damaged cluster chain or
+a forbidden ELF file end the import of a folder with an error. Folders can be
+nested 32 levels deep. Syscalls 36 and 37 belong to it. Reading a directory
+returns an identifier of the medium, and operations on rows refuse identifiers
+of another volume.
 
 ```sh
 python3 tools/test_usb_files.py --bpp 32 --out build/usb-files-32

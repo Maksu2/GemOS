@@ -1,49 +1,49 @@
-# Płótno i Paint
+# The canvas and Paint
 
-Paint otwierasz z doku albo z menu obrazu w Files. Po lewej są pędzel,
-gumka, linia, prostokąt, elipsa i wiadro, pod obrazem dwanaście kolorów
-i cztery grubości. Prawy przycisk pobiera kolor z obrazu. Cofanie i
-ponawianie mają po 12 kroków (Ctrl+Z, Ctrl+Y). Nowy, Otwórz, Zapisz i
-Zapisz jako są pod strzałką obok przycisków okna i pod Ctrl+N, Ctrl+O,
-Ctrl+S i Ctrl+Shift+S.
+Open Paint from the dock or from the menu of a picture in Files. On the left
+are the brush, eraser, line, rectangle, ellipse and bucket, and under the
+picture twelve colours and four widths. The right button picks a colour from
+the picture. Undo and redo keep 12 steps each (Ctrl+Z, Ctrl+Y). New, Open,
+Save and Save as are under the arrow next to the window buttons, and on
+Ctrl+N, Ctrl+O, Ctrl+S and Ctrl+Shift+S.
 
-Nowy obraz ma 600×370 pikseli, największy 1024×768. Dekoder BMP przyjmuje
-nieskompresowany 24-bitowy plik z nagłówkiem Windows o rozmiarze co
-najmniej 40 bajtów, także z wierszami od góry. Zapis używa nagłówka
-BITMAPINFOHEADER i wierszy od dołu. PNG i JPEG: [PHOTOS.md](PHOTOS.md).
+A new picture has 600×370 pixels, the largest 1024×768. The BMP decoder takes
+an uncompressed 24-bit file with a Windows header of at least 40 bytes, also
+with rows from the top. Saving uses a BITMAPINFOHEADER and rows from the
+bottom. PNG and JPEG: [PHOTOS.md](PHOTOS.md).
 
-## SDK i ABI
+## SDK and ABI
 
-- C korzysta z `<gemos/canvas.h>` oraz `userland/canvas/draw.c`. Typ
-  `gemos_surface_t` opisuje bufor aplikacji i jego skok w pikselach.
-  `<gemos/bmp.h>` z `userland/canvas/bmp.c` udostępnia kodowanie i
-  dekodowanie. Pamięć zwróconą przez kodek oddaje się przez `free()`.
-- Rust korzysta z `gemos::canvas::{Canvas, Surface, Point, Rect, Event}`.
-  `Surface` wypożycza bufor i sprawdza jego rozmiar, a standardowe linkowanie
-  GemOS dołącza te same procedury rysowania co w C.
-- Dodano `SYS_canvas_open` (33), `SYS_canvas_present` (34) i
-  `SYS_canvas_text` (35). Numery wcześniejszych wywołań i układ
-  16-bajtowego rekordu zdarzeń są takie same. Wciśnięcie klawisza ma
-  typ 1, puszczenie w oknie pikselowym typ 10. Dla klawiszy E0 kod
-  sprzętowy ma dodatkowy bit 0x100. Ruch, pozycja zwolnienia lewego
-  przycisku i zmiana rozmiaru używają rekordów okien graficznych.
-  C może czekać z timeoutem przez `gemos_canvas_wait` i odczytać
-  `gemos_ticks_ms`. Rust zwraca `Event::Tick(ms)` po upływie timeoutu.
-  Przy ciągłym wejściu odmierzaj animację względem własnego terminu.
-- Piksele mają postać 0x00RRGGBB. Aplikacja przekazuje tylko prostokąt
-  i skok źródła. Jądro sprawdza właściciela uchwytu, geometrię i mapowanie
-  stron przed zmianą bufora zachowanego do kompozycji. Bufor zachowany
-  pozwala przemalować odsłonięte okno. Kompozytor przekazuje zabrudzenie
-  temu samemu blitowi VBE, który obsługuje 32, 24 i 16 bitów. Tekst używa
-  systemowego fontu z tymczasowo zachowanym stanem FPU procesu.
-- Wymiary bufora okna są stałe po otwarciu. Zmiana rozmiaru standardowego
-  okna przycina widok albo odsłania tło poza buforem. Paint używa okna
-  o stałym rozmiarze dobranym do ekranu 800×600. Dla większego dokumentu
-  przesuwa widok w obrębie dokumentu. Listy poleceń 2D i konsole zachowują
-  dotychczasowe tryby. Linia i elipsa w SDK przyjmują współrzędne
-  od −4096 do 4096 i grubość od 1 do 32 pikseli.
+- C uses `<gemos/canvas.h>` and `userland/canvas/draw.c`. The type
+  `gemos_surface_t` describes the program's buffer and its pitch in pixels.
+  `<gemos/bmp.h>` with `userland/canvas/bmp.c` encodes and decodes. Memory
+  returned by the codec is given back with `free()`.
+- Rust uses `gemos::canvas::{Canvas, Surface, Point, Rect, Event}`. `Surface`
+  borrows the buffer and checks its size, and the standard GemOS link step
+  adds the same drawing routines as in C.
+- The calls are `SYS_canvas_open` (33), `SYS_canvas_present` (34) and
+  `SYS_canvas_text` (35). The numbers of earlier calls and the layout of the
+  16-byte event record are unchanged. A key press has type 1, a release in a
+  pixel window type 10. For E0 keys the hardware code has the extra bit 0x100.
+  Movement, the position where the left button was released and a resize use
+  the records of graphical windows. C can wait with a timeout through
+  `gemos_canvas_wait` and read `gemos_ticks_ms`. Rust returns
+  `Event::Tick(ms)` when the timeout passes. With constant input, time an
+  animation against a deadline of your own.
+- Pixels are 0x00RRGGBB. The program passes only a rectangle and the pitch of
+  the source. The kernel checks the owner of the handle, the geometry and the
+  mapping of the pages before it changes the buffer it keeps for composition.
+  That buffer lets it repaint an uncovered window. The compositor passes the
+  damage to the same VBE blit that serves 32, 24 and 16 bits. Text uses the
+  system font, with the FPU state of the process saved meanwhile.
+- The size of a window's buffer is fixed once it is open. Resizing a standard
+  window clips the view or shows the background outside the buffer. Paint uses
+  a window of a fixed size chosen for an 800×600 screen, and moves the view
+  within a larger document. Lists of 2D commands and consoles keep their
+  modes. Lines and ellipses in the SDK take coordinates from −4096 to 4096 and
+  widths from 1 to 32 pixels.
 
-## Testy
+## Tests
 
 ```sh
 make all check-cpu build/canvasprobe.elf
@@ -52,9 +52,10 @@ python3 tools/test_paint.py --bpp 32 --out build/paint-32
 python3 tools/test_paint.py --bpp 16 --out build/paint-16
 ```
 
-Test obsługuje normalny interfejs w QEMU. Porównuje piksele na ekranie i
-w pliku, importuje BMP z hosta, otwiera zapis przez Files po restarcie i
-sprawdza nienaruszony GemFS. Program Rust sprawdza geometrię, prawa do
-bufora, częściową prezentację, font, klawisze, ruch myszy i timer. Pomiar
-pokazuje czas pętli wywołań prezentacji w QEMU i nie mierzy fizycznej karty
-ani opóźnienia całej drogi od myszy do ekranu.
+The test uses the ordinary interface in QEMU. It compares pixels on the screen
+and in the file, imports a BMP from the host, opens the saved one through
+Files after a restart and checks that GemFS is intact. A Rust program checks
+the geometry, the rights to the buffer, partial presentation, the font, keys,
+mouse movement and the timer. The measurement shows the time of a loop of
+present calls in QEMU. It does not measure a physical card or the delay of the
+whole way from the mouse to the screen.
