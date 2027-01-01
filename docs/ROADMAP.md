@@ -1,6 +1,6 @@
 # GemOS — roadmapa
 
-Stan na 1 stycznia 2027: wydane jest 1.1.0, 1.1.1 (same poprawki) jest na `main`, a [2.0](#20--wygląd-od-zera) działa na Toshibie i idzie na `main`. Zastępuje kolejność prac z [audytu](AUDIT-2026-09.md) (§8.2): jego etapy 0–5 są zrobione. Każdy etap dostaje przed startem osobny, szczegółowy plan i rusza dopiero po akceptacji autora.
+Stan na 1 stycznia 2027: [2.0](#20--wygląd-od-zera) jest na `main`, działa na Toshibie i idzie do wydania. Zawiera też poprawki z 1.1.1, które nie miało osobnego wydania. Zastępuje kolejność prac z [audytu](AUDIT-2026-09.md) (§8.2): jego etapy 0–5 są zrobione. Każdy etap dostaje przed startem osobny, szczegółowy plan i rusza dopiero po akceptacji autora.
 
 ## Dokąd idziemy
 
@@ -62,7 +62,7 @@ Na Toshibie w grudniu działała wersja 1.0 albo nowsza. Punkty „Na Toshibie�
 
 **Uwagi z Toshiby:** start trwa długo, a w jego trakcie na ekranie są surowe logi. Ekran startu z klejnotem i bieżącym krokiem był w planie 2.0 i nie powstał; jest pierwszy w [poczekalni](#poczekalnia).
 
-Potem nowa strona: jedna, z GemOS-em działającym w przeglądarce.
+Nowa strona (jedna, z GemOS-em działającym w przeglądarce) czeka: autor woli najpierw zrobić system bardziej użytecznym.
 
 ## 1.1.1 — poprawki
 

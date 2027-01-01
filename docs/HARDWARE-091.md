@@ -54,9 +54,9 @@ Od 1.1.1 Stage 2 najpierw sprawdza, czy A20 już działa, potem prosi BIOS, a
 kontroler klawiatury i port 92h zostawia na koniec, z limitem czasu. Nowy
 loader przychodzi z aktualizacją i działa od **drugiego** restartu
 ([PACKAGES.md](PACKAGES.md#the-loader)). Do pierwszego restartu pendrive ma być
-wyjęty. Na prawdziwej Toshibie poprawka nie jest jeszcze sprawdzona. Gdyby
-start dalej stawał, ostatnia linia na ekranie nazywa krok, który się nie
-skończył.
+wyjęty. Na prawdziwej Toshibie GemOS 2.0 wstaje z pendrive'em w porcie
+(1 stycznia 2027). Gdyby inny komputer stawał, ostatnia linia na ekranie nazywa
+krok, który się nie skończył.
 
 ## Weryfikacja
 
