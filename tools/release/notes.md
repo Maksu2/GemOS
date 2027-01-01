@@ -1,20 +1,22 @@
-# GemOS 1.1.1
+# GemOS 2.0.0
 
-Same poprawki. GemOS nie powinien już stawać przy starcie z wpiętym pendrive’em, a tekst jest czytelniejszy.
+Cały system wygląda od nowa i mówi po polsku.
 
-- **Start z pendrive’em w porcie.** Loader nie czeka już bez końca na kontroler klawiatury i pisze na ekranie każdy krok, zanim go zacznie. Poprawka przeszła testy w QEMU. Na Toshibie dopiero ją sprawdzamy.
-- **Loader w aktualizacji.** Nowy loader przychodzi razem z jądrem i staje obok starego. Shift przytrzymany przy starcie uruchamia poprzedni.
-- **Litery** nie mają szpar na złączach kresek, na przykład w A, D, K i 4. W Terminalu i edytorze przy 800×600 wracają poprzeczki w „t”, „f” i „z”: zamiast „Texl Edilor” jest „Text Editor”.
-- **Dysk** działa dalej po sektorze, którego nie da się odczytać.
-- **Pendrive w QEMU** otwiera się szybciej. Za hubami USB czekało się na niego kilkanaście sekund, teraz ułamek sekundy.
-- **Rich Text** jest teraz w plikach do pobrania. W 1.1.0 go zabrakło.
+- **Pulpit.** Dok z kolorowymi znakami, Start, w którym wystarczy pisać, miękkie okna z cieniem i zegar wprost na tle.
+- **Ustawienia.** Sześć kolorów, jasny i ciemny, tapeta, data i czas, język polski albo angielski. Zmiana działa od razu we wszystkich programach i zostaje po restarcie.
+- **Programy.** Pliki, Edytor, Terminal, Paint, Zdjęcia, Rich Text, Zadania, Wersje, Dziennik i instalator są narysowane od nowa. Pliki filtrują listę, gdy piszesz. Edytor ma zwykłe, wygodne litery.
+- **Wspólne rzeczy.** Te same okna „Otwórz” i „Zapisz jako” w każdym programie i jeden schowek dla wszystkich.
+- **Zostaje:** twoje pliki, format dysku i programy z 1.1. Rich Text z 1.1 dalej działa, ale nowy wygląd dostaje dopiero po aktualizacji jego paczki.
+- **Znika:** wpisywanie kodu koloru w Paincie (jest dwanaście kolorów i pobieranie z obrazu prawym przyciskiem), lista urządzeń PCI i stan procesu w Zadaniach.
+
+Wydanie przeszło testy w QEMU. Na Toshibie dopiero je sprawdzamy.
 
 | Chcesz… | Pobierz | Następnie |
 | --- | --- | --- |
-| Zaktualizować GemOS na Toshibie | `GemOS-v1.1.1-usb-update.zip` | Zrób kopię dysku. Wypakuj oba pliki `.gpk` na pendrive FAT32. Włóż go dopiero na pulpicie, otwórz **Version Manager** i wybierz **Update** przy GemOS, a jeśli chcesz, też przy Rich Text. **Wyjmij pendrive** i zrestartuj, a po starcie zrestartuj jeszcze raz: nowy loader działa od drugiego restartu. |
-| Zainstalować od zera | `GemOS-v1.1.1.iso` | Uruchom z CD lub podłącz ISO w emulatorze. **Instalator kasuje wybrany dysk.** |
-| Wypróbować w Windows x64 | `GemOS-Windows-x64-v1.1.1.zip` | Rozpakuj i uruchom `RunGemOS.bat`. Launcher zachowuje dysk i pliki między uruchomieniami. |
+| Zaktualizować GemOS na Toshibie | `GemOS-v2.0.0-usb-update.zip` | Zrób kopię dysku. Wypakuj oba pliki `.gpk` na pendrive FAT32. Włóż go dopiero na pulpicie, otwórz **Versions** i wybierz **Update** przy GemOS, potem przy Rich Text. **Wyjmij pendrive** i uruchom ponownie. |
+| Zainstalować od zera | `GemOS-v2.0.0.iso` | Uruchom z CD lub podłącz ISO w emulatorze. **Instalator kasuje wybrany dysk.** |
+| Wypróbować w Windows x64 | `GemOS-Windows-x64-v2.0.0.zip` | Rozpakuj i uruchom `RunGemOS.bat`. Launcher zachowuje dysk i pliki między uruchomieniami. |
 
 Są też launchery dla Linuxa i Maca z Apple Silicon, obrazy dyskietek i sumy kontrolne w `SHA256SUMS.txt`.
 
-Więcej: [instalacja](https://github.com/Maksu2/GemOS/blob/v1.1.1/docs/INSTALL.md), [aktualizacja i loader](https://github.com/Maksu2/GemOS/blob/v1.1.1/docs/PACKAGES.md).
+Więcej: [instalacja](https://github.com/Maksu2/GemOS/blob/v2.0.0/docs/INSTALL.md), [aktualizacja i loader](https://github.com/Maksu2/GemOS/blob/v2.0.0/docs/PACKAGES.md), [interfejs](https://github.com/Maksu2/GemOS/blob/v2.0.0/docs/INTERFACE.md).

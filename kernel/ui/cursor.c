@@ -122,27 +122,35 @@ static rect_t cursor_rect_at(int cx, int cy) {
   return out;
 }
 
+static char pixel_at(const cursor_image_t *image, int x, int y) {
+  if (x < 0 || y < 0 || x >= image->w || y >= image->h) return ' ';
+  return image->turned ? image->rows[x][y] : image->mirrored ? image->rows[y][image->w - 1 - x] : image->rows[y][x];
+}
+
 /* The cursor with the hot spot at logical (cx, cy), drawn into a
- * screen-sized buffer */
+ * screen-sized buffer. At twice the size a corner between two like
+ * neighbours is filled, so that slanted edges have single steps. */
 static void paint(uint32_t *framebuffer, int cx, int cy) {
   const cursor_image_t *image = &cursor_images[cursor_shape];
-  gfx_context_t ctx = *cursor_ctx;
-  int left = cx - image->hot_x;
-  int top = cy - image->hot_y;
+  int left = (cx - image->hot_x) * ui_scale, top = (cy - image->hot_y) * ui_scale;
+  uint32_t stride = cursor_ctx->pitch / 4U;
 
-  /* The mouse driver keeps the position on screen; gfx_put_pixel clips the
-   * parts of the cursor that stick out past the screen edge. */
-  ctx.framebuffer = framebuffer;
-  gfx_set_bound(&ctx, NULL); /* the whole screen, whatever frame is drawn */
   for (int y = 0; y < image->h; y++) {
     for (int x = 0; x < image->w; x++) {
-      char pixel = image->turned     ? image->rows[x][y]
-                   : image->mirrored ? image->rows[y][image->w - 1 - x]
-                                     : image->rows[y][x];
-      if (pixel == 'X') {
-        gfx_put_pixel(&ctx, left + x, top + y, 0x000000); /* black border */
-      } else if (pixel == '.') {
-        gfx_put_pixel(&ctx, left + x, top + y, 0xFFFFFF); /* white fill */
+      char up = pixel_at(image, x, y - 1), down = pixel_at(image, x, y + 1);
+      char before = pixel_at(image, x - 1, y), after = pixel_at(image, x + 1, y);
+      for (int i = 0; i < ui_scale * ui_scale; ++i) {
+        int dx = i % ui_scale, dy = i / ui_scale;
+        char pixel = pixel_at(image, x, y);
+        if (ui_scale == 2) {
+          char side = dx ? after : before, other = dx ? before : after;
+          char edge = dy ? down : up, far = dy ? up : down;
+          if (side == edge && side != far && edge != other) pixel = side;
+        }
+        int px = left + x * ui_scale + dx, py = top + y * ui_scale + dy;
+        if (pixel == ' ' || px < 0 || py < 0 || px >= (int)cursor_ctx->width || py >= (int)cursor_ctx->height)
+          continue;
+        framebuffer[(uint32_t)py * stride + (uint32_t)px] = pixel == 'X' ? 0x000000 : 0xFFFFFF;
       }
     }
   }

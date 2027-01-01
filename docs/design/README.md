@@ -1,6 +1,6 @@
 # GemOS 2.0: wzorzec wyglądu
 
-Komplet ekranów przyjęty przez autora 1 stycznia 2027. Kod w jądrze i programach ma wyglądać tak jak te makiety. Gdy coś się nie zgadza, rację ma makieta, chyba że nie mieści się w czasie na Toshibie ([próba szybkości](../../userland/probe/main.c)).
+Komplet ekranów przyjęty przez autora 1 stycznia 2027. Kod w jądrze i programach ma wyglądać tak jak te makiety. Gdy coś się nie zgadza, rację ma makieta.
 
 Otwórz `page/index.html` przez dowolny serwer plików, na przykład:
 
@@ -25,6 +25,6 @@ Wszystkie liczby są w `page/look.js` (`STONES`, `SIZE`, `ROUND`, `palette()`).
 - `page/engine.js`: rysowanie własnym kodem na buforze pikseli, tylko tym, co GemOS policzy sam.
 - `page/look.js`: kolory, wymiary i kontrolki. `page/icons.js`: znaki. `page/words.js` i `page/content.js`: napisy po polsku i angielsku.
 - `page/apps.js`, `page/sheets.js`: programy, pytania, instalator, start i wyłączanie, arkusze kontrolek i znaków.
-- `page/font.js`: litery wypieczone przez `bake.py` (fonty na licencji SIL OFL 1.1). Stąd biorą je też programy GemOS (`tools/bakefont`).
+- `page/font.js`: litery wypieczone przez `bake.py` (fonty na licencji SIL OFL 1.1). Litery systemu wypieka `bake_ui.py` do `assets/ui.gfb`, a znaki `signs.js`.
 - `page/strona.html`: makieta nowej strony.
 - `check.js` liczy kontrasty, 16 bitów i mieszczenie się napisów, `use.js` klika po makietach, `shot.js` robi zrzuty bez przeglądarki.

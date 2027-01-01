@@ -136,7 +136,7 @@ KERNEL_C_SOURCES := kernel/kernel.c kernel/boot_log.c kernel/console.c kernel/gd
                     kernel/gui/wm/wm.c kernel/gui/topbar/topbar.c kernel/ui/round.c \
                     kernel/ui/ui_scale.c kernel/ui/menu.c kernel/ui/dock/dock.c \
                     kernel/ui/cursor.c kernel/ui/focus.c kernel/ui/textcon.c \
-                    kernel/app/app_manager.c kernel/fs/disk_work.c kernel/fs/copy_job.c apps/testapp/testapp.c \
+                    kernel/app/app_manager.c kernel/fs/disk_work.c kernel/fs/copy_job.c \
                     apps/system/zones.c apps/system/task_manager.c apps/system/settings.c \
                     apps/terminal/terminal.c apps/terminal/uterm_launcher.c \
                     apps/textedit/utextedit_launcher.c \
@@ -225,6 +225,8 @@ endif
 # kernel/process.c and kernel/selftest.c refer to those names.
 FONT_BLOB := $(OBJ_DIR)/blobs/ui.gfb.o
 WORDS_TABLE := $(BUILD_DIR)/words/words_table.h
+# Every T("...") and t!("...") in these needs its Polish in assets/words.tsv
+WORDS_SOURCES := $(shell find kernel apps userland -name '*.c' -o -name '*.h' -o -name '*.rs')
 USER_BLOBS := $(OBJ_DIR)/blobs/usrsmoke.elf.o \
               $(OBJ_DIR)/blobs/uterm_image.bin.o \
               $(OBJ_DIR)/blobs/about_image.bin.o \
@@ -254,7 +256,7 @@ $(call obj,kernel/entry.S): VERSION
 # Targets
 # =============================================================================
 
-.PHONY: all probe install-cd clean run run-setup run-cd debug info selftest rust run-rust test-rust check-cpu
+.PHONY: all install-cd clean run run-setup run-cd debug info selftest rust run-rust test-rust check-cpu
 
 # Keep intermediate files (e.g. build/uterm_image.bin) instead of deleting them
 .SECONDARY:
@@ -372,28 +374,6 @@ $(RICHTEXT_PACKAGE): $(BUILD_DIR)/RICHTEXT.ELF $(RICHTEXT_FONTS) tools/mkgpk VER
 	tools/mkgpk app $@ --name rich-text --title 'Rich Text' --version $(GEMOS_VERSION) \
 	  --program RICHTEXT.ELF $(BUILD_DIR)/RICHTEXT.ELF $(RICHTEXT_FONTS)
 
-# The speed probe for the GemOS 2.0 look: a package of its own, not part of
-# a release. Drawing in the kernel is built with -O2, so this is too.
-PROBE_PACKAGE := $(BUILD_DIR)/PROBE.GPK
-PROBE_OBJ := $(call obj,$(USERLAND_DIR)/probe/main.c)
-PROBE_FONT := $(BUILD_DIR)/probe/probe_font.h
-
-probe: $(PROBE_PACKAGE)
-
-$(PROBE_FONT): tools/bakefont docs/design/page/font.js
-	@mkdir -p $(@D)
-	tools/bakefont $@ font_text=hanken/13r font_strong=hanken/13s font_title=hanken/15t
-
-$(PROBE_OBJ): $(PROBE_FONT)
-$(PROBE_OBJ): USERLAND_CFLAGS += -O2 -I$(BUILD_DIR)/probe
-
-$(BUILD_DIR)/PROBE.ELF: $(USER_CRT0_OBJ) $(PROBE_OBJ) $(CANVAS_OBJS) $(USER_MALLOC_OBJ) $(call obj,lib/string.c) $(USER_LDSCRIPT)
-	$(link-user)
-
-$(PROBE_PACKAGE): $(BUILD_DIR)/PROBE.ELF tools/mkgpk
-	tools/mkgpk app $@ --name probe --title 'Speed Probe' --version 2.0.0-probe.1 \
-	  --program PROBE.ELF $(BUILD_DIR)/PROBE.ELF
-
 $(BUILD_DIR)/explorer.elf: $(RUST_RUNTIME) $(RUST_EXPLORER_LIB) $(USER_LDSCRIPT)
 	$(link-rust)
 
@@ -436,15 +416,13 @@ $(BUILD_DIR)/filetest.elf: $(USER_CRT0_OBJ) $(FILETEST_OBJS) $(USER_LDSCRIPT)
 $(BUILD_DIR)/longio.elf: $(USER_CRT0_OBJ) $(LONGIO_OBJS) $(USER_LDSCRIPT)
 	$(link-user)
 
-$(BUILD_DIR)/taskload.elf: $(USER_CRT0_OBJ) $(call obj,$(USERLAND_DIR)/selftest/task_load.c) $(USER_LDSCRIPT)
-	$(link-user)
-
 $(BUILD_DIR)/memtest.elf: $(USER_CRT0_OBJ) $(MEMTEST_OBJS) $(USER_LDSCRIPT)
 	$(link-user)
 
 # What the interface says, in Polish
-$(WORDS_TABLE): assets/words.tsv tools/mkwords
+$(WORDS_TABLE): assets/words.tsv tools/mkwords $(WORDS_SOURCES)
 	@mkdir -p $(@D)
+	tools/mkwords $< --check $(WORDS_SOURCES)
 	tools/mkwords $< $@
 
 $(call obj,kernel/ui/words.c): $(WORDS_TABLE)

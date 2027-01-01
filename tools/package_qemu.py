@@ -115,7 +115,7 @@ def package(image, floppy, install, cd, gpk, richtext, output, version):
                 "1. Back up your GemOS disk.\n"
                 "2. Extract both .gpk files to the root of a FAT32 USB stick.\n"
                 "3. Boot GemOS from its hard disk before plugging in the stick.\n"
-                "4. Open Version Manager, choose GemOS and Update. Wait for it to finish.\n"
+                "4. Open Start, Versions, choose GemOS and Update. Wait for it to finish.\n"
                 "   Rich Text, the formatted-text editor, is an app of its own: choose it\n"
                 "   and Install or Update.\n"
                 "5. Remove the stick and restart GemOS.\n"

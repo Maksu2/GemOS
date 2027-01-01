@@ -92,7 +92,7 @@ try {
     Expand-Image $floppyPayload (Join-Path $scratch 'update.img') '@FLOPPY_SHA@'
 
     [Console]::WriteLine("GemOS stores files in $disk")
-    [Console]::WriteLine('Drive A holds the GemOS @VERSION@ update floppy (Apps -> Version Manager).')
+    [Console]::WriteLine('Drive A holds the GemOS @VERSION@ update floppy (Start -> Versions).')
     $qemuArgs = @(
         '-accel', 'tcg', '-m', '128M', '-boot', 'c',
         '-drive', 'file=gemos.img,if=ide,index=0,format=raw',

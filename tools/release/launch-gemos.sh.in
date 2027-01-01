@@ -104,7 +104,7 @@ fi
 extract_image floppy_payload "$scratch/update.img" '@FLOPPY_SHA@'
 
 printf 'GemOS stores files in %s/gemos.img\n' "$PWD"
-printf 'Drive A holds the GemOS @VERSION@ update floppy (Apps -> Version Manager).\n'
+printf 'Drive A holds the GemOS @VERSION@ update floppy (Start -> Versions).\n'
 "$qemu" -accel tcg -m 128M -boot c \
     -drive 'file=gemos.img,if=ide,index=0,format=raw' \
     -drive "file=${scratch##*/}/update.img,if=floppy,index=0,format=raw,readonly=on" || fail "QEMU exited with an error. See the message above."

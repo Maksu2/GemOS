@@ -1,6 +1,6 @@
 # GemOS — roadmapa
 
-Stan na 1 stycznia 2027: wydane jest 1.1.0, 1.1.1 (same poprawki) jest gotowe do wydania, a następny duży krok to [2.0](#20--wygląd-od-zera). Zastępuje kolejność prac z [audytu](AUDIT-2026-09.md) (§8.2): jego etapy 0–5 są zrobione. Każdy etap dostaje przed startem osobny, szczegółowy plan i rusza dopiero po akceptacji autora.
+Stan na 1 stycznia 2027: wydane jest 1.1.0, 1.1.1 (same poprawki) jest na `main`, a [2.0](#20--wygląd-od-zera) czeka na próbę na Toshibie. Zastępuje kolejność prac z [audytu](AUDIT-2026-09.md) (§8.2): jego etapy 0–5 są zrobione. Każdy etap dostaje przed startem osobny, szczegółowy plan i rusza dopiero po akceptacji autora.
 
 ## Dokąd idziemy
 
@@ -56,11 +56,11 @@ Na Toshibie w grudniu działała wersja 1.0 albo nowsza. Punkty „Na Toshibie�
 
 **Cel:** cały system w nowym, spokojnym wyglądzie, po polsku i angielsku. Wzorzec to [makiety przyjęte przez autora](design/README.md).
 
-1. **Próba szybkości na Toshibie** (`make probe`, paczka `PROBE.GPK`). Jeśli miękkie cienie są za wolne, upraszczamy je, zanim powstanie reszta.
-2. **Klocki:** program wysyła listę kontrolek, jądro je układa, rysuje i obsługuje. Litery wypieczone na hoście, kolory przełączane na żywo, napisy PL/EN w jednej tabeli.
-3. **Pulpit:** ramki okien, dok, Start, uruchamianie i wyłączanie.
-4. **Programy po kolei:** Files z oknami Otwórz i Zapisz, edytor, Terminal, log, Paint, Zdjęcia, Rich Text, Ustawienia, Menedżer zadań, Wersje, instalator.
-5. **Porządki i wydanie.** Stare rysowanie znika, a wersja wychodzi dopiero w całości.
+**Stan (1 stycznia 2027):** kod jest gotowy na gałęzi, po testach w QEMU, przed próbą na Toshibie. Zrobione: pulpit, wszystkie programy, Ustawienia, instalator, polski i angielski, jeden schowek i arkusze Otwórz/Zapisz. Jak to działa, opisuje [INTERFACE.md](INTERFACE.md).
+
+**Inaczej niż w planie:** kontrolki rysuje i podświetla jądro, ale programy same układają swoje okna; osobnego silnika układu nie ma.
+
+**Na Toshibie sprawdzić:** aktualizację z 1.1.x przez pendrive, szybkość przeciągania okien i otwierania Start, kolory na 32 bitach, zapis wyboru z Ustawień, wyłączanie.
 
 Potem nowa strona: jedna, z GemOS-em działającym w przeglądarce.
 
@@ -209,7 +209,7 @@ Fonty leżą jako pliki na GemFS, a nie w jądrze, więc dawny limit dyskietki g
 
 ### 1.1 — redesign interfejsu
 
-**Status:** wydane 11 grudnia jako 1.1.0. Stan i sposób weryfikacji są w [REDESIGN.md](REDESIGN.md).
+**Status:** wydane 11 grudnia jako 1.1.0. Wygląd 1.1 zastąpiło 2.0.
 
 **Cel:** ujednolicić interfejs GemOS wokół dolnego paska zadań i czytelnych, płaskich okien na DSTN 800×600, z tym samym układem w pozostałych trybach.
 

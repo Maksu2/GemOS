@@ -39,10 +39,6 @@ jobs:
       - name: Pentium-class code
         run: make check-cpu
 
-      # kernel/font compiled for the host, against the outlines of the font
-      - name: Glyphs
-        run: python3 tools/test_glyphs.py
-
       - name: Smoke test
         shell: bash
         run: tools/smoke.sh --no-build 2>&1 | tee build/ci/smoke.log
@@ -494,24 +490,16 @@ jobs:
               update-1.1.0 tools/smoke.py --upgrade-from build/ci/1.1.0/build/gemos.img
               richtext tools/test_richtext.py --upgrade-from build/ci/1.0.0-rc1/build/gemos.img
               richtext-kept tools/test_hardware_upgrade.py --upgrade-from build/ci/1.1.0/build/gemos.img
-          - name: Laptop
+          - name: Settings, tasks and the wallpaper
             tests: |
-              laptop tools/test_laptop.py
-              laptop-apm tools/test_laptop.py --no-acpi
-              laptop-rtc-reset tools/test_laptop.py --rtc-reset --bpp 16
-              storage tools/test_laptop_storage.py persist
-              storage-wide tools/test_laptop_storage.py --wide persist
-              storage-missing tools/test_laptop_storage.py missing
-              storage-full tools/test_laptop_storage.py full
-              storage-readonly tools/test_laptop_storage.py readonly
-          - name: Desktop and apps
-            tests: |
-              desktop-files tools/test_redesign.py --files
-              desktop-crowded tools/test_redesign.py --crowded --bpp 16
-              apps tools/test_redesign_apps.py
-              apps-16 tools/test_redesign_apps.py --bpp 16
-              polish tools/test_polish.py
-              task-manager tools/test_task_manager.py
+              programs tools/test_programs.py
+              programs-16 tools/test_programs.py --bpp 16
+              programs-wide tools/test_programs.py --wide
+              storage tools/test_storage.py persist
+              storage-wide tools/test_storage.py --wide persist
+              storage-missing tools/test_storage.py missing
+              storage-full tools/test_storage.py full
+              storage-readonly tools/test_storage.py readonly
           - name: USB hosts and slow disks
             tests: |
               usb-uhci-hubs tools/test_usb_files.py --usb-controller uhci --usb-hubs 2
@@ -532,7 +520,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p build/ci
-          make -j"$(nproc)" all build/taskload.elf 2>&1 | tee build/ci/build.log
+          make -j"$(nproc)" all 2>&1 | tee build/ci/build.log
 
       - name: Build the older systems
         if: matrix.old
@@ -606,7 +594,7 @@ jobs:
               'Explorer (both modes)' "$EXPLORER_RESULT" \
               'Boot matrix' "$MATRIX_RESULT" \
               'Kernel self-test' "$SELFTEST_RESULT" \
-              'Loader, updates, laptop, apps, USB' "$FEATURES_RESULT" \
+              'Loader, updates, settings, USB' "$FEATURES_RESULT" \
               'Launchers and install CD' "$PACKAGE_RESULT" \
               'Rust userland on x86 CPUs' "$RUST_RESULT"
           } >> "$GITHUB_STEP_SUMMARY"

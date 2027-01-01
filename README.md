@@ -6,11 +6,11 @@
     <a href="https://github.com/Maksu2/GemOS/actions/workflows/ci.yml"><img alt="CI runs" src="https://img.shields.io/badge/CI-QEMU-202123?style=for-the-badge&logo=githubactions"></a>
     <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/License-MIT-595751?style=for-the-badge"></a>
   </p>
-  <img src="docs/assets/screenshots/release-desktop.png" alt="The GemOS desktop with Files, the Text Editor, the Terminal and Task Manager open, and the taskbar at the bottom" width="900">
+  <img src="docs/assets/screenshots/release-desktop.png" alt="The GemOS 2.0 desktop: Files and the Editor open on emerald, with the dock at the bottom" width="900">
   <p><a href="#download-and-run">Download and run</a> · <a href="#current-userland">Apps</a> · <a href="#build-run-and-debug">Build from source</a> · <a href="https://github.com/Maksu2/GemOS/wiki">Wiki</a></p>
 </div>
 
-GemOS has its own bootloader, kernel, file system (GemFS), image decoders and desktop. Files, the Text Editor, the Terminal, Paint, Photos, Rich Text and Version Manager run in isolated user processes. The taskbar at the bottom holds Start, the open windows and the clock. It runs in QEMU and on real PCs of the late 1990s.
+GemOS has its own bootloader, kernel, file system (GemFS), image decoders and desktop. Files, the Editor, the Terminal, Paint, Photos, Rich Text and Versions run in isolated user processes. The dock at the bottom holds Start and the programs. The system speaks Polish and English, comes in six colours, light and dark. It runs in QEMU and on real PCs of the late 1990s.
 
 ## Download and run
 
@@ -24,7 +24,7 @@ Pick your platform and extract its ZIP. Each package contains one launcher with 
 
 The Mac launcher installs QEMU through Homebrew when needed. The Windows launcher uses an existing QEMU or installs the tested QEMU 11.1.0 Windows build (2026-08-11) through WinGet. The 2026-12-05 Windows build hung on our runner before the guest started. If yours hangs, use the [tested Windows installer](https://qemu.weilnetz.de/w64/2026/qemu-w64-setup-20260811.exe) or set `QEMU` to the path of a working `qemu-system-i386.exe` before launching. Linux uses the distribution's QEMU with desktop display support. On Debian or Ubuntu install `qemu-system-x86` and `qemu-system-gui`.
 
-Click the gem in the corner, or press Ctrl+Esc, for **Start**, and type to search it. **Files** starts in `~`, your documents folder. Right-click empty space for **New Folder**, **New Text File** or **Paste**, or a file or folder for **Open**, **Rename**, **Copy** or **Delete** (the Delete key, Ctrl+C and Ctrl+V work too). Double-click a text file, a picture or an `.rtf` document to open it in its app. Drag any window edge or corner to resize it; the maximize button fills the desktop and a second click gives the old size back. Use **Start → Shut down** at the end of a session.
+GemOS starts in Polish; English is in **Ustawienia → Język** (Settings → Language). Click the gem in the dock, or press Ctrl+Esc, for **Start**, and type to search it. **Files** starts in `~`, your documents folder. Right-click empty space for **New folder**, **New text** or **Paste**, or a file or folder for **Open**, **Rename**, **Copy** or **Delete** (the Delete key, Ctrl+C and Ctrl+V work too). Double-click a text file, a picture or an `.rtf` document to open it in its app. Drag any window edge or corner to resize it; the maximize button fills the desktop and a second click gives the old size back. Use **Start → Shut down** at the end of a session.
 
 The first start makes the system disk, `gemos.img`, which holds GemOS and your files; later starts, also of newer launchers, keep it. Every start puts the update floppy of that launcher's version in drive A: open **Start → Versions** to see the installed version and install a newer GemOS or apps, then restart. Rich Text is such an app, with its own package. How packages work: [docs/PACKAGES.md](docs/PACKAGES.md).
 
@@ -42,11 +42,11 @@ GemOS targets Pentium-class PCs from the late 1990s (code for i586: Pentium, Pen
 
 ### Install from a CD or a floppy
 
-`GemOS-*.iso` is the install CD: a legacy BIOS starts it (El Torito, no emulation), and GemOS opens **GemOS Setup**: choose an empty disk, confirm, and Setup copies the boot loader and the kernel from the CD to it and makes the rest of the disk GemFS; then the CD drive opens, and the next start comes from the disk. A newer release's CD updates GemOS through Version Manager. In QEMU: `qemu-system-i386 -m 128M -boot order=cd -drive file=disk.img,if=ide,format=raw -drive file=GemOS-v1.1.1.iso,if=ide,index=2,media=cdrom,format=raw` with an empty `disk.img` of 16 MB or more. `GemOS-*-install.img` is the same installer on a floppy (`-boot order=ca`, `if=floppy`), `GemOS-*-update.img` the update floppy, a 1.44 MB FAT12 image with the system package. `GemOS-*.gpk` is the system package on its own: copy it to a FAT USB stick to update an installed GemOS with Version Manager (`GemOS-*-usb-update.zip` holds it together with Rich Text, which is also `GemOS-*-rich-text.gpk`). `SHA256SUMS.txt` covers all downloads. [docs/INSTALL.md](docs/INSTALL.md)
+`GemOS-*.iso` is the install CD: a legacy BIOS starts it (El Torito, no emulation), and GemOS opens **GemOS Setup**: choose an empty disk, confirm, and Setup copies the boot loader and the kernel from the CD to it and makes the rest of the disk GemFS; then the CD drive opens, and the next start comes from the disk. A newer release's CD updates GemOS through Version Manager. In QEMU: `qemu-system-i386 -m 128M -boot order=cd -drive file=disk.img,if=ide,format=raw -drive file=GemOS-v2.0.0.iso,if=ide,index=2,media=cdrom,format=raw` with an empty `disk.img` of 16 MB or more. `GemOS-*-install.img` is the same installer on a floppy (`-boot order=ca`, `if=floppy`), `GemOS-*-update.img` the update floppy, a 1.44 MB FAT12 image with the system package. `GemOS-*.gpk` is the system package on its own: copy it to a FAT USB stick to update an installed GemOS with Version Manager (`GemOS-*-usb-update.zip` holds it together with Rich Text, which is also `GemOS-*-rich-text.gpk`). `SHA256SUMS.txt` covers all downloads. [docs/INSTALL.md](docs/INSTALL.md)
 
 ### QEMU resource use
 
-With GemOS 1.1.1 the desktop opened a text file from Files and shut down in 11 MiB of guest RAM at 800×600, 13 MiB at 1280×800 and 17 MiB at 1920×1080. The full Explorer suite also passes with 32 MiB of guest RAM, 4 MiB of video RAM and a Pentium II profile in QEMU. The screen backbuffer takes about 3.9 MiB of guest RAM at 1280×800 and 7.9 MiB at 1920×1080. The system disk is 16 MiB: a 4 MiB boot area and 12 MiB of GemFS.
+GemOS 2.0 starts to its desktop and opens Files and the Editor in 11 MiB of guest RAM at 800×600. The full Explorer suite also passes with 32 MiB of guest RAM, 4 MiB of video RAM and a Pentium II profile in QEMU. The screen backbuffer takes about 3.9 MiB of guest RAM at 1280×800 and 7.9 MiB at 1920×1080. The system disk is 16 MiB: a 4 MiB boot area and 12 MiB of GemFS.
 
 ## What works now
 
@@ -82,13 +82,14 @@ With GemOS 1.1.1 the desktop opened a text file from Files and shut down in 11 M
 - VBE LFB graphics: the best mode from 1920x1080 down to 800x600, in 32, 24 or 16 bits; the UI is drawn 2x on Full HD
 - page flipping on the Bochs/QEMU adapter (BGA), memcpy to the framebuffer elsewhere; a mouse move that changes nothing else draws only the cursor, and a change in one window only that window's rectangle
 - PS/2 keyboard (US, with Polish letters on AltGr) and mouse
-- TrueType font rendering with antialiasing, UTF-8 text
-- a taskbar with Start (search, pinned and installed apps, recent files), the open windows, the clock and a USB indicator; a wallpaper from any picture
-- window manager: new windows open above the taskbar and cascade, dragging keeps the title bar reachable, text is clipped to its window
-- windows resize from any edge or corner, with a double-arrow pointer that shows the direction, down to a smallest size; the maximize button fills the desktop above the taskbar. Files, the Terminal and the Text Editor lay themselves out again for the new size
+- antialiased letters baked on the host for each size (Hanken Grotesk, JetBrains Mono), UTF-8 text
+- a dock with Start (search over apps, packages, recent files and shutting down), pinned and running programs, and a clock; six colours, light or dark, Polish or English, changed live and kept on the disk; a wallpaper from any picture
+- the system's own sheets for questions, Open and Save as, and one clipboard for all programs
+- window manager: new windows open above the dock and cascade, dragging keeps the title bar reachable, text is clipped to its window
+- windows resize from any edge or corner, with a double-arrow pointer that shows the direction, down to a smallest size; the maximize button fills the desktop above the dock. Files, the Terminal and the Editor lay themselves out again for the new size
 - canvas windows, whose programs draw their own pixels: Paint, Photos and Rich Text
 - Shut down waits for the file system to finish writing and turns the machine off with ACPI (S5 from the BIOS's tables) or APM, or halts and says it is safe to turn it off
-- Files starts in `~` (`/Home`). Its system context menu offers **Open**, **Rename**, **Copy** and **Delete** where they apply, or **New Folder**, **New Text File** and **Paste** on empty space. Enter opens the selected item, F2 renames it, Delete asks before deleting, and Ctrl+C and Ctrl+V copy and paste files and whole folders, also from a USB stick, in the background. Scroll with the scrollbar, arrow keys, Page Up, Page Down, Home or End
+- Files starts in `~` (`/Home`). Its system context menu offers **Open**, **Rename**, **Copy** and **Delete** where they apply, or **New folder**, **New text** and **Paste** on empty space. Enter opens the selected item, F2 renames it, Delete asks before deleting, and Ctrl+C and Ctrl+V copy and paste files and whole folders, also from a USB stick, in the background. Scroll with the scrollbar, arrow keys, Page Up, Page Down, Home or End
 - ATA PIO with IDENTIFY, timeouts and error checks; without a data disk the system runs without a file system
 - ATAPI CD drives (PIO, read only, eject) and ISO 9660: GemOS installs from its CD, and Version Manager reads packages from any CD
 - PCI and USB sticks on an OHCI or UHCI controller, also behind hubs (read only, Bulk-Only mass storage), with FAT12/16/32: files, updates and apps from a stick made on a Mac, Windows or Linux
@@ -134,16 +135,16 @@ userland apps: Files, Text Editor, Terminal, Paint, Photos, Rich Text, Versions
 | App | State | What it proves |
 | --- | --- | --- |
 | `EXPLORER.ELF` | Usable | Files, the Rust file manager: places, sizes, GemFS and USB sticks, system context menus, copies in the background |
-| `PAINT.ELF` | Usable | Paint: brush, eraser, line, rectangle, ellipse, bucket, own colors and undo; opens BMP, PNG and JPEG, saves BMP and PNG ([docs](docs/CANVAS.md)) |
+| `PAINT.ELF` | Usable | Paint: brush, eraser, line, rectangle, ellipse, bucket, twelve colours, undo and redo; opens BMP, PNG and JPEG, saves BMP and PNG ([docs](docs/CANVAS.md)) |
 | `PHOTOS.ELF` | Usable | Photos: PNG and JPEG with GemOS's own decoders, zoom, rotation, the pictures of a folder one after another, wallpaper ([docs](docs/PHOTOS.md)) |
-| `RICHTEXT.ELF` | Usable | Rich Text, in Rust, from its own package: eight fonts, 5–100 pt, bold, italic, underline and strikethrough, saved as RTF ([docs](docs/RICH-TEXT.md)) |
+| `RICHTEXT.ELF` | Usable | Rich Text, in Rust, from its own package: eight fonts, 10–48 pt in the menu and 5–100 with Ctrl + and -, bold, italic, underline and strikethrough, saved as RTF ([docs](docs/RICH-TEXT.md)) |
 | `SETUP.ELF` | Usable | GemOS Setup, in Rust: opens when GemOS starts from the install CD or floppy, installs it on a disk and restarts |
 | `VERSIONS.ELF` | Usable | Version Manager, in Rust: GemOS and the installed apps with their versions, and the packages on a USB stick, a CD or the FAT12 floppy in drive A to install or update |
 | `UTERM.ELF` | Usable | Real Ring 3 terminal with input, output and hosted-window lifecycle; in a window of any size the prompt stays on the last row and long lines wrap |
-| `ABOUT.ELF` | Stable | Small polished userland app with timed updates and clean close flow |
-| `UTEXTEDIT.ELF` | Usable | Text Editor: wraps text at the width of its window, opens and saves text files up to 128 KB on GemFS, selects with Shift and the mouse, cuts, copies and pastes, undoes and redoes, finds text (Ctrl+F, Ctrl+G), starts its file prompts at `~/`, and asks before unsaved changes are lost |
+| `ABOUT.ELF` | Test program | A text window with timed updates; the tests start it from the disk |
+| `UTEXTEDIT.ELF` | Usable | Editor: plain text in comfortable letters, the first line as a title, wrapped to its window; files up to 128 KB, selection with Shift and the mouse, the shared clipboard, undo and redo, find (Ctrl+F, Ctrl+G), and a question before unsaved changes are lost |
 
-Task Manager ([docs](docs/TASK-MANAGER.md)), Hardware Info, Date & Time, Wallpaper and the Log Viewer are small windows of the kernel.
+Settings (look, date and time, language, this computer), Tasks and the Log are small windows of the kernel. How the interface is drawn: [docs/INTERFACE.md](docs/INTERFACE.md).
 
 ### Rust applications
 
@@ -213,7 +214,6 @@ tools/smoke.sh --selftest # kernel self-test image: heap, ELF loader, GemFS, FPU
                           # exception; boots twice on the same disks
 tools/test_loader.py --old-image OLD/build/gemos.img  # the loader: no keyboard controller,
                           # A20 off, its update, Shift, cut short and with a failing disk
-tools/test_glyphs.py      # the kernel's letters against the outlines of the font
 make run          # QEMU window with build/disk.img, which keeps its files between runs
 make run FLOPPY=build/update.img    # ... with a floppy in drive A
 make run-cd       # install GemOS from build/gemos.iso onto an empty disk, then start it
@@ -264,7 +264,7 @@ apps/       kernel-space apps and desktop launchers
 userland/   user-space binaries, runtime and shared helpers
 include/    freestanding C headers and the userland ABI (include/gemos)
 lib/        freestanding support code
-assets/     system font (Inter) and its license
+assets/     baked letters, the Polish and English texts, Rich Text's fonts, licences
 tools/      QEMU tests, release packaging, and mkgemfs (GemFS disks on the host)
 docs/       GitHub Pages site, the code audit and the GemFS format
 ```
@@ -297,4 +297,4 @@ docs/       GitHub Pages site, the code audit and the GemFS format
 
 GemOS is released under the MIT License, see [LICENSE](LICENSE).
 
-The bundled system font `assets/font.ttf` is [Inter](https://github.com/rsms/inter) 4.001, © The Inter Project Authors, licensed under the SIL Open Font License 1.1, see [assets/OFL.txt](assets/OFL.txt).
+The letters in `assets/ui.gfb` are baked from [Hanken Grotesk](https://github.com/marcologous/hanken-grotesk) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), © their authors, under the SIL Open Font License 1.1, see [assets/OFL.txt](assets/OFL.txt).

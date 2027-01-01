@@ -1569,6 +1569,13 @@ class Smoke:
         time.sleep(0.3)  # the first frame of the program itself
         return opened[0].group(1), window
 
+    def console_window(self, pid):
+        """The window of a program, from its "Opened" line."""
+        for match in re.finditer(self.OPENED, self.log_text()):
+            if match[1] == str(pid):
+                return Window.parse(match)
+        raise SmokeError("no window geometry in the log for PID=%s" % pid)
+
     def open_program(self, name):
         return self.opened_by(lambda: self.launch_menu(PROGRAMS[name]), name)
 
@@ -2698,8 +2705,8 @@ class Smoke:
             def problem(image):
                 width, height = (v // UI_SCALE for v in SCREEN_SIZE)
                 corner = image.logical_rgb((10, 10))
-                middle = image.logical_area((width // 2 - 150, height // 2 - 12,
-                                             width // 2 + 150, height // 2 + 12))
+                middle = image.logical_area((width // 2 - 150, height // 2 - 60,
+                                             width // 2 + 150, height // 2 + 60))
                 white = sum(1 for i in range(0, len(middle), 3)
                             if min(middle[i:i + 3]) > 200)
                 if DESIGN == 2 and not corner[1] > corner[0] + 20:

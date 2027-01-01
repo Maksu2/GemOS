@@ -599,8 +599,6 @@ void kernel_main(const boot_info_t *loader_info) {
   app_manager_init();
   console_init();
 
-  extern void testapp_register(void);
-  testapp_register();
 
 
   extern void terminal_register(void);

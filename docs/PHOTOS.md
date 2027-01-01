@@ -1,18 +1,16 @@
-# Zdjęcia w GemOS 0.6
+# Zdjęcia
 
 Skopiuj plik lub cały folder z pendrive'a przez [Files](USB-FILES.md).
-Dwuklik na PNG lub JPEG w GemFS otwiera **Photos**. **Previous** i **Next**
-przechodzą po zdjęciach w kolejności katalogu. **Fit** dopasowuje widok,
-**Zoom −/+** zmienia powiększenie, **Rotate** obraca o 90°, a strzałki
-przesuwają powiększony obraz. W menu Apps → **Photos** można też wpisać
-ścieżkę GemFS. Skróty to PgUp/PgDn, 0, +/− i R.
+Dwuklik na PNG lub JPEG otwiera **Zdjęcia**. Pigułka na dole ma poprzednie
+i następne zdjęcie z folderu, pomniejszenie, powiększenie, dopasowanie
+i obrót; powiększony obraz przesuwa się myszą albo strzałkami. Skróty to
+PgUp/PgDn, 0, +/− i R. Obraz mniejszy od okna stoi w naturalnej wielkości.
+„Edytuj” otwiera go w Paincie, a menu ustawia go jako tapetę.
 
-W **Paint** użyj **Open**, aby otworzyć PNG lub JPEG. **Save As** zapisuje
-PNG, jeśli nazwa kończy się na `.png`, albo BMP z `.bmp`. Pierwszy zapis
-importowanego obrazu prosi o ścieżkę, a przed zastąpieniem oryginału o
-potwierdzenie. Zapis JPEG wybiera format PNG. Przezroczystość jest
-komponowana na bieli. Pliki PNG zapisujemy jako RGB8 z blokami Deflate
-typu stored, co ogranicza pracę procesora kosztem rozmiaru pliku.
+**Paint** otwiera PNG i JPEG, a zapisuje PNG albo BMP, zależnie od wyboru
+w oknie zapisu lub wpisanej końcówki. Przezroczystość jest komponowana na
+bieli. Pliki PNG zapisujemy jako RGB8 z blokami Deflate typu stored, co
+ogranicza pracę procesora kosztem rozmiaru pliku.
 
 ## Dekodery
 
