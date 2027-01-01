@@ -72,7 +72,7 @@ class StabilityTest(PhotoTest):
             self.key("ctrl-c")
             since = self.begin_copy()
             window = self.resize_while_copying(window, since)
-            self.launch_menu("terminal", smoke.MENU_APPS, smoke.menu_item(130, 1))
+            self.launch_menu("terminal")
             self.wait_line("[APP] Opening: User Terminal", since)
             self.require("[EXPLORER] Pasted" not in self.log_text()[since:],
                          "the menu accepted a disk-backed launch while GemFS was busy")
@@ -82,7 +82,7 @@ class StabilityTest(PhotoTest):
             self.wait_line("[PROC] Spawned", self.log_text().find("[APP] Opening: User Terminal", since))
 
             # Bring Files to the front, then copy from FAT32 through OHCI.
-            self.pointer.move_to((window.x + 98, window.y + 55))
+            self.pointer.move_to((window.x + 300, window.y + window.h - 60))
             self.pointer.click()
             usb_start = len(self.log_text())
             self.key("ctrl-u")
@@ -126,7 +126,7 @@ class RenderTest(PhotoTest):
             window = self.open_explorer()
             self.pointer.move_to(window.maximize_button())
             self.require(self.logged_frame("Maximized", self.pointer.click), "Files fills the work area")
-            self.pointer.move_to(smoke.START_BUTTON if smoke.REDESIGN_UI else smoke.MENU_GEMOS)
+            self.pointer.move_to(self.dock_point(0))
             cancel_pattern = re.compile(r"cancelled frames=([1-9][0-9]*)")
             for _ in range(16):
                 self.monitor.cmd("mouse_button 1")
@@ -137,12 +137,9 @@ class RenderTest(PhotoTest):
             cancelled = cancel_pattern.search(self.log_text())
             print(f"UI replay observed {cancelled[1] if cancelled else 0} cancelled frames", flush=True)
             self.key("esc")
-            self.pointer.move_to((70, 85))
+            self.park()
             time.sleep(0.65)
-            partial = self.screendump("after-aborted-render")
-            full = self.full_frame_reference("after-aborted-render-full")
-            self.require(self.same_as_full_frame(partial, full) == 0,
-                         "the screen after rapid invalidations matches the full redraw pixel for pixel")
+            self.same_as_full("after-aborted-render", "after rapid invalidations")
             self.scan_log()
             self.shutdown()
         finally:

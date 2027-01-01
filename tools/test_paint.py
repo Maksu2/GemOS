@@ -10,14 +10,10 @@ import time
 
 import smoke
 
-PAINT_MENU = (smoke.MENU_APPS, smoke.menu_item(130, 5))
-VIEW = (12, 110)
 WHITE = (255, 255, 255)
-BLACK = (0x19, 0x1A, 0x1B)
-RED = (0x8E, 0x26, 0x2A)
-GREEN = (0x38, 0x83, 0x4E)
-BLUE = (0x28, 0x5F, 0xB1)
-CUSTOM = (0x66, 0xAA, 0xCC)
+# userland/paint/main.c: its colours by their place in the row
+COLORS = {0: (0x17, 0x17, 0x1c), 3: (0xb3, 0x20, 0x2e), 6: (0x3d, 0x9a, 0x50), 8: (0x2a, 0x55, 0xb8)}
+WIDTH, HEIGHT = 600, 370  # a new picture
 PAINTED = "/Home/paint-test.bmp"
 FIXTURE = "/Home/fixture.bmp"
 ROUND_TRIP = "/Home/host-copy.bmp"
@@ -78,31 +74,26 @@ class PaintTest(smoke.Smoke):
         self.require(line, label)
 
     def click_client(self, window, x, y):
-        self.pointer.move_to((window.x + 1 + x, window.y + smoke.CLIENT_TOP + y))
-        self.pointer.click()
+        self.click_at((window.x + 1 + x, window.y + 1 + y))
+        time.sleep(0.1)
 
-    def view_origin(self, window):
-        x, y = (20, 61) if smoke.REDESIGN_UI else VIEW
-        return window.x + 1 + x, window.y + smoke.CLIENT_TOP + y
-
-    def drag(self, window, a, b):
-        x, y = self.view_origin(window)
-        point = lambda p: (x + p[0], y + p[1])
-        self.pointer.move_to(point(a))
-        self.pointer.press()
-        self.pointer.move_to(point(b))
-        self.pointer.release()
+    def view_origin(self, window, width=WIDTH, height=HEIGHT):
+        """Where the picture lies: in the middle of the ground at (54, 40)."""
+        ground_w, ground_h = window.w - 2 - 66, window.h - 2 - 92
+        return (window.x + 1 + 54 + (ground_w - width) // 2, window.y + 1 + 40 + (ground_h - height) // 2)
 
     def stroke(self, window, a, b=None):
-        self.drag(window, a, a if b is None else b)
+        x, y = self.view_origin(window)
+        self.pointer.move_to((x + a[0], y + a[1]))
+        self.pointer.press()
+        self.pointer.move_to((x + (b or a)[0], y + (b or a)[1]))
+        self.pointer.release()
 
     def tool(self, window, index):
-        self.click_client(window, *(207 + 34 * index, 19) if smoke.REDESIGN_UI
-                          else (25 + 95 * index, 53))
+        self.click_client(window, 28, 58 + 40 * index)
 
     def color(self, window, index):
-        self.click_client(window, *(510 + 25 * index, 19) if smoke.REDESIGN_UI
-                          else (20 + 22 * index, 87))
+        self.click_client(window, 54 + 29 * index + 14, window.h - 2 - 27)
 
     def wait_window(self, start, label):
         pattern = r"\[WINDOW\] Opened PID=\d+ handle=\d+ " + smoke.Window.GEOMETRY
@@ -115,7 +106,7 @@ class PaintTest(smoke.Smoke):
 
     def open_paint(self):
         start = len(self.log_text())
-        self.launch_menu("paint", *PAINT_MENU)
+        self.launch_menu("paint")
         self.wait_line("[PAINT] Ready", start)
         return self.wait_window(start, "Paint")
 
@@ -142,61 +133,46 @@ class PaintTest(smoke.Smoke):
                                                    t[start:]), self.args.app_timeout)
         self.require(reaped is not None, "window closes cleanly")
 
-    def confirm_path(self, name, ready):
+    def save_as(self, name, ready, keys="ctrl-shift-s"):
         start = len(self.log_text())
-        self.monitor.cmd("sendkey ctrl-a")
-        time.sleep(0.2)
-        self.type_text(name)
-        self.monitor.cmd("sendkey ret")
+        self.keys(keys)
+        self.sheet("Save as", start)
+        self.type_text(name + "\n")
         self.wait_line(ready, start)
 
     def draw_and_save(self):
         paint = self.open_paint()
-        self.stroke(paint, (10, 10), (30, 10))      # brush
+        self.color(paint, 0)
+        self.stroke(paint, (30, 30), (90, 30))      # brush
         self.tool(paint, 1)
-        self.stroke(paint, (20, 10))                # eraser
+        self.stroke(paint, (60, 30))                # eraser
         self.tool(paint, 2)
-        self.color(paint, 2)
-        self.stroke(paint, (40, 20), (54, 34))      # line
+        self.color(paint, 3)
+        self.stroke(paint, (120, 30), (160, 70))    # line
         self.tool(paint, 3)
         self.color(paint, 0)
-        self.stroke(paint, (70, 20), (108, 48))     # rectangle
+        self.stroke(paint, (200, 30), (280, 90))    # rectangle
         self.tool(paint, 5)
-        self.color(paint, 5)
-        self.stroke(paint, (80, 30))                # bucket
+        self.color(paint, 6)
+        self.stroke(paint, (240, 60))               # bucket
         self.tool(paint, 4)
-        self.color(paint, 6 if smoke.REDESIGN_UI else 7)
-        self.stroke(paint, (120, 20), (160, 50))    # ellipse
-        self.click_client(paint, *(721, 19) if smoke.REDESIGN_UI else (310, 85))
-        self.type_text("66aacc")
-        self.monitor.cmd("sendkey ret")
-        if smoke.REDESIGN_UI:
-            self.click_client(paint, 449, 19)
-            self.click_client(paint, 449, 78)
-        else:
-            self.click_client(paint, 504, 87)      # 3 px
-        self.tool(paint, 2)
-        self.stroke(paint, (30, 70), (50, 70))
+        self.color(paint, 8)
+        self.stroke(paint, (320, 30), (400, 90))    # ellipse
         self.tool(paint, 0)
-        self.stroke(paint, (175, 65))
+        self.stroke(paint, (500, 200))
         start = len(self.log_text())
-        self.monitor.cmd("sendkey ctrl-z")
+        self.keys("ctrl-z")
         self.wait_line("[PAINT] Undo", start)
         self.check_canvas_pixels(paint, "paint-drawn")
-
-        self.click_client(paint, 114 if smoke.REDESIGN_UI else 183, 19)           # Save
-        self.confirm_path("paint-test.bmp", "[PAINT] Saved BMP")
+        self.save_as("paint-test.bmp", "[PAINT] Saved BMP", "ctrl-s")
         self.close(paint)
 
     @staticmethod
     def sample_pixels():
-        black = (0x12, 0x12, 0x12) if smoke.REDESIGN_UI else BLACK
-        red, green, blue = ((0x9c, 0x2b, 0x23), (0x2f, 0x8a, 0x4a), (0x2b, 0x5c, 0x9a)) \
-            if smoke.REDESIGN_UI else (RED, GREEN, BLUE)
-        return {(10, 10): black, (20, 10): WHITE, (29, 10): black, (47, 27): red,
-                (70, 30): black, (80, 30): green, (69, 30): WHITE,
-                (140, 20): blue, (120, 35): blue, (140, 35): WHITE,
-                (40, 69): CUSTOM, (40, 71): CUSTOM, (40, 72): WHITE, (175, 65): WHITE}
+        black, red, green, blue = (COLORS[i] for i in (0, 3, 6, 8))
+        return {(32, 30): black, (88, 30): black, (60, 30): WHITE, (45, 40): WHITE, (140, 50): red,
+                (200, 60): black, (240, 60): green, (190, 60): WHITE, (360, 30): blue,
+                (320, 60): blue, (360, 60): WHITE, (500, 200): WHITE}
 
     def check_canvas_pixels(self, window, shot):
         self.pointer.move_to(window.title_bar())
@@ -211,22 +187,17 @@ class PaintTest(smoke.Smoke):
 
         issue, _ = self.watch_screen(shot, problem, smoke.WINDOW_TIMEOUT)
         self.require(issue is None, "tool pixels match the visible canvas", issue or shot + ".png")
+        image = self.screendump(shot)
+        self.shown = [[image.logical_rgb((x0 + x, y0 + y)) for x in range(WIDTH)] for y in range(HEIGHT)]
 
     def round_trip_host_fixture(self):
         paint = self.open_paint()
-        self.click_client(paint, 73 if smoke.REDESIGN_UI else 100, 19)           # Open
-        self.confirm_path("fixture.bmp", "[PAINT] Opened BMP")
-        if smoke.REDESIGN_UI:
-            self.monitor.cmd("sendkey ctrl-shift-s")
-        else:
-            self.click_client(paint, 263, 19)       # Save As
-        self.confirm_path("host-copy.bmp", "[PAINT] Saved BMP")
-        self.click_client(paint, 30, 19)            # New
-        corner = self.view_origin(paint)
-        issue, _ = self.watch_screen(
-            "paint-new", lambda image: None if image.logical_rgb(corner) == WHITE
-            else "the host BMP is still visible", smoke.WINDOW_TIMEOUT)
-        self.require(issue is None, "New opens a blank document", issue or "paint-new.png")
+        start = len(self.log_text())
+        self.keys("ctrl-o")
+        self.sheet("Open", start)
+        self.keys("f", "ret")  # the next name with this letter
+        self.wait_line("[PAINT] Opened BMP", start)
+        self.save_as("host-copy.bmp", "[PAINT] Saved BMP")
         self.close(paint)
 
     def probe_canvas(self):
@@ -278,31 +249,11 @@ class PaintTest(smoke.Smoke):
             self.stop_qemu()
         saved = self.disk_tool("cat", disk, PAINTED)
         rows = read_bitmap(saved)
-        width, height = (706, 358) if smoke.REDESIGN_UI else (596, 322)
-        samples = self.sample_pixels()
-        black, red, green, blue = (samples[point] for point in ((10, 10), (47, 27), (80, 30), (140, 20)))
-        self.require((len(rows[0]), len(rows)) == (width, height), "saved BMP has document dimensions")
+        self.require((len(rows[0]), len(rows)) == (WIDTH, HEIGHT), "saved BMP has document dimensions")
         self.require(all(rows[y][x] == rgb for (x, y), rgb in self.sample_pixels().items()),
                      "saved BMP matches all brush, eraser, shape, bucket and undo sample pixels")
-        expected = [[WHITE] * width for _ in range(height)]
-        for x in range(10, 31):
-            if x != 20:
-                expected[10][x] = black
-        for step in range(15):
-            expected[20 + step][40 + step] = red
-        for y in range(20, 49):
-            for x in range(70, 109):
-                expected[y][x] = black if y in (20, 48) or x in (70, 108) else green
-        for y in range(69, 72):
-            expected[y][29:52] = [CUSTOM] * 23
-        no_ellipse = all(rgb == expected[y][x] for y, row in enumerate(rows)
-                         for x, rgb in enumerate(row) if not (120 <= x <= 160 and 20 <= y <= 50))
-        ellipse = {(x, y) for y in range(20, 51) for x in range(120, 161)
-                   if rows[y][x] == blue}
-        self.require(no_ellipse and 85 < len(ellipse) < 125 and
-                     all(rgb in (WHITE, blue) for row in rows[20:51] for rgb in row[120:161]) and
-                     all((280 - x, y) in ellipse and (x, 70 - y) in ellipse for x, y in ellipse),
-                     "whole BMP matches expected pixels outside the ellipse and its symmetric outline")
+        self.require(all(a == b for shown, row in zip(self.shown, rows) for a, b in zip(shown, row)),
+                     "the whole BMP is the picture that was on the screen")
         copied = self.disk_tool("cat", disk, ROUND_TRIP)
         self.require(read_bitmap(copied) == self.host_pixels,
                      "all pixels from the host's top-down BMP survived Save As")

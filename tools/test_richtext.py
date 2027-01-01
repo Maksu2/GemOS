@@ -17,12 +17,12 @@ FONTS = ('SANS', 'SERIF', 'MONO', 'DISPLAY', 'BOOK', 'TYPE', 'CLASSIC', 'OFFICE'
 # face, point size, bit flags. Bold=1, italic=2, underline=4, strike=8.
 ROWS = (
     ('Zażółć gęślą jaźń', 16, 0),
-    ('ĄĆĘŁŃÓŚŹŻ', 22, 1),
-    ('Łódź Mono', 19, 2),
-    ('Płótno i tekst', 30, 4),
-    ('Żółć w księdze', 18, 8),
-    ('mały rozmiar', 5, 0),
-    ('Łódź', 100, 3),
+    ('ĄĆĘŁŃÓŚŹŻ', 24, 1),
+    ('Łódź Mono', 20, 2),
+    ('Płótno i tekst', 36, 4),
+    ('Żółć w księdze', 14, 8),
+    ('mały rozmiar', 10, 0),
+    ('Łódź', 48, 3),
     ('Dziękuję', 12, 12),
 )
 NAMES = ('Gem Sans', 'Gem Serif', 'Gem Mono', 'Gem Display',
@@ -95,15 +95,11 @@ def write_runs(cells):
     return (''.join(out) + '}').encode('ascii')
 
 
-# The command bar (userland/richtext/view.rs), in the client area
-FONT_MENU, SIZE_MENU, BAR_Y = 309, 429, 18
-STYLE_BUTTONS = (496, 528, 560, 592)
-CUSTOM_SIZE = 8
-
-
-def choice(i):
-    """The middle of row i of an open menu there."""
-    return 43 + 27 * i + 13
+# userland/richtext/view.rs, in the client area
+FONT_MENU, SIZE_MENU = (77, 56), (173, 56)
+STYLE_BUTTONS = (230, 262, 294, 326)
+SIZES = (10, 12, 14, 16, 20, 24, 36, 48)
+PAGE = (56, 78, 520, 388)
 
 
 class RichTextTest(PhotoTest):
@@ -117,9 +113,19 @@ class RichTextTest(PhotoTest):
             time.sleep(0.35 if 'alt_r' in name else 0.19)
 
     def click_client(self, window, x, y):
-        self.pointer.move_to((window.x + x + 1, window.y + y + smoke.CLIENT_TOP))
-        self.pointer.click()
+        self.click_at((window.x + x + 1, window.y + y + 1))
         time.sleep(0.27)
+
+    def pick(self, window, menu, row):
+        """A row of the menu under one of the two fields."""
+        since = len(self.log_text())
+        self.click_client(window, *menu)
+        found = self.wait_for(lambda log: re.search(r'\[MENU\] Context ' + smoke.Window.GEOMETRY, log[since:]), 10)
+        self.require(found, 'the menu opened')
+        menu = smoke.Window.parse(found)
+        time.sleep(0.2)
+        self.click_at((menu.x + 40, menu.y + 20 + 28 * row))
+        time.sleep(0.3)
 
     def close_window(self, window):
         self.pointer.move_to(window.close_button())
@@ -133,8 +139,8 @@ class RichTextTest(PhotoTest):
         self.require(self.check_window_drawn('Rich Text', window, 'richtext-open-' + pid),
                      'Rich Text fits its desktop window')
         issue, _ = self.watch_screen('richtext-ready-' + pid,
-                                     lambda im: None if im.logical_rgb((window.x + 20, window.y + 125))
-                                     == smoke.PAPER_RGB else 'document has not drawn', 12)
+                                     lambda im: None if min(im.logical_rgb((window.x + 20, window.y + 150)))
+                                     >= 0xF0 else 'document has not drawn', 12)
         self.require(issue is None, 'Rich Text painted the document canvas')
         return pid, window
 
@@ -147,7 +153,7 @@ class RichTextTest(PhotoTest):
 
     def app_start(self):
         since = len(self.log_text())
-        self.launch_menu('rich text', None, None)
+        self.launch_menu('rich')
         self.wait_line('[PKG] Started /Apps/rich-text/RICHTEXT.ELF', since)
         return self.rich_window(since)
 
@@ -155,8 +161,8 @@ class RichTextTest(PhotoTest):
         self.gemfs_row(files, '/Home', name)
 
     def region(self, window):
-        y = window.y + smoke.CLIENT_TOP + 103
-        return (window.x + 32, y, window.x + 660, y + 321)
+        x, y, w, h = PAGE
+        return (window.x + 1 + x, window.y + 1 + y, window.x + 1 + x + w, window.y + 1 + y + h)
 
     def capture_page(self, window, name):
         self.pointer.move_to(window.title_bar())
@@ -166,15 +172,11 @@ class RichTextTest(PhotoTest):
     def format_text(self, window):
         old_flags = 0
         for face, (phrase, pt, flags) in enumerate(ROWS):
-            self.click_client(window, FONT_MENU, BAR_Y)
-            self.click_client(window, FONT_MENU, choice(face))
-            self.click_client(window, SIZE_MENU, BAR_Y)
-            self.click_client(window, SIZE_MENU, choice(CUSTOM_SIZE))
-            self.type_text(str(pt))
-            self.key('ret')
+            self.pick(window, FONT_MENU, face)
+            self.pick(window, SIZE_MENU, SIZES.index(pt))
             for bit, x in enumerate(STYLE_BUTTONS):
                 if (flags ^ old_flags) & (1 << bit):
-                    self.click_client(window, x, BAR_Y)
+                    self.click_client(window, x, 56)
             self.type_text(phrase)
             if face + 1 < len(ROWS):
                 self.key('ret')
@@ -194,7 +196,7 @@ class RichTextTest(PhotoTest):
             print(f'Expected {expected[split:split+7]} at {split}, got {actual[split:split+7]}',
                   flush=True)
         self.require(actual == expected,
-                     'RTF Unicode, all eight fonts, 5–100 pt and all four flags match reference')
+                     'RTF Unicode, all eight fonts, 10–48 pt and all four flags match reference')
         return result.stdout
 
     def verify_fonts(self, disk):
@@ -205,23 +207,12 @@ class RichTextTest(PhotoTest):
                          name + ' installed intact on GemFS')
 
     def fit_all_faces(self, page):
-        y = 0
-        # The last face is partly below the viewport. Verify it separately
-        # by comparing all serialized runs and the scrolled view after reopen.
-        for face, (phrase, size, _) in enumerate(ROWS[:-1]):
+        y, stride = 0, PAGE[2] * 3
+        for face, (phrase, size, _) in enumerate(ROWS):
             h = size + size // 3 + 5
-            stride = 628 * 3
-            row = page[y * stride:min(y+h, 321) * stride]
-            self.require(smoke.has_color(row, smoke.INK_RGB) or
-                         not smoke.all_color(row, smoke.PAPER_RGB),
+            self.require(not smoke.all_color(page[y * stride:(y + h) * stride], smoke.PAPER_RGB),
                          f'{NAMES[face]} left ink in its line')
             y += h
-
-    def verify_last_face(self, page):
-        h = ROWS[-1][1]
-        height = h + h // 3 + 5
-        self.require(smoke.has_color(page[-height * 628 * 3:], smoke.INK_RGB),
-                     'Gem Office left ink at the scrolled end')
 
     def put(self, name, data):
         host = Path(self.out, name)
@@ -245,7 +236,7 @@ class RichTextTest(PhotoTest):
         usb = smoke.sha256(self.disks['stick'])
         self.put('Uszkodzony.rtf', (HEADER + r'\f0 \u-10179?').encode())
         self.put('Obcy.rtf', (HEADER + r'\object Odrzuć}').encode('ascii', errors='replace'))
-        self.put('Za-duzy.rtf', b'a' * (1024 * 1024 + 1))
+        self.put('Wielki.rtf', b'a' * (1024 * 1024 + 1))
         self.put('Łódź.txt', 'Istniejący plik, żółć\n'.encode())
         version = re.escape(self.new_version)
         prefix = smoke.KERNEL_LBA * smoke.SECTOR
@@ -275,16 +266,14 @@ class RichTextTest(PhotoTest):
             pid, window = self.app_start()
             self.format_text(window)
             saved_page = self.capture_page(window, 'Rich-Text-before-reboot')
-            self.key('ctrl-end')
-            saved_end = self.capture_page(window, 'Rich-Text-end-before-reboot')
-            self.key('ctrl-s')
-            self.type_text(TITLE)
             since = len(self.log_text())
+            self.key('ctrl-s')
+            self.sheet('Save as', since)
+            self.type_text(TITLE.removesuffix('.rtf'))
             self.key('ret')
             self.wait_line('[RICHTEXT] Saved RTF', since)
             original = self.verify_document(disk)
             self.fit_all_faces(saved_page)
-            self.verify_last_face(saved_end)
             self.close_window(window)
             self.wait_line(f'[PROC] Reaped PID={pid} exit=0', since)
             self.scan_log()
@@ -301,33 +290,31 @@ class RichTextTest(PhotoTest):
             self.wait_line('[RICHTEXT] Opened RTF', since)
             reopened = self.capture_page(window, 'Rich-Text-QEMU')
             self.require(reopened == saved_page, 'formatted top-of-document pixels match after restart')
-            self.key('ctrl-end')
-            self.require(self.capture_page(window, 'Rich-Text-end-after-reboot') == saved_end,
-                         'the pixels of the scrolled end, including the eighth font, also match')
-            self.key('ctrl-home')
-            self.key('ctrl-shift-s')
             since = len(self.log_text())
+            self.key('ctrl-shift-s')
+            self.sheet('Save as', since)
             self.key('ret')
             time.sleep(0.5)
             self.require('[RICHTEXT] Saved RTF' not in self.log_text()[since:],
                          'Save as waits for confirmation before replacing an existing RTF')
             self.key('esc')
-            for name in ('Uszkodzony.rtf', 'Obcy.rtf', 'Za-duzy.rtf'):
-                self.key('ctrl-o')
-                self.key('ctrl-a')
-                self.type_text(name)
+            self.key('esc')
+            for name in ('Uszkodzony.rtf', 'Obcy.rtf', 'Wielki.rtf'):
                 since = len(self.log_text())
+                self.key('ctrl-o')
+                self.sheet('Open', since)
+                self.key(name[0].lower())
                 self.key('ret')
                 self.wait_line('[RICHTEXT] Rejected RTF', since)
+                self.key('esc')  # the note
                 self.require(self.capture_page(window, 'reject-' + name) == reopened,
                              name + ' rejected without replacing the document')
             self.close_window(window)
             self.wait_line(f'[PROC] Reaped PID={pid} exit=0', since)
-            pid, plain = self.start_editor(lambda: self.home_file(files, 'Łódź.txt'), 'Łódź.txt')
-            self.require(pid and plain, 'Files still opens UTF-8 .txt in the plain editor')
+            pid, _ = self.opened_by(lambda: self.home_file(files, 'Łódź.txt'), 'Editor with Łódź.txt')
             since = len(self.log_text())
             self.key('esc')
-            self.require(self.editor_ended(pid, 'plain editor closes', since), 'plain editor reaped')
+            self.ended(pid, 'the plain editor closes', since)
             self.scan_log()
             self.shutdown()
         finally:

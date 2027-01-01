@@ -1058,7 +1058,7 @@ bool console_test_contains(uint32_t owner_pid, const char *text) {
   }
   for (uint32_t i = 0; i < session->command_count; ++i) {
     const gemos_draw_command_t *command = &session->commands[i];
-    if (command->kind == GEMOS_DRAW_TEXT && strcmp(command->text, text) == 0) {
+    if ((command->kind == GEMOS_DRAW_TEXT || command->kind == GEMOS_DRAW_LABEL) && strcmp(command->text, text) == 0) {
       return true;
     }
   }

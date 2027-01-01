@@ -55,7 +55,7 @@ static uint32_t sample(int32_t x, int32_t y) { /* x, y in the turned picture */
 static void scale(void) {
   ui_box_t g = ground();
   int32_t rw = turns & 1U ? image.height : image.width, rh = turns & 1U ? image.width : image.height;
-  int32_t fit = min(min((g.w - 24) * 1000 / rw, (g.h - 78) * 1000 / rh), 1600);
+  int32_t fit = min(min((g.w - 24) * 1000 / rw, (g.h - 78) * 1000 / rh), 1000);
   percent = max(1, fit * steps[zoom] / 1000);
   int32_t w = max(1, rw * percent / 1000), h = max(1, rh * percent / 1000);
   int32_t vw = min(min(w, g.w), (int32_t)GEMOS_CANVAS_MAX_WIDTH), vh = min(min(h, g.h), (int32_t)GEMOS_CANVAS_MAX_HEIGHT);

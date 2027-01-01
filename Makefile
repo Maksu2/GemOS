@@ -137,7 +137,7 @@ KERNEL_C_SOURCES := kernel/kernel.c kernel/boot_log.c kernel/console.c kernel/gd
                     kernel/ui/ui_scale.c kernel/ui/menu.c kernel/ui/dock/dock.c \
                     kernel/ui/cursor.c kernel/ui/focus.c kernel/ui/textcon.c \
                     kernel/app/app_manager.c kernel/fs/disk_work.c kernel/fs/copy_job.c apps/testapp/testapp.c \
-                    apps/about/uabout_launcher.c apps/system/zones.c apps/system/task_manager.c apps/system/settings.c \
+                    apps/system/zones.c apps/system/task_manager.c apps/system/settings.c \
                     apps/terminal/terminal.c apps/terminal/uterm_launcher.c \
                     apps/textedit/utextedit_launcher.c \
                     apps/explorer/explorer.c apps/versions/versions.c apps/paint/paint.c apps/photos/photos.c \

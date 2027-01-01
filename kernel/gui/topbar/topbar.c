@@ -79,6 +79,7 @@ static const char *name_of_path(const char *path) {
 }
 
 static const char *label(int id) {
+  if (id >= RESTART) return id == RESTART ? T("Restart") : T("Shut down");
   if (id < FIRST_INSTALLED) return builtins[id].label;
   if (id < FIRST_SYSTEM) return installed[id - FIRST_INSTALLED].label;
   if (id < FIRST_RECENT) return system_items[id - FIRST_SYSTEM].label;
@@ -94,6 +95,8 @@ static bool has_ending(const char *path, const char *ending) {
 }
 
 static const icon_t *choice_icon(int id) {
+  static const icon_t again = {GEMOS_SIGN_RESTART}, power = {GEMOS_SIGN_POWER};
+  if (id >= RESTART) return id == RESTART ? &again : &power;
   if (id < FIRST_INSTALLED) return builtins[id].icon;
   if (id < FIRST_SYSTEM) return &icon_package;
   if (id < FIRST_RECENT) return &icon_setup;
@@ -170,6 +173,7 @@ static void update_choices(void) {
     if (i != rich_text) add_choice(FIRST_INSTALLED + i);
   for (int i = 0; i < (int)system_count; ++i) add_choice(FIRST_SYSTEM + i);
   for (int i = 0; query_length && i < (int)recent_count; ++i) add_choice(FIRST_RECENT + i);
+  for (int id = RESTART; query_length && id <= POWER_OFF; ++id) add_choice(id);
   if (chosen >= choice_count) chosen = 0;
   damage_panel();
 }

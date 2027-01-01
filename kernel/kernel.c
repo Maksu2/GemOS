@@ -602,8 +602,6 @@ void kernel_main(const boot_info_t *loader_info) {
   extern void testapp_register(void);
   testapp_register();
 
-  extern void uabout_launcher_register(void);
-  uabout_launcher_register();
 
   extern void terminal_register(void);
   terminal_register();

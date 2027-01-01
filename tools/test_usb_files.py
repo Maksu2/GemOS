@@ -113,8 +113,7 @@ class UsbTest(smoke.Smoke):
         try:
             self.require(self.boot() and self.desktop(), "USB test reached the desktop")
             window = self.open_explorer()
-            point = ((window.x + 45, window.y + smoke.CLIENT_TOP + 179) if smoke.REDESIGN_UI
-                     else (window.x + window.w - 42, window.y + 42))
+            point = (window.x + 60, window.y + 101)  # the third place
             self.pointer.move_to(point)
             since = len(self.log_text())
             self.pointer.click()  # USB source button

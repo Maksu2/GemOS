@@ -258,6 +258,9 @@ static bool file_name(const sheet_t *s, char out[NAME_MAX]) {
   size_t n = strlen(s->name);
   while (n && s->name[n - 1] == ' ') --n;
   (void)ending_at(s->ask.endings, s->ending, ending);
+  char known[12];
+  for (int i = 0; ending_at(s->ask.endings, i, known); ++i)
+    if (ends_with(s->name, known)) ending[0] = '\0'; /* typed with its ending */
   if (!n || n + strlen(ending) >= NAME_MAX) return false;
   memcpy(out, s->name, n);
   strcpy(out + n, ending);

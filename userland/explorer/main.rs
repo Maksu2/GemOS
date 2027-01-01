@@ -676,7 +676,8 @@ impl Explorer {
         if self.query.is_some() { self.find(None, window); }
         if self.loaded {
             let initial: &[u8] = match action {
-                NameAction::CreateText => b"New Text.txt",
+                NameAction::CreateText if gemos::window::polish() => "Nowy tekst.txt".as_bytes(),
+                NameAction::CreateText => b"New text.txt",
                 _ => b"",
             };
             // Room for one more row after the last
@@ -779,12 +780,13 @@ impl Explorer {
             _ => (name, &b""[..]),
         };
         let mut tail = [0u8; 12];
-        tail[..5].copy_from_slice(b" copy");
-        let mut tail_len = 5;
+        let word: &[u8] = if gemos::window::polish() { b" kopia" } else { b" copy" };
+        let mut tail_len = word.len();
+        tail[..tail_len].copy_from_slice(word);
         if n > 1 {
-            tail[5] = b' ';
-            tail[6] = b'0' + (n % 10) as u8;
-            tail_len = 7;
+            tail[tail_len] = b' ';
+            tail[tail_len + 1] = b'0' + (n % 10) as u8;
+            tail_len += 2;
         }
         let room = NAME_BYTES - 1 - tail_len - extension.len();
         let stem = &stem[..stem.len().min(room)];

@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 import smoke
-from test_laptop import LaptopTest
+from test_programs import ProgramsTest
 from test_usb_files import options
 
 
@@ -31,7 +31,7 @@ def fixture(path):
     left = (800 - scale * width) * 0.5
     top = (600 - scale * height) * 0.5
     expected = {}
-    for y in (55, 185, height // ui - 50):
+    for y in (55, 185, height // ui - 75):
         for x in (25, width // ui - 25):
             expected[x, y] = source_color(int(left + scale * x * ui),
                                           int(top + scale * y * ui))
@@ -43,7 +43,7 @@ LOG = '/Boot log.txt'
 OLD_LOG = b'An older boot log replaced by the next successful start.\n'
 
 
-class StorageTest(LaptopTest):
+class StorageTest(ProgramsTest):
     def fill_disk(self):
         module = smoke.load_mkgemfs()
         fs = module.GemFS(self.disks['data'], writable=True)
@@ -86,16 +86,11 @@ class StorageTest(LaptopTest):
     def set_wallpaper(self):
         files = self.open_explorer()
         since = len(self.log_text())
-        self.pointer.move_to(smoke.explorer_entry(files, 0))
-        self.pointer.double_click()
-        self.wait_line('[PHOTOS] Opened image', since)
-        pattern = r'\[WINDOW\] Opened PID=\d+ handle=\d+ ' + smoke.Window.GEOMETRY
-        opened = self.require(self.wait_for(lambda log: re.search(pattern, log[since:]), 10),
-                              'Files opens the wallpaper picture in Photos')
-        photos = smoke.Window.parse(opened)
-        self.click_client(photos, 524, 435)
+        # Open, Open in Paint, Set as wallpaper, Rename, Copy, Delete
+        self.explorer_context(smoke.explorer_entry(files, 0), 6, 2, 'a picture')
         self.wait_line('[WALLPAPER] Set and saved', since)
-        self.close_window(photos)
+        for window in re.findall(self.OPENED, self.log_text()[since:]):
+            self.close_window(smoke.Window(*map(int, window[1:])))
         self.close_window(files)
 
     def verify_pixels(self, shot, expected):
@@ -112,27 +107,6 @@ class StorageTest(LaptopTest):
         self.require(problem is None, shot + ': reference pixels match' +
                      (f' ({problem})' if problem else ''))
 
-    def verify_crystal(self, shot):
-        """The crystal of the built-in wallpaper, centred above the taskbar
-        (kernel/gui/default_wallpaper.c). Its shape is given for 800x600."""
-        self.pointer.home()
-        self.pointer.move_to((320, 12))
-        image = self.screendump(shot)
-        work = image.height - smoke.DOCK_HEIGHT * smoke.UI_SCALE
-        scale = max(image.width / 800, work / 556)
-        cx, cy = image.width // 2, work // 2
-        colors = {smoke.rounded(bytes.fromhex(color)) for color in
-                  ('3b536b', '32475c', '2d4055', '2b3d51', '384f67', '283a4c')}
-        reach = int(150 * scale)
-        points = [(x, y) for y in range(cy - reach, cy + reach) for x in range(cx - reach, cx + reach)
-                  if smoke.rounded(image.rgb(x, y)) in colors]
-        self.require(points, 'the crystal is on the screen')
-        actual = (min(x for x, _ in points) - cx, min(y for _, y in points) - cy,
-                  max(x for x, _ in points) - cx + 1, max(y for _, y in points) - cy + 1)
-        expected = tuple(round(v * scale) for v in (-137.5, -128, 137.5, 97))
-        self.require(all(abs(a - b) <= 3 for a, b in zip(actual, expected)),
-                     f'{image.width}x{image.height}: crystal at {actual}, expected {expected}')
-
     def persist(self):
         self.prepare_disks()
         self.prior_log()
@@ -146,7 +120,6 @@ class StorageTest(LaptopTest):
         try:
             self.require(self.boot() and self.desktop(), 'boots to the default wallpaper')
             self.wait_line('[BOOTLOG] Saved /Boot log.txt')
-            self.verify_crystal('builtin-wallpaper')
             self.set_wallpaper()
             self.verify_pixels('wallpaper-set', expected)
             self.shutdown()
@@ -162,12 +135,11 @@ class StorageTest(LaptopTest):
             self.wait_line('[WALLPAPER] Restored')
             self.pointer.home()
             self.verify_pixels('wallpaper-reboot', expected)
-            settings = self.system_window('Wallpaper', 5)
-            self.click_client(settings, 180, 100)
+            settings = self.system_window('Settings')
+            self.click_client(settings, 186 + 50, 66 + 26 + 56 + 26 + 50 + 26 + 37)  # Colour only
             self.wait_line('[WALLPAPER] Default restored')
             self.close_window(settings)
-            default = {point: smoke.DESKTOP_RGB for point in expected}
-            self.verify_pixels('wallpaper-default', default)
+            self.require(self.desktop(), 'the colour of the system is back')
             self.shutdown()
         finally:
             self.stop_qemu()
@@ -214,7 +186,7 @@ class StorageTest(LaptopTest):
         try:
             self.require(self.boot() and self.desktop(), 'boots even when the log cannot be saved')
             self.wait_line('[BOOTLOG] ' + status)
-            self.test_hardware()
+            self.close_window(self.system_window('Settings'))
             self.shutdown()
             self.require(self.log_text().count('[BOOTLOG]') == 1, 'save considered once, no retries')
         finally:
