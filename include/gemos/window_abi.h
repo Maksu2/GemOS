@@ -29,6 +29,7 @@ enum {
   GEMOS_WINDOW_RESIZE = 7,      /* client width, client height, 0 */
   GEMOS_WINDOW_MENU_ACTION = 8, /* action ID, 0, 0 */
   GEMOS_WINDOW_FS_CHANGED = 9,  /* 0, 0, 0: GemFS changed; read it again */
+  GEMOS_WINDOW_COLORS = 12,     /* 0, 0, 0: the colours of the system changed */
   GEMOS_WINDOW_ANSWER = 11,     /* the answer to a sheet (sheet_abi.h), 0, 0 */
 };
 

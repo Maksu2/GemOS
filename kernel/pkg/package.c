@@ -743,10 +743,14 @@ static int install_app(const uint8_t *data) {
   return GEMOS_OK;
 }
 
+static int wants_restart;
+int package_wants_restart(void) { return wants_restart; }
+
 static int install_system(const uint8_t *data) {
   const gpk_header_t *h = (const gpk_header_t *)data;
   const gpk_entry_t *kernel = (const gpk_entry_t *)(data + GPK_HEADER_SIZE);
   int result = gemfs_write_boot_kernel(data + kernel->offset, kernel->size);
+  if (result >= 0) wants_restart = 1;
 
   if (result != GEMFS_OK) {
     return install_failed("the boot area", result);

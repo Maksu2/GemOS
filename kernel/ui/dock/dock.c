@@ -6,6 +6,7 @@
 #include "../../gui/topbar/topbar.h"
 #include "../../gui/wm/wm.h"
 #include "../../include/gui_loop.h"
+#include "../../setup/setup.h"
 #include "../kit.h"
 #include "../ui_scale.h"
 
@@ -100,6 +101,7 @@ static bool belongs(const window_t *win, int item) {
 }
 
 void dock_render(gfx_context_t *ctx) {
+  if (setup_mode()) return;
   rect_t bar = bar_area(), all = ui_shadow_bounds(bar, &ui_shadow_dock);
   if (ctx->clip_rect.y + ctx->clip_rect.h <= all.y * ui_scale) return;
   ui_shadow(ctx, bar, UI_DOCK_RADIUS, &ui_shadow_dock);
@@ -149,6 +151,7 @@ static void activate(int item) {
 }
 
 bool dock_handle_event(event_t *event) {
+  if (setup_mode()) return false;
   if (event->type != EVENT_MOUSE_MOVE && event->type != EVENT_MOUSE_CLICK) return false;
   rect_t bar = bar_area();
   int x = event->data.mouse.x, y = event->data.mouse.y, hit = -1;

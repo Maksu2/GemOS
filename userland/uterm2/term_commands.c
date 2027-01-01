@@ -25,6 +25,12 @@ static void term_append_u32_line(term_model_t *model, const char *label,
   term_model_append_text(model, UTERM2_TEXT_STYLE, line);
 }
 
+void term_commands_say(term_model_t *model, uint32_t style, const char *text) {
+  char shown[UTERM2_LINE_MAX + 1U];
+  if (gemos_syscall3(SYS_words, (uintptr_t)text, (uintptr_t)shown, sizeof(shown)) == GEMOS_OK)
+    term_model_append_text(model, style, shown);
+}
+
 void term_commands_execute(term_model_t *model, const char *command) {
   if (model == 0 || command == 0) {
     return;
@@ -53,6 +59,6 @@ void term_commands_execute(term_model_t *model, const char *command) {
   } else if (term_streq(command, "ticks")) {
     term_append_u32_line(model, "ticks=", (uint32_t)gemos_ticks_ms());
   } else {
-    term_model_append_text(model, UTERM2_ERROR_STYLE, "unknown command");
+    term_commands_say(model, UTERM2_ERROR_STYLE, "\1There is no such command");
   }
 }

@@ -1272,7 +1272,7 @@ impl Explorer {
 
     fn event(&mut self, event: Event, window: &Window) {
         match event {
-            Event::Key { key, control, alt } => self.key(key, control, alt, window),
+            Event::Key { key, control, alt, .. } => self.key(key, control, alt, window),
             Event::LeftPress(point) => self.left_press(point, window),
             Event::RightPress(point) => self.right_press(point, window),
             Event::PointerMove(point) => self.drag_to(point, window),

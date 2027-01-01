@@ -171,3 +171,60 @@ New picture	Nowy obraz
 Edit	Edytuj
 No picture is open	Nie ma otwartego obrazu
 This is the wallpaper now	To jest teraz tapeta
+There is no such command	Nie ma takiego polecenia
+Type help to see the commands.	Wpisz help, żeby zobaczyć polecenia.
+Checking the drives…	Sprawdzam napędy…
+This package is damaged	Ta paczka jest uszkodzona
+Install	Zainstaluj
+Update	Aktualizuj
+Check drives	Sprawdź napędy
+The new version starts working after a restart	Nowa wersja zadziała po ponownym uruchomieniu
+Version % is waiting	Czeka wersja %
+You have the newest version	Masz najnowszą wersję
+New versions come on a USB stick or a CD	Nowe wersje przychodzą na pendrivie albo płycie
+On the drives	W napędach
+Installing, leave the drive alone	Instaluję, nie wyjmuj nośnika
+Version %, installed	Wersja %, zainstalowana
+Version %, you have %	Wersja %, masz %
+Version %	Wersja %
+No packages here	Tu nie ma paczek
+There is no USB stick	Nie ma pendrive'a
+There is no CD in the drive	W napędzie nie ma płyty
+There is no floppy in the drive	W stacji nie ma dyskietki
+The USB stick cannot be read	Nie da się odczytać pendrive'a
+The CD cannot be read	Nie da się odczytać płyty
+The floppy cannot be read	Nie da się odczytać dyskietki
+This CD has no files GemOS can read	Na tej płycie nie ma plików, które GemOS umie czytać
+This floppy has no files GemOS can read	Na tej dyskietce nie ma plików, które GemOS umie czytać
+GemOS did not start from its disk	GemOS nie wystartował ze swojego dysku
+The drive is busy	Napęd jest zajęty
+Too small: GemOS needs 16 MB	Za mały: GemOS potrzebuje 16 MB
+Empty	Pusty
+Files of GemOS	Pliki GemOS
+Another system or data	Inny system albo dane
+Take the floppy out and restart the computer.	Wyjmij dyskietkę i uruchom komputer ponownie.
+Take the CD out and restart the computer.	Wyjmij płytę i uruchom komputer ponownie.
+The drive has opened. Take the CD out and restart the computer.	Napęd się otworzył. Wyjmij płytę i uruchom komputer ponownie.
+This disk is too small for GemOS	Ten dysk jest za mały dla GemOS
+GemOS did not start from its CD or floppy	GemOS nie wystartował ze swojej płyty ani dyskietki
+Put the CD or floppy back in	Włóż z powrotem płytę albo dyskietkę
+This is not the CD or floppy GemOS comes on	To nie jest płyta ani dyskietka GemOS
+The disk or the drive did not answer	Dysk albo napęd nie odpowiedział
+There is no hard disk in this computer	W tym komputerze nie ma dysku
+Next	Dalej
+Back	Wróć
+Erase and install	Wymaż i zainstaluj
+Choose a disk. Everything on it will be erased.	Wybierz dysk. Wszystko, co na nim jest, zniknie.
+Erase %?	Wymazać „%”?
+This cannot be undone. Only GemOS will be on it.	Tego nie da się cofnąć. Znajdzie się na nim tylko GemOS.
+Installing GemOS	Instaluję GemOS
+The disk is being prepared and the system copied.	Przygotowuję dysk i kopiuję system.
+It takes a minute or two. Do not turn the computer off.	To potrwa minutę albo dwie. Nie wyłączaj komputera.
+GemOS is installed	GemOS jest zainstalowany
+The document is full	Dokument jest pełny
+This file cannot be read	Nie da się odczytać tego pliku
+This document is too large	Ten dokument jest za duży
+This is not a document GemOS can read	To nie jest dokument, który GemOS umie czytać
+Saving did not work: is the disk full?	Nie udało się zapisać: może dysk jest pełny?
+The typefaces are missing: install Rich Text again	Brakuje krojów pisma: zainstaluj Rich Text jeszcze raz
+New document	Nowy dokument

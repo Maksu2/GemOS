@@ -1,7 +1,7 @@
 //! Gem outlines are validated and rasterized in the editor process. The
 //! system font stays in charge of the toolbar and all other windows.
 use alloc::{collections::VecDeque, vec, vec::Vec};
-use gemos::canvas::Rect;
+use gemos::window::Rect;
 
 use crate::rtf::{BOLD, ITALIC, Style};
 

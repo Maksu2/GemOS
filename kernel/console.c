@@ -673,6 +673,14 @@ static void console_fs_changed(void) {
   }
 }
 
+void console_colors_changed(void) {
+  for (int i = 0; i < CONSOLE_MAX_SESSIONS; ++i) {
+    console_session_t *session = &console_sessions[i];
+    if (session->in_use && (session->commands || session->pixels))
+      console_push_event(session, (gemos_console_event_t){GEMOS_WINDOW_COLORS, 0, 0, 0});
+  }
+}
+
 void console_init(void) {
   memset(console_sessions, 0, sizeof(console_sessions));
   next_console_handle = 1;

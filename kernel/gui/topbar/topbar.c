@@ -13,6 +13,7 @@
 #include "../../ui/kit.h"
 #include "../../ui/ui_scale.h"
 #include "../../ui/words.h"
+#include "../../setup/setup.h"
 #include "../desktop.h"
 #include "../wm/wm.h"
 #include <gemos/console_abi.h>
@@ -252,6 +253,10 @@ static void draw_clock(gfx_context_t *ctx) {
 }
 
 void shell_render(gfx_context_t *ctx) {
+  if (setup_mode()) { /* only the installer is there */
+    sign_draw(ctx, screen_w() / 2 - 22, screen_h() / 2 - 259, 44, GEMOS_SIGN_GEM, 0xffffff);
+    return;
+  }
   if (ctx->clip_rect.y + ctx->clip_rect.h > tray().y * ui_scale &&
       ctx->clip_rect.x + ctx->clip_rect.w > tray().x * ui_scale) draw_clock(ctx);
   if (open) draw_panel(ctx);
@@ -409,6 +414,7 @@ static void handle_key(const event_t *event) {
 }
 
 bool shell_event(event_t *event) {
+  if (setup_mode()) return false;
   if (event->type == EVENT_KEY_PRESS) {
     if (event->data.key.character == GEMOS_KEY_ESC &&
         (event->data.key.modifiers & GEMOS_KEYMOD_CTRL)) {

@@ -33,8 +33,7 @@ int main(void) {
   };
   (void)gemos_syscall2(SYS_window_actions, app_host.console_handle, (uintptr_t)&commands);
   term_model_init(&app_model);
-  term_model_append_text(&app_model, UTERM2_HINT_STYLE,
-                         "Type 'help' to list commands.");
+  term_commands_say(&app_model, UTERM2_HINT_STYLE, "\1Type help to see the commands.");
 
   for (;;) {
     if (app_model.dirty) {

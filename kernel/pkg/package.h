@@ -23,6 +23,8 @@ int package_list_installed(gemos_package_info_t *out, uint32_t max);
 /* source: GEMOS_PACKAGE_FLOPPY, _CD or _USB */
 int package_list_medium(uint32_t source, gemos_package_info_t *out,
                         uint32_t max);
+/* A system package was installed since the start: a restart makes sense */
+int package_wants_restart(void);
 int package_install(uint32_t source, const char *file);
 
 #endif

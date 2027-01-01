@@ -6,28 +6,16 @@
 //! goes, wait, restart.
 
 use core::ffi::c_char;
-use gemos::package::{self, LIST_MAX as PACKAGES_MAX, PackageInfo, Source};
+use gemos::package;
 use gemos::setup::{self, Disk, Installed, LIST_MAX};
-use gemos::window::{Event, Frame, Icon, Key, Rect, Window, text_width};
+use gemos::t;
+use gemos::theme::*;
+use gemos::window::{Align, Event, Frame, Icon, Key, Rect, Window, look, phrase, text_width};
 use gemos::{Result, debug_write};
 
-const FIRST_WIDTH: i32 = 540;
-const FIRST_HEIGHT: i32 = 360;
-const FONT: u32 = 13;
-const TOOLBAR: i32 = 36;
-const HEADER: i32 = 25;
-const ROW: i32 = 26;
-const FOOTER: i32 = 24;
-
-const PAPER_SHADED: u32 = 0xe7e4dc;
-const HEADER_PAPER: u32 = 0xedeae3;
-const INK: u32 = 0x191a1b;
-const MUTED: u32 = 0x595751;
-const RULE: u32 = 0xbfbbb0;
-const ACCENT: u32 = 0xb45436;
-const SELECTION: u32 = 0xeaded3;
-const ERROR: u32 = 0x953f32;
-const GOOD: u32 = 0x3f6b3a;
+const WIDTH: i32 = 480;
+const HEIGHT: i32 = 330;
+const LEFT: i32 = 32;
 
 /// Short text built in place (no heap in GemOS programs).
 #[derive(Clone, Copy)]
@@ -61,7 +49,12 @@ impl Text {
     }
 
     fn size(&mut self, disk: &Disk) -> &mut Self {
-        self.number(disk.megabytes()).push(b" MB")
+        let megabytes = disk.megabytes();
+        if megabytes < 1024 { return self.number(megabytes).push(b" MB"); }
+        let tenths = megabytes * 10 / 1024;
+        self.number(tenths / 10);
+        if tenths % 10 != 0 { self.push(if gemos::window::polish() { b"," } else { b"." }).number(tenths % 10); }
+        self.push(b" GB")
     }
 
     fn get(&self) -> &[u8] {
@@ -78,35 +71,35 @@ impl Text {
     }
 }
 
-fn contents_text(disk: &Disk) -> (&'static [u8], u32) {
+fn contents_text(disk: &Disk) -> &'static [u8] {
     if disk.sectors < setup::MIN_SECTORS {
-        return (b"Too small (16 MB at least)", ERROR);
+        return t!("Too small: GemOS needs 16 MB");
     }
     match disk.contents {
-        setup::EMPTY => (b"Empty", GOOD),
-        setup::GEMOS => (b"GemOS", INK),
-        setup::GEMFS => (b"GemFS data disk", INK),
-        _ => (b"Another system or data", ERROR),
+        setup::EMPTY => t!("Empty"),
+        setup::GEMOS => b"GemOS",
+        setup::GEMFS => t!("Files of GemOS"),
+        _ => t!("Another system or data"),
     }
 }
 
 /// What to do with the install medium before the restart.
 fn take_out(installed: Installed) -> &'static [u8] {
     match installed {
-        Installed::Floppy => b"Take the floppy out of drive A, then restart the computer.",
-        Installed::Cd => b"Take the CD out of its drive, then restart the computer.",
-        Installed::CdEjected => b"The CD drive has opened: take the CD out and restart.",
+        Installed::Floppy => t!("Take the floppy out and restart the computer."),
+        Installed::Cd => t!("Take the CD out and restart the computer."),
+        Installed::CdEjected => t!("The drive has opened. Take the CD out and restart the computer."),
     }
 }
 
 fn problem_text(code: i32) -> &'static [u8] {
     match code {
-        -4 => b"The disk is too small for GemOS.",
-        -7 => b"GemOS did not start from the install floppy or CD.",
-        package::NO_DISK => b"Put the install floppy or CD back in.",
-        package::FORMAT => b"The floppy or CD is not the GemOS install disk.",
-        package::IO => b"The floppy, the CD or the disk could not be read or written.",
-        _ => b"Something went wrong.",
+        -4 => t!("This disk is too small for GemOS"),
+        -7 => t!("GemOS did not start from its CD or floppy"),
+        package::NO_DISK => t!("Put the CD or floppy back in"),
+        package::FORMAT => t!("This is not the CD or floppy GemOS comes on"),
+        package::IO => t!("The disk or the drive did not answer"),
+        _ => t!("That did not work"),
     }
 }
 
@@ -114,74 +107,30 @@ fn problem_text(code: i32) -> &'static [u8] {
 enum Step {
     Choose,
     Confirm,
+    Working,
     Done,
 }
 
 struct Setup {
-    frame: Frame,
     disks: [Disk; LIST_MAX],
     count: usize,
     selected: Option<usize>,
     step: Step,
     installed: Installed,
-    version: Text,
     status: Text,
     status_error: bool,
-    width: i32,
-    height: i32,
-}
-
-struct Layout {
-    width: i32,
-    list: Rect,
-    footer: Rect,
-    primary: Rect,
-    secondary: Rect,
-    size_x: i32,
-    contents_x: i32,
-}
-
-impl Layout {
-    fn new(width: i32, height: i32) -> Self {
-        let footer = Rect::new(0, height - FOOTER, width, FOOTER);
-        let buttons_y = footer.y - 36;
-        Self {
-            width,
-            list: Rect::new(0, TOOLBAR + 34 + HEADER, width, ROW * LIST_MAX as i32),
-            footer,
-            primary: Rect::new(width - 160, buttons_y, 150, 26),
-            secondary: Rect::new(width - 260, buttons_y, 90, 26),
-            size_x: (width - 250).max(180),
-            contents_x: (width - 170).max(260),
-        }
-    }
-
-    fn row(&self, index: usize) -> Rect {
-        Rect::new(0, self.list.y + index as i32 * ROW, self.width, ROW)
-    }
-
-    fn row_at(&self, y: i32) -> Option<usize> {
-        if y < self.list.y || y >= self.list.y + self.list.h {
-            return None;
-        }
-        Some(((y - self.list.y) / ROW) as usize)
-    }
 }
 
 impl Setup {
     const fn new() -> Self {
         Self {
-            frame: Frame::new(),
             disks: [Disk::EMPTY; LIST_MAX],
             count: 0,
             selected: None,
             step: Step::Choose,
             installed: Installed::Floppy,
-            version: Text::EMPTY,
             status: Text::EMPTY,
             status_error: false,
-            width: FIRST_WIDTH,
-            height: FIRST_HEIGHT,
         }
     }
 
@@ -198,32 +147,42 @@ impl Setup {
     }
 
     fn load(&mut self) {
-        let mut installed = [PackageInfo::EMPTY; PACKAGES_MAX];
-        if let Ok(count) = package::list(Source::Installed, &mut installed) {
-            if count > 0 {
-                self.version.push(installed[0].version());
-            }
-        }
         self.count = setup::disks(&mut self.disks).unwrap_or(0);
         self.selected = (0..self.count).find(|&i| self.usable(i));
         let mut line = Text::EMPTY;
         line.push(b"Disks: ").number(self.count as u32);
         line.log();
         if self.count == 0 {
-            self.set_status(true, &[b"No hard disk was found."]);
+            self.set_status(true, &[t!("There is no hard disk in this computer")]);
         } else {
-            self.set_status(false, &[b"Choose a disk and Install, or press Enter."]);
+            self.set_status(false, &[]);
         }
     }
 
-    fn layout(&self) -> Layout {
-        Layout::new(self.width, self.height)
+    fn disk_row(&self, index: usize) -> Rect {
+        let pace = if self.count > 2 { 42 } else { 62 };
+        Rect::new(LEFT - 8, 104 + index as i32 * pace, WIDTH - 2 * LEFT + 16, pace - 6)
+    }
+
+    fn primary(&self) -> (Rect, &'static [u8]) {
+        let label = match self.step {
+            Step::Choose | Step::Working => t!("Next"),
+            Step::Confirm => t!("Erase and install"),
+            Step::Done => t!("Restart"),
+        };
+        let width = button_width(label);
+        (Rect::new(WIDTH - 28 - width, HEIGHT - 50, width, 28), label)
+    }
+
+    fn back(&self) -> Rect {
+        let width = button_width(t!("Back"));
+        Rect::new(self.primary().0.x - 8 - width, HEIGHT - 50, width, 28)
     }
 
     fn confirm(&mut self) {
         if let Some(index) = self.selected.filter(|&i| self.usable(i)) {
             self.step = Step::Confirm;
-            self.set_status(false, &[b"Enter erases the disk, Esc goes back."]);
+            self.set_status(false, &[]);
             let mut line = Text::EMPTY;
             line.push(b"Confirm ").push(self.disks[index].model());
             line.log();
@@ -233,8 +192,8 @@ impl Setup {
     fn install(&mut self, window: &Window) {
         let Some(index) = self.selected else { return };
         let disk = self.disks[index];
-        self.set_status(false, &[b"Installing GemOS on ", disk.model(),
-                                 b"... Do not turn off the computer."]);
+        self.step = Step::Working;
+        self.set_status(false, &[]);
         let _ = self.render(window);
         let mut line = Text::EMPTY;
         match setup::install(disk.index) {
@@ -242,7 +201,7 @@ impl Setup {
                 self.step = Step::Done;
                 self.installed = installed;
                 line.push(b"Installed on ").push(disk.model());
-                self.set_status(false, &[take_out(installed)]);
+                self.set_status(false, &[]);
             }
             Err(error) => {
                 self.step = Step::Choose;
@@ -263,12 +222,7 @@ impl Setup {
     }
 
     fn event(&mut self, event: Event, window: &Window) -> bool {
-        let layout = self.layout();
         match (self.step, event) {
-            (_, Event::Resize { width, height }) => {
-                self.width = width;
-                self.height = height;
-            }
             (Step::Choose, Event::Key { key: Key::Up, .. }) => {
                 self.selected = match self.selected {
                     Some(i) if i > 0 => Some(i - 1),
@@ -283,29 +237,33 @@ impl Setup {
             }
             (Step::Choose, Event::Key { key: Key::Enter, .. }) => self.confirm(),
             (Step::Choose, Event::LeftPress(pointer)) => {
-                if layout.primary.contains(pointer.x, pointer.y) {
+                if self.primary().0.contains(pointer.x, pointer.y) {
                     self.confirm();
-                } else if let Some(index) = layout.row_at(pointer.y) {
-                    if index < self.count {
-                        self.selected = Some(index);
+                } else if let Some(index) =
+                    (0..self.count).find(|&i| self.disk_row(i).contains(pointer.x, pointer.y))
+                {
+                    self.selected = Some(index);
+                } else {
+                    for (i, area) in LANGUAGES.into_iter().enumerate() {
+                        if area.contains(pointer.x, pointer.y) { gemos::window::set_polish(i == 0); }
                     }
                 }
             }
             (Step::Confirm, Event::Key { key: Key::Enter, .. }) => self.install(window),
             (Step::Confirm, Event::Key { key: Key::Escape, .. }) => {
                 self.step = Step::Choose;
-                self.set_status(false, &[b"Choose a disk and Install, or press Enter."]);
+                self.set_status(false, &[]);
             }
             (Step::Confirm, Event::LeftPress(pointer)) => {
-                if layout.primary.contains(pointer.x, pointer.y) {
+                if self.primary().0.contains(pointer.x, pointer.y) {
                     self.install(window);
-                } else if layout.secondary.contains(pointer.x, pointer.y) {
+                } else if self.back().contains(pointer.x, pointer.y) {
                     self.step = Step::Choose;
                 }
             }
             (Step::Done, Event::Key { key: Key::Enter, .. }) => self.restart(),
             (Step::Done, Event::LeftPress(pointer)) => {
-                if layout.primary.contains(pointer.x, pointer.y) {
+                if self.primary().0.contains(pointer.x, pointer.y) {
                     self.restart();
                 }
             }
@@ -315,116 +273,95 @@ impl Setup {
     }
 
     fn render(&mut self, window: &Window) -> Result<()> {
-        let layout = self.layout();
-        let selected = self.selected.map(|i| self.disks[i]);
-        let frame = &mut self.frame;
+        // One thread runs in the process, and a frame is larger than its stack likes.
+        let frame = unsafe { &mut *(&raw mut FRAME) };
+        self.draw(frame, window)
+    }
+
+    fn draw(&self, frame: &mut Frame, window: &Window) -> Result<()> {
+        let (primary, label) = self.primary();
+        let wide = WIDTH - 2 * LEFT;
         frame.clear();
-
-        let mut heading = Text::EMPTY;
-        heading.push(b"GemOS ").push(self.version.get()).push(b" Setup");
-        frame.icon(12, 10, Icon::Setup, ACCENT);
-        frame.text(36, 10, layout.width - 48, 14, INK, heading.get());
-        frame.fill(Rect::new(0, TOOLBAR - 1, layout.width, 1), RULE);
-
+        frame.fill(Rect::new(0, 0, WIDTH, HEIGHT), PAPER);
+        let heading = |frame: &mut Frame, text: &[u8]| {
+            frame.label(Rect::new(LEFT, 26, wide, 30), HEAD, Align::Left, INK, text);
+        };
+        let notice = |frame: &mut Frame, sign: u32, color: u32, text: &[u8]| {
+            frame.sign(LEFT, 32, 40, sign, color);
+            frame.label(Rect::new(LEFT + 60, 34, wide - 60, 34), HEAD, Align::Left, INK, text);
+        };
+        let line = |frame: &mut Frame, y: i32, color: u32, text: &[u8]| {
+            frame.label(Rect::new(LEFT, y, wide, 22), TEXT, Align::Left, color, text);
+        };
         match self.step {
             Step::Choose => {
-                frame.text(12, TOOLBAR + 10, layout.width - 24, FONT, MUTED,
-                           b"Choose the disk for GemOS. Everything on it will be erased.");
-                let header = Rect::new(0, layout.list.y - HEADER, layout.width, HEADER);
-                frame.fill(header, HEADER_PAPER);
-                frame.text(38, header.y + 5, layout.size_x - 46, FONT, MUTED, b"Disk");
-                frame.text(layout.size_x, header.y + 5, 70, FONT, MUTED, b"Size");
-                frame.text(layout.contents_x, header.y + 5, layout.width - layout.contents_x - 8,
-                           FONT, MUTED, b"Now on it");
-                frame.fill(Rect::new(0, header.y + HEADER - 1, layout.width, 1), RULE);
+                heading(frame, t!("Install GemOS"));
+                line(frame, 62, MUTED, t!("Choose a disk. Everything on it will be erased."));
                 for i in 0..self.count {
-                    let disk = &self.disks[i];
-                    let row = layout.row(i);
-                    if self.selected == Some(i) {
-                        frame.fill(row, SELECTION);
-                        frame.fill(Rect::new(row.x, row.y, 2, row.h), ACCENT);
-                    }
-                    frame.icon(12, row.y + 5, Icon::Disk, INK);
-                    frame.text(38, row.y + 5, layout.size_x - 46, FONT, INK, disk.model());
+                    let (disk, row) = (&self.disks[i], self.disk_row(i));
+                    frame.round(row, 10, if self.selected == Some(i) { PICK } else { SIDE });
+                    frame.sign(row.x + 16, row.y + (row.h - 28) / 2, 28, SIGN_DRIVE, ACCENT);
+                    let top = row.y + (row.h - 38) / 2;
+                    frame.label(Rect::new(row.x + 62, top, 250, 20), STRONG, Align::Left, INK, disk.model());
+                    frame.label(Rect::new(row.x + 62, top + 19, 260, 18), SMALL, Align::Left, MUTED, contents_text(disk));
                     let mut size = Text::EMPTY;
                     size.size(disk);
-                    frame.text(layout.size_x, row.y + 5, 70, FONT, INK, size.get());
-                    let (what, color) = contents_text(disk);
-                    frame.text(layout.contents_x, row.y + 5,
-                               layout.width - layout.contents_x - 8, FONT, color, what);
-                    frame.fill(Rect::new(10, row.y + ROW - 1, layout.width - 20, 1), HEADER_PAPER);
+                    frame.label(Rect::new(row.x, row.y, row.w - 16, row.h), TEXT, Align::Right, INK, size.get());
                 }
-                if selected.is_some() {
-                    button(frame, layout.primary, Icon::Setup, b"Install", ACCENT);
+                let all = Rect::new(LANGUAGES[0].x, LANGUAGES[0].y, 2 * LANGUAGES[0].w, 28);
+                frame.round(all, 7, BUTTON);
+                for (i, area) in LANGUAGES.into_iter().enumerate() {
+                    frame.segment(area, if gemos::window::polish() == (i == 0) { look::CHOSEN } else { 0 },
+                                  if i == 0 { b"Polski" } else { b"English" });
                 }
+                let ready = self.selected.is_some_and(|i| self.usable(i));
+                frame.button(primary, look::MAIN | if ready { 0 } else { look::OFF }, label);
             }
             Step::Confirm => {
-                if let Some(disk) = selected {
-                    let mut question = Text::EMPTY;
-                    question.push(b"Erase ").push(disk.model()).push(b" (").size(&disk)
-                        .push(b") and install GemOS?");
-                    frame.icon(12, TOOLBAR + 24, Icon::Disk, ERROR);
-                    frame.text(38, TOOLBAR + 24, layout.width - 50, 14, INK, question.get());
-                    let (what, _) = contents_text(&disk);
-                    let mut detail = Text::EMPTY;
-                    detail.push(b"Everything on this disk will be lost. Now on it: ").push(what);
-                    frame.text(38, TOOLBAR + 52, layout.width - 50, FONT, MUTED, detail.get());
-                    frame.text(38, TOOLBAR + 74, layout.width - 50, FONT, MUTED,
-                               b"GemOS takes the whole disk: 4 MB to start from, the rest for files.");
+                if let Some(disk) = self.selected.map(|i| &self.disks[i]) {
+                    let mut name = [0; 128];
+                    notice(frame, SIGN_WARN, ERROR, phrase(t!("Erase %?"), disk.model(), &mut name));
+                    let mut size = Text::EMPTY;
+                    size.size(disk).push(b", ");
+                    let mut detail = Rect::new(LEFT, 84, wide, 22);
+                    frame.label(detail, TEXT, Align::Left, MUTED, size.get());
+                    detail.x += text_width(size.get(), TEXT);
+                    detail.w -= detail.x - LEFT;
+                    frame.label(detail, TEXT, Align::Left, MUTED, contents_text(disk));
                 }
-                button(frame, layout.primary, Icon::Disk, b"Erase and install", ERROR);
-                text_button(frame, layout.secondary, b"Back");
+                line(frame, 120, INK, t!("This cannot be undone. Only GemOS will be on it."));
+                frame.button(primary, look::RED, label);
+                frame.button(self.back(), 0, t!("Back"));
+            }
+            Step::Working => {
+                heading(frame, t!("Installing GemOS"));
+                line(frame, 84, INK, t!("The disk is being prepared and the system copied."));
+                line(frame, 110, MUTED, t!("It takes a minute or two. Do not turn the computer off."));
+                frame.progress(Rect::new(LEFT, HEIGHT - 52, wide, 6), 400);
             }
             Step::Done => {
-                if let Some(disk) = selected {
-                    let mut done = Text::EMPTY;
-                    done.push(b"GemOS is installed on ").push(disk.model()).push(b".");
-                    frame.icon(12, TOOLBAR + 24, Icon::System, GOOD);
-                    frame.text(38, TOOLBAR + 24, layout.width - 50, 14, INK, done.get());
-                }
-                frame.text(38, TOOLBAR + 52, layout.width - 50, FONT, MUTED,
-                           take_out(self.installed));
-                frame.text(38, TOOLBAR + 74, layout.width - 50, FONT, MUTED,
-                           b"New versions and apps come later through Version Manager.");
-                button(frame, layout.primary, Icon::System, b"Restart", ACCENT);
+                notice(frame, SIGN_DONE, ACCENT, t!("GemOS is installed"));
+                line(frame, 112, INK, take_out(self.installed));
+                frame.button(primary, look::MAIN, label);
             }
         }
-
-        frame.fill(layout.footer, PAPER_SHADED);
-        frame.fill(Rect::new(0, layout.footer.y, layout.width, 1), RULE);
         if self.status_error {
-            frame.fill(Rect::new(0, layout.footer.y + 1, 2, FOOTER - 1), ERROR);
+            line(frame, HEIGHT - 86, ERROR, self.status.get());
         }
-        frame.text(10, layout.footer.y + 4, layout.width - 20, FONT,
-                   if self.status_error { ERROR } else { INK }, self.status.get());
         window.present(frame)
     }
 }
 
-/// A button with an icon to the left of its label.
-fn button(frame: &mut Frame, area: Rect, icon: Icon, label: &[u8], color: u32) {
-    frame.fill(Rect::new(area.x + 1, area.y + 1, area.w - 2, area.h - 2), HEADER_PAPER);
-    frame.outline(area, RULE);
-    let width = 16 + 6 + text_width(label, FONT);
-    let x = area.x + (area.w - width) / 2;
-    frame.icon(x, area.y + (area.h - 16) / 2, icon, color);
-    frame.text(x + 22, area.y + (area.h - 15) / 2, area.w - (x - area.x) - 26, FONT, color,
-               label);
-}
+const LANGUAGES: [Rect; 2] = [Rect::new(LEFT - 8, HEIGHT - 50, 76, 28), Rect::new(LEFT + 68, HEIGHT - 50, 76, 28)];
 
-fn text_button(frame: &mut Frame, area: Rect, label: &[u8]) {
-    frame.fill(Rect::new(area.x + 1, area.y + 1, area.w - 2, area.h - 2), HEADER_PAPER);
-    frame.outline(area, RULE);
-    let width = text_width(label, FONT);
-    frame.text(area.x + (area.w - width) / 2, area.y + (area.h - 15) / 2, area.w - 8, FONT,
-               MUTED, label);
-}
+fn button_width(label: &[u8]) -> i32 { (text_width(label, STRONG) + 26).max(64) }
 
 // The drawing list lives outside the 8 KiB stack.
+static mut FRAME: Frame = Frame::new();
 static mut SETUP: Setup = Setup::new();
 
 fn run() -> Result<()> {
-    let window = Window::open(c"GemOS Setup", FIRST_WIDTH as u32, FIRST_HEIGHT as u32,
+    let window = Window::open_whole(c"\x01Install GemOS", WIDTH as u32, HEIGHT as u32,
                               Icon::Setup)?;
     // GemOS starts one thread in the process. Only this loop uses the state.
     let setup = unsafe { &mut *(&raw mut SETUP) };
@@ -436,7 +373,7 @@ fn run() -> Result<()> {
         }
         let event = window.wait_event(gemos::WAIT_FOREVER)?;
         dirty = match event {
-            Some(Event::CloseRequested) => return Ok(()),
+            Some(Event::CloseRequested) => false, // there is nothing else here
             Some(event) => setup.event(event, &window),
             None => false,
         };

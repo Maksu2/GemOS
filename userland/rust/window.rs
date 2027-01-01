@@ -51,7 +51,7 @@ pub struct Pointer {
 
 #[derive(Clone, Copy, Debug)]
 pub enum Event {
-    Key { key: Key, control: bool, alt: bool },
+    Key { key: Key, control: bool, alt: bool, shift: bool },
     CloseRequested,
     LeftPress(Pointer),
     RightPress(Pointer),
@@ -63,6 +63,8 @@ pub enum Event {
     FsChanged,
     /// A sheet was answered: the number of the button, 0 when cancelled.
     Answer(u32),
+    /// The colours of the system changed: `color` gives new ones.
+    Colors,
 }
 
 #[derive(Clone, Copy)]
@@ -365,6 +367,11 @@ unsafe extern "C" {
     fn gemos_rust_window_title(handle: i32, title: *const c_char) -> i32;
     fn gemos_rust_window_pixels(handle: i32, width: u32, height: u32) -> i32;
     fn gemos_rust_canvas_part(handle: i32, pixels: *const u32, stride: u32, x: i32, y: i32, w: i32, h: i32) -> i32;
+    fn gemos_rust_color(name: u32) -> u32;
+    fn gemos_rust_clipboard_put(text: *const u8, length: u32) -> i32;
+    fn gemos_rust_clipboard_get(text: *mut u8, capacity: u32) -> i32;
+    fn gemos_rust_window_actions(handle: i32, menu: *const Menu) -> i32;
+    fn gemos_rust_language(polish: i32) -> i32;
     fn gemos_rust_text_width(text: *const c_char, size: u32) -> i32;
 }
 
@@ -392,6 +399,18 @@ impl Window {
     pub fn answer(&self, path: &mut [u8; 128]) -> Result<usize> {
         syscall_result(unsafe { gemos_rust_window_answer(self.0, path.as_mut_ptr()) })?;
         Ok(path.iter().position(|&byte| byte == 0).unwrap_or(0))
+    }
+
+    /// Commands behind the small arrow left of the window's buttons. They
+    /// come back as `Event::Menu`.
+    pub fn actions(&self, items: &[MenuItem]) -> Result<()> {
+        if items.len() > MENU_LIMIT { return Err(INVALID); }
+        let mut menu = Menu {
+            x: 0, y: 0, count: items.len() as u32,
+            items: [MenuItem { action: 0, label: [0; MENU_LABEL_BYTES] }; MENU_LIMIT],
+        };
+        menu.items[..items.len()].copy_from_slice(items);
+        syscall_result(unsafe { gemos_rust_window_actions(self.0, &menu) }).map(|_| ())
     }
 
     pub fn title(&self, title: &CStr) {
@@ -457,6 +476,7 @@ impl Window {
                 key: Key::from_character(raw.character),
                 control: raw.modifiers & 1 != 0,
                 alt: raw.modifiers & 4 != 0,
+                shift: raw.modifiers & 2 != 0,
             },
             super::EVENT_CLOSE_REQUEST => Event::CloseRequested,
             3 => Event::LeftPress(pointer),
@@ -467,10 +487,25 @@ impl Window {
             8 => Event::Menu(raw.key_code),
             9 => Event::FsChanged,
             11 => Event::Answer(raw.key_code),
+            12 => Event::Colors,
             _ => return Ok(None),
         }))
     }
 }
+
+/// The colour a name of `theme` stands for now, for a program's own pixels
+pub fn color(name: u32) -> u32 { unsafe { gemos_rust_color(name) } }
+
+/// The one clipboard of all programs
+pub fn copy(text: &[u8]) { let _ = unsafe { gemos_rust_clipboard_put(text.as_ptr(), text.len() as u32) }; }
+/// Returns the length of the whole text, which may be more than fits.
+pub fn paste(out: &mut [u8]) -> usize {
+    unsafe { gemos_rust_clipboard_get(out.as_mut_ptr(), out.len() as u32) }.max(0) as usize
+}
+
+/// Whether the interface speaks Polish (else English)
+pub fn polish() -> bool { unsafe { gemos_rust_language(-1) != 0 } }
+pub fn set_polish(polish: bool) { let _ = unsafe { gemos_rust_language(polish.into()) }; }
 
 pub fn text_width(text: &[u8], size: u32) -> i32 {
     let buffer = label::<TEXT_BYTES>(text);

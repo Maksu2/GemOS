@@ -43,16 +43,6 @@ pub struct Cell {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error { Malformed, Unsupported, TooLarge }
 
-impl Error {
-    pub fn message(self) -> &'static str {
-        match self {
-            Self::Malformed => "Invalid RTF. The document is unchanged.",
-            Self::Unsupported => "Unsupported RTF. Rich Text opens its own subset.",
-            Self::TooLarge => "RTF is too large. Limit 16,384 characters / 1 MiB.",
-        }
-    }
-}
-
 const HEADER: &str = "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1";
 const FONT_TABLE: &[u8] = b"{\\fonttbl";
 

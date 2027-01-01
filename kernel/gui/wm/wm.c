@@ -10,6 +10,7 @@
 #include "../../ui/theme.h"
 #include "../../ui/ui_scale.h"
 #include "../../include/gui_loop.h"
+#include "../../setup/setup.h"
 #include "../sheet.h"
 #include "../topbar/topbar.h"
 #include "../../ui/kit.h"
@@ -536,6 +537,7 @@ static bool wm_has_actions(const window_t *win) {
 }
 
 static int wm_control_count(const window_t *win) {
+  if (setup_mode()) return 0; /* the installer stays until it is done */
   return ((win->flags & WINDOW_FLAG_NO_RESIZE) ? 2 : 3) + (wm_has_actions(win) ? 1 : 0);
 }
 

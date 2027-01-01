@@ -124,6 +124,18 @@ int32_t gemos_rust_window_open(const char *title, uint32_t width, uint32_t heigh
   return gemos_syscall4(SYS_window_open, (uintptr_t)title, width, height, icon);
 }
 
+uint32_t gemos_rust_color(uint32_t name) { return (uint32_t)gemos_syscall1(SYS_color, name); }
+int32_t gemos_rust_clipboard_put(const char *text, uint32_t length) {
+  return gemos_syscall2(SYS_clipboard_put, (uintptr_t)text, length);
+}
+int32_t gemos_rust_clipboard_get(char *text, uint32_t capacity) {
+  return gemos_syscall2(SYS_clipboard_get, (uintptr_t)text, capacity);
+}
+int32_t gemos_rust_window_actions(int32_t handle, const void *menu) {
+  return gemos_syscall2(SYS_window_actions, (uintptr_t)handle, (uintptr_t)menu);
+}
+int32_t gemos_rust_language(int32_t polish) { return gemos_syscall1(SYS_language, (uintptr_t)polish); }
+
 int32_t gemos_rust_window_sheet(int32_t handle, const void *sheet) {
   return gemos_syscall2(SYS_window_sheet, (uintptr_t)handle, (uintptr_t)sheet);
 }

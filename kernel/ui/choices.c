@@ -2,6 +2,7 @@
 #include "palette.h"
 #include "words.h"
 #include "../../drivers/serial.h"
+#include "../console.h"
 #include "../fs/disk_work.h"
 #include "../fs/gemfs.h"
 #include "../include/gui_loop.h"
@@ -52,6 +53,7 @@ static void changed(void) {
   text[13] = ui_dark() ? '1' : '0';
   if (ui_words_polish()) memcpy(text + 20, "pl", 2);
   kernel_request_redraw();
+  console_colors_changed();
   if (gemfs_available()) (void)disk_work_submit(save, text, sizeof(text));
 }
 

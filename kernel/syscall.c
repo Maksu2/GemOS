@@ -26,7 +26,10 @@
 #include "pkg/package.h"
 #include "setup/setup.h"
 #include "gfx/font/font.h"
+#include "include/gui_loop.h"
+#include "ui/choices.h"
 #include "ui/palette.h"
+#include "ui/words.h"
 #include "../include/gemos/console_abi.h"
 #include <gemos/fs_abi.h>
 #include <gemos/memory_abi.h>
@@ -1047,8 +1050,31 @@ void syscall_interrupt_handler(registers_t *regs) {
     regs->eax = (uint32_t)setup_install(regs->ebx);
     break;
   case SYS_restart:
-    regs->eax = (uint32_t)setup_restart();
+    if (setup_mode() || !package_wants_restart()) regs->eax = (uint32_t)setup_restart();
+    else {
+      kernel_request_restart();
+      regs->eax = GEMOS_OK;
+    }
     break;
+  case SYS_color:
+    regs->eax = ui_color(regs->ebx);
+    break;
+  case SYS_language:
+    if ((int32_t)regs->ebx >= 0) {
+      if (setup_mode()) ui_choose_polish(regs->ebx != 0);
+      else { regs->eax = (uint32_t)GEMOS_ERR_DENIED; break; }
+    }
+    regs->eax = ui_words_polish();
+    break;
+  case SYS_words: {
+    char text[128];
+    if (!copy_user_string(text, (const char *)regs->ebx, sizeof(text))) { regs->eax = (uint32_t)GEMOS_ERR_FAULT; break; }
+    const char *shown = ui_words(text);
+    size_t length = strlen(shown) + 1;
+    regs->eax = length > regs->edx ? (uint32_t)GEMOS_ERR_TOO_BIG :
+                copy_to_user((void *)regs->ecx, shown, length) ? GEMOS_OK : (uint32_t)GEMOS_ERR_FAULT;
+    break;
+  }
   case SYS_memory:
     regs->eax = (uint32_t)syscall_memory(regs->ebx, (uintptr_t)regs->ecx);
     break;

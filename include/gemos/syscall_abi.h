@@ -78,6 +78,14 @@ enum {
    * put(text, bytes); get(buffer, capacity) returns its length */
   SYS_clipboard_put = 52,
   SYS_clipboard_get = 53,
+  /* -1: returns 1 when the interface speaks Polish, 0 for English. 0 and 1
+   * choose it, only while GemOS is being installed. */
+  SYS_language = 54,
+  /* (text, buffer, capacity): a text of the interface in the chosen language */
+  SYS_words = 55,
+  /* (name of kernel/ui/theme.h): the colour it stands for now, for a program
+   * that draws pixels; GEMOS_WINDOW_COLORS tells when it changes */
+  SYS_color = 56,
 };
 
 /* timeout_ms for SYS_console_wait_event: no timeout */
