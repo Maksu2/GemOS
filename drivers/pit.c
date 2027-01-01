@@ -13,8 +13,10 @@ static volatile uint64_t global_ticks = 0;
 void pit_tick(void) {
   global_ticks++;
 
-  /* Push Timer Event every 10 ticks (10ms) to avoid spamming the queue */
-  if (global_ticks % 10 == 0) {
+  /* Every 10 ms the GUI loop gets an event to wake it for the next frame.
+   * One that waits already does: more of them filled the queue while the
+   * system started, and the first clicks and keys were lost. */
+  if (global_ticks % 10 == 0 && !event_pending()) {
     event_t ev;
     ev.type = EVENT_TIMER_TICK;
     ev.data.timer.tick_count = global_ticks;
