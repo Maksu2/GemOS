@@ -314,7 +314,7 @@ docs/       GitHub Pages site, the code audit and the GemFS format
 
 ## Roadmap
 
-The plan is in [docs/ROADMAP.md](docs/ROADMAP.md), in Polish. The system itself comes first now: making it more useful day to day. The ideas being weighed:
+The plan is in [docs/ROADMAP.md](docs/ROADMAP.md). The system itself comes first now: making it more useful day to day. The ideas being weighed:
 
 - a USB mouse, with a wheel
 - writing to USB sticks, a bin and search in Files
@@ -335,7 +335,7 @@ Not planned: 64 bits, several processors, POSIX compatibility and dynamic linkin
 | [INTERFACE](docs/INTERFACE.md) | How the desktop and the programs are drawn |
 | [CANVAS](docs/CANVAS.md), [PHOTOS](docs/PHOTOS.md), [RICH-TEXT](docs/RICH-TEXT.md) | The larger programs |
 | [USB-FILES](docs/USB-FILES.md), [UTF8](docs/UTF8.md) | USB sticks in Files, Polish letters |
-| [AGENTS](AGENTS.md) | The most detailed description of the code, in Polish |
+| [AGENTS](AGENTS.md) | The most detailed description of the code and the tests |
 
 Project site: http://gemos.maksu.online
 

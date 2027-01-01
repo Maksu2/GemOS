@@ -1,42 +1,40 @@
-# Polskie litery w GemOS 0.8
+# Polish letters
 
-Prawy Alt (AltGr) z A, C, E, L, N, O, S, X i Z wpisuje odpowiednio ą,
-ć, ę, ł, ń, ó, ś, ź i ż. Shift zmienia wielkość liter jak przy zwykłym
-pisaniu. Zapis, kopiowanie, cofanie i pozostałe skróty nadal używają Ctrl.
+Right Alt (AltGr) with A, C, E, L, N, O, S, X and Z types ą, ć, ę, ł, ń, ó, ś,
+ź and ż. Shift changes the case as usual. Save, copy, undo and the other
+shortcuts still use Ctrl.
 
-## Pliki i nazwy
+## Files and names
 
-- Edytor trzyma tekst w UTF-8. Limit dokumentu wynosi 128 KiB danych.
-  Kursor, usuwanie, zawijanie i zaznaczanie liczą punkty kodowe. Szukanie
-  ignoruje wielkość liter ASCII i polskiego alfabetu. Przy otwieraniu każdy
-  wadliwy bajt UTF-8 zastępuje `?`. CRLF staje się LF, tabulator spacją.
-  Program sygnalizuje zmiany i zapisuje je dopiero na żądanie. Bajt NUL
-  powoduje odmowę otwarcia dokumentu jako tekstu.
-- Nazwa GemFS zajmuje do 55 bajtów UTF-8, a cała ścieżka do 127 bajtów.
-  Porównanie nazw jest bajtowe. Istniejące nazwy można odczytać i zmienić.
-  Nowe nazwy i cele zmiany nazwy muszą mieć poprawne UTF-8. Uszkodzone
-  bajty w starych wpisach są zastępowane przy wyświetlaniu.
-- Files odczytuje nazwę VFAT do 255 jednostek UTF-16. Sprawdza kolejność
-  wpisów, sumę kontrolną, znaki uzupełnienia i pary surogatów. Wadliwy LFN
-  ustępuje poprawnemu aliasowi 8.3. Jeśli nazwa przekracza limit GemFS,
-  Files skraca ją między znakami i dopisuje identyfikator `~xxxxxxxx`.
-  Krótkie rozszerzenie pliku jest zachowywane. Zbyt długa ścieżka wewnątrz
-  kopiowanego drzewa przerywa kopiowanie całego drzewa.
-- Ścieżki z polskimi znakami działają w Photos i Paint. Obsługę obrazów
-  ograniczają formaty i rozmiary przyjęte w etapie 0.6.
+- The Editor keeps its text in UTF-8. A document can hold 128 KiB. The cursor,
+  deleting, wrapping and selection count code points. Find ignores the case of
+  ASCII and Polish letters. When a file is opened, `?` replaces each bad UTF-8
+  byte, CRLF becomes LF and a tab becomes a space. The program marks the text
+  as changed and saves it only when asked. A file with a NUL byte is not opened
+  as text.
+- A GemFS name takes up to 55 bytes of UTF-8, and a whole path up to 127.
+  Names are compared byte by byte. Existing names can be read and changed. New
+  names and the targets of a rename must be valid UTF-8. Damaged bytes in old
+  entries are replaced when shown.
+- Files reads a VFAT name of up to 255 UTF-16 units. It checks the order of the
+  entries, the checksum, the padding and surrogate pairs. A bad long name gives
+  way to a valid 8.3 alias. When a name is over the limit of GemFS, Files cuts
+  it between characters and adds an identifier, `~xxxxxxxx`. A short extension
+  is kept. A path that is too long inside a copied tree stops the copying of
+  the whole tree.
+- Paths with Polish letters work in Photos and Paint.
 
-## Konsola i ABI
+## Console and ABI
 
-Siatka konsoli wyświetla polskie litery z fontu systemowego. Każdy punkt
-kodowy zajmuje jedną komórkę. Zakres tego etapu obejmuje gotowe polskie
-litery, bez normalizacji Unicode, łączenia znaków w klastry i zmiennej
-szerokości komórek. Glify spoza fontu korzystają ze znaku zastępczego.
-Konsola startowa BIOS-u pozostaje ASCII.
+The console grid shows Polish letters from the system font. Each code point
+takes one cell. Ready-made Polish letters are covered, without Unicode
+normalization, grapheme clusters or cells of varying width. Glyphs outside the
+font get a replacement sign. The start-up console with the BIOS font stays
+ASCII.
 
-Do istniejących wywołań otwierających okna dodano flagi
-`GEMOS_CONSOLE_FLAG_UNICODE` i `GEMOS_WINDOW_UNICODE`. Aplikacje zgłaszające
-flagę dostają punkt kodowy w zdarzeniu i mogą używać 16-bitowego pola
-`flags` komórki jako wartości Unicode. Układ komunikatów, numery wywołań,
-komórki ASCII i format GemFS są zgodne ze starszą wersją. Strumień
-`console_write` odczytuje UTF-8 także z sekwencji rozdzielonych między
-wywołaniami.
+The calls that open windows have the flags `GEMOS_CONSOLE_FLAG_UNICODE` and
+`GEMOS_WINDOW_UNICODE`. Programs that pass the flag get a code point in the
+event and may use the 16-bit `flags` field of a cell as a Unicode value. The
+layout of messages, the call numbers, ASCII cells and the format of GemFS are
+compatible with the earlier version. The `console_write` stream reads UTF-8
+also from sequences split between calls.

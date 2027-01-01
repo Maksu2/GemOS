@@ -13,7 +13,7 @@ floppy's, each with the icon of its drive), and installs a package with
 To update GemOS: copy `GemOS-*.gpk` of a newer release (or `GEMOS.GPK`
 from `make all`) to a USB stick. Boot from the hard disk, plug the stick in once the desktop appears, and open Version Manager.
 Choose **Update**, wait for it to finish, remove the stick, and restart. The install CD of a release holds the same package,
-so a newer CD in the drive does it too. See [backup and recovery](STABILITY-RC.md#aktualizacja-i-odzyskiwanie).
+so a newer CD in the drive does it too. See [backup and recovery](STABILITY-RC.md#updating-and-recovery).
 
 ## The system disk
 
