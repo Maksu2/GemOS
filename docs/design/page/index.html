@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GemOS 2.0, komplet ekranów</title>
+<meta name="claude:search" content="The complete set of screens for GemOS 2.0, a hobby desktop operating system: one working desktop with files, editor, rich text, paint, photos, terminal, task manager, versions, settings, log, dialogs, installer and start-up, plus a sheet of controls, a set of icons and a website mock-up. UI design, desktop OS concept, design system.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap">
+<style>
+:root{color-scheme:light dark;--page:light-dark(#fff,#101312);--ink:light-dark(#16211d,#f1f4f3);--dim:light-dark(#586460,#a3ada9);--line:light-dark(#dfe5e2,#2c3432);--soft:light-dark(#eff3f1,#1b2120);--card:light-dark(#fff,#323b38);--mark:light-dark(var(--accent),var(--glow));--accent:#0b7a5e;--glow:#5dd3aa;--pad:max(16px,2.5vw)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--page);color:var(--ink);font:400 16px/1.55 'Hanken Grotesk',system-ui,sans-serif;overflow-x:clip}
+h1,h2{margin:0;font-weight:700;letter-spacing:-.022em;line-height:1.1;text-wrap:balance}
+p{margin:0}
+button,input{font:inherit;color:inherit}
+:focus-visible,input:focus-visible+span{outline:3px solid var(--mark);outline-offset:2px}
+main{max-width:calc(1240px + 2*var(--pad));margin:0 auto;padding:clamp(20px,2.6vw,34px) var(--pad) clamp(32px,5vw,72px)}
+header{margin-bottom:clamp(16px,1.8vw,24px)}
+h1{font-size:clamp(28px,3vw,38px)}
+header p{margin-top:8px;color:var(--dim)}
+.work{display:grid;grid-template-columns:minmax(0,800px) minmax(330px,1fr);gap:clamp(24px,3vw,44px);align-items:start}
+.stage canvas{display:block;width:100%;max-width:800px;height:auto;border-radius:10px;cursor:none;touch-action:pan-y pinch-zoom}
+.stage canvas[data-by]{outline:none}
+.stage:fullscreen,.over{background:#000;overflow:hidden}
+.over{position:fixed!important;inset:0;z-index:9}
+.stage:fullscreen canvas,.over canvas{max-width:none;border-radius:0;position:absolute;left:50%;top:50%;translate:-50% -50%}
+.stage canvas[data-turned]{rotate:90deg}
+#leave{display:none;position:absolute;top:12px;right:12px;min-height:44px;padding:0 18px;border:0;border-radius:10px;background:#fff;color:#16211d;font-weight:600}
+.over #leave{display:block}
+@media(hover:none),(pointer:coarse){.stage:fullscreen #leave{display:block}}
+
+.knobs{display:grid;gap:10px}
+.knob{display:grid;grid-template-columns:78px minmax(0,1fr);align-items:center}
+.knob>span{font-weight:600;font-size:15px}
+.knob>div{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}
+label{position:relative;display:block;cursor:pointer}
+input[type=radio]{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer}
+label span{display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;text-align:center}
+.seg>div{background:var(--soft);border-radius:12px;padding:3px}
+.seg label span{border-radius:9px;min-height:40px;font-size:15px;color:var(--dim)}
+.seg label:hover span{color:var(--ink)}
+.seg input:checked+span{background:var(--card);color:var(--ink);font-weight:600;box-shadow:0 1px 3px rgb(0 0 0/.16)}
+.seg b{font-weight:600;font-size:16px}
+.corners i{width:14px;height:14px;border:solid currentColor;border-width:2.5px 0 0 2.5px}
+.cards{grid-template-columns:minmax(0,1fr);gap:8px;margin-bottom:4px}
+.cards>div{gap:10px}
+.cards label span{flex-direction:column;gap:8px;padding:13px 4px 9px;border-radius:14px;background:var(--soft);font-size:14px;color:var(--dim)}
+.cards canvas{width:88%;max-width:124px;height:auto}
+.cards input:checked+span{background:var(--page);color:var(--ink);font-weight:600;box-shadow:inset 0 0 0 2px var(--mark)}
+.dots>div{justify-content:space-between;grid-auto-columns:44px}
+.dots label span{width:34px;height:34px;min-height:0;margin:5px;border-radius:50%}
+.dots input:checked+span{box-shadow:0 0 0 3px var(--page),0 0 0 5.5px var(--mark)}
+.knobs button{min-height:46px;padding:0 16px;border-radius:12px;border:0;background:var(--soft);font-weight:600;cursor:pointer}
+.knobs button:hover{background:var(--line)}
+.knobs #copy{background:var(--accent);color:#fff;margin-top:8px}
+.knobs #copy:hover{filter:brightness(.92)}
+.more{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#said{min-height:1.5em;color:var(--dim);font-size:14px;line-height:1.45;overflow-wrap:anywhere}
+
+.notes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(24px,4vw,64px);margin-top:clamp(28px,3.4vw,48px);max-width:1080px}
+.notes h2{font-size:22px;margin-bottom:10px}
+.notes p+p{margin-top:10px}
+.touch{display:none}
+@media(hover:none),(pointer:coarse){.touch{display:inline}.mouse{display:none}}
+@media(max-width:1159px){.work{display:block}.left{display:contents}.stage canvas{margin:0 auto}.knobs{max-width:560px;margin:22px auto 0}header{max-width:800px;margin-inline:auto}.notes{max-width:800px;margin-inline:auto}}
+@media(max-width:1159px) and (min-height:640px){.stage{position:sticky;top:0;z-index:2;background:linear-gradient(var(--page) 94%,transparent);padding:10px 0 18px;margin:-10px 0 -18px}}
+@media(max-width:700px){.notes{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:430px){.corners i{display:none}.cards label span{font-size:13px}.seg label span{font-size:14px}.knob{grid-template-columns:70px minmax(0,1fr)}.cards{grid-template-columns:minmax(0,1fr)}}
+.side{display:grid;gap:18px}
+.scenes{display:grid;gap:10px}
+.group{display:grid;grid-template-columns:78px minmax(0,1fr);gap:0}
+.group>span{font-weight:600;font-size:15px;line-height:34px}
+.group>div{display:flex;flex-wrap:wrap;gap:6px}
+.scenes button{min-height:34px;padding:0 12px;border:0;border-radius:10px;background:var(--soft);font-size:14px;cursor:pointer}
+.scenes button:hover{background:var(--line)}
+.scenes button[aria-pressed=true]{background:var(--accent);color:#fff;font-weight:600}
+.site{margin-top:clamp(28px,3.4vw,48px)}
+.site h2{font-size:22px;margin-bottom:8px}
+.site p{color:var(--dim);max-width:70ch;margin-bottom:16px}
+.site iframe{display:block;width:100%;height:min(780px,86vh);border:1px solid var(--line);border-radius:14px;background:#fff}
+@media(max-width:1159px){.side{max-width:640px;margin:20px auto 0}.site{max-width:800px;margin-inline:auto}}
+@media(max-width:1159px),(pointer:coarse){.scenes button{min-height:44px;padding:0 14px}.group>span{line-height:44px}}
+@media(max-width:430px){.group{grid-template-columns:minmax(0,1fr)}.group>span{line-height:28px}}
+</style>
+</head>
+<body>
+<main>
+  <div class="work">
+    <div class="left">
+      <header>
+        <h1>GemOS 2.0, komplet ekranów</h1>
+        <p>Wszystko w&nbsp;twoim ustawieniu: znaki, Hanken, mniejszy tekst, szmaragd. <span class="mouse">To dalej jeden działający pulpit: maluj, zapisuj, zamykaj z&nbsp;niezapisanymi zmianami, przejdź instalator do końca.</span><span class="touch">To dalej jeden działający pulpit, stukaj śmiało.</span></p>
+      </header>
+      <div class="stage"><canvas id="desk" width="1600" height="1200" tabindex="0" role="application" aria-label="Pulpit GemOS 2.0"></canvas><button id="leave" type="button">Zamknij</button></div>
+    </div>
+    <div class="side">
+      <nav class="scenes" aria-label="Ekrany"><div class="group" role="group" aria-label="Pulpit"><span>Pulpit</span><div><button type="button" value="desktop" aria-pressed="true">Pulpit</button><button type="button" value="start" aria-pressed="false">Start</button><button type="button" value="files" aria-pressed="false">Pliki i&nbsp;menu</button></div></div><div class="group" role="group" aria-label="Programy"><span>Programy</span><div><button type="button" value="editor" aria-pressed="false">Edytor</button><button type="button" value="rich" aria-pressed="false">Rich Text</button><button type="button" value="paint" aria-pressed="false">Paint</button><button type="button" value="photos" aria-pressed="false">Zdjęcia</button><button type="button" value="terminal" aria-pressed="false">Terminal</button><button type="button" value="tasks" aria-pressed="false">Zadania</button><button type="button" value="load" aria-pressed="false">Wydajność</button><button type="button" value="versions" aria-pressed="false">Wersje</button><button type="button" value="settings" aria-pressed="false">Ustawienia</button><button type="button" value="computer" aria-pressed="false">Ten komputer</button><button type="button" value="log" aria-pressed="false">Dziennik</button></div></div><div class="group" role="group" aria-label="Pytania"><span>Pytania</span><div><button type="button" value="save" aria-pressed="false">Zapisz jako</button><button type="button" value="open" aria-pressed="false">Otwórz</button><button type="button" value="question" aria-pressed="false">Niezapisane</button><button type="button" value="remove" aria-pressed="false">Usuwanie</button></div></div><div class="group" role="group" aria-label="Przed i&nbsp;po"><span>Przed i&nbsp;po</span><div><button type="button" value="setup" aria-pressed="false">Instalator</button><button type="button" value="boot" aria-pressed="false">Start komputera</button><button type="button" value="off" aria-pressed="false">Wyłączanie</button></div></div><div class="group" role="group" aria-label="Części"><span>Części</span><div><button type="button" value="controls" aria-pressed="false">Kontrolki</button><button type="button" value="signs" aria-pressed="false">Znaki</button></div></div></nav>
+      <form class="knobs" onsubmit="return false">
+        <div class="knob dots" role="radiogroup" aria-labelledby="k-stone"><span id="k-stone">Kolor</span><div><label title="Szmaragd"><input type="radio" name="stone" value="0" aria-label="Szmaragd" checked><span style="background:linear-gradient(#0f7c61,#064a3a)"></span></label><label title="Szafir"><input type="radio" name="stone" value="1" aria-label="Szafir"><span style="background:linear-gradient(#2c5fd4,#14357f)"></span></label><label title="Rubin"><input type="radio" name="stone" value="2" aria-label="Rubin"><span style="background:linear-gradient(#b82753,#6d0f2f)"></span></label><label title="Ametyst"><input type="radio" name="stone" value="3" aria-label="Ametyst"><span style="background:linear-gradient(#7146bd,#3f2176)"></span></label><label title="Bursztyn"><input type="radio" name="stone" value="4" aria-label="Bursztyn"><span style="background:linear-gradient(#bd7010,#7a3f05)"></span></label><label title="Onyks"><input type="radio" name="stone" value="5" aria-label="Onyks"><span style="background:linear-gradient(#414859,#1c202a)"></span></label></div></div>
+        <div class="knob seg" role="radiogroup" aria-labelledby="k-light"><span id="k-light">Jasność</span><div><label><input type="radio" name="dark" value="false" checked><span>Jasny</span></label><label><input type="radio" name="dark" value="true"><span>Ciemny</span></label></div></div>
+        <div class="knob seg" role="radiogroup" aria-labelledby="k-lang"><span id="k-lang">Język</span><div><label><input type="radio" name="lang" value="pl" checked><span>Polski</span></label><label><input type="radio" name="lang" value="en"><span>English</span></label></div></div>
+        <div class="knob seg" role="radiogroup" aria-labelledby="k-dense"><span id="k-dense">Ekran</span><div><label><input type="radio" name="k" value="2" checked><span>Full HD</span></label><label><input type="radio" name="k" value="1"><span>Toshiba</span></label></div></div>
+        <button id="full" type="button">Pełny ekran</button>
+      </form>
+    </div>
+  </div>
+  <section class="site"><h2>Strona</h2><p>Ten sam język co system, z&nbsp;żywym pulpitem na samej górze. W&nbsp;prawdziwej wersji będzie to prawdziwy GemOS, a&nbsp;nie makieta. Przewiń ją w&nbsp;środku.</p><iframe src="strona.html" title="Makieta strony GemOS" loading="lazy"></iframe></section>
+  <div class="notes">
+    <section><h2>Co jest prawdą</h2>
+      <p>Ekrany pokazują to, co GemOS już umie, i&nbsp;cztery rzeczy z&nbsp;planu: wspólne okno otwierania i&nbsp;zapisu, jedne Ustawienia zamiast osobnych programów, zmianę koloru z&nbsp;ciemnym trybem oraz polski i&nbsp;angielski do wyboru.</p>
+      <p>Pliki, liczby i&nbsp;dziennik są przykładowe. Szybkość na K6-2 sprawdzę na laptopie, zanim przepiszę pierwszy program.</p></section>
+    <section><h2>Co dalej</h2>
+      <p>Jeśli przyjmujesz ten komplet, trafia do repo jako wzorzec i&nbsp;zaczynam kod: najpierw próba szybkości na Toshibie, potem kontrolki, potem program po programie.</p>
+      <p>Jeśli coś przeszkadza, napisz, na którym ekranie i&nbsp;co. Poprawię, zanim powstanie choć linijka C.</p></section>
+  </div>
+</main>
+<script src="font.js"></script>
+<script src="engine.js"></script>
+<script src="icons.js"></script>
+<script src="content.js"></script>
+<script src="look.js"></script>
+<script src="words.js"></script>
+<script src="apps.js"></script>
+<script src="sheets.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

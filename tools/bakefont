@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Turn baked letters of the GemOS 2.0 look (docs/design/page/font.js) into a
+C header: bakefont OUT.h NAME=FACE/CUT [NAME=FACE/CUT...]
+
+Each cut holds its letters at one pixel a point, every letter in up to four
+sideways positions, four bits of coverage a pixel. Standard library only.
+"""
+
+import base64
+import json
+import os
+import sys
+
+SOURCE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                      "..", "docs", "design", "page", "font.js")
+
+
+def numbers(values):
+    text = [str(v) for v in values]
+    return "\n".join("  " + ",".join(text[i:i + 24]) + ","
+                     for i in range(0, len(text), 24))
+
+
+def cut(out, name, face, size, entry):
+    order = sorted(range(len(entry["c"])), key=lambda n: entry["c"][n])
+    data = base64.b64decode(entry["d"])
+    starts, at = [], 0
+    for glyph in entry["g"]:
+        starts.append(at)
+        for i in range(1, len(glyph), 4):
+            at += (glyph[i + 2] + 1) // 2 * glyph[i + 3]
+    assert at == len(data), name
+    codes = [entry["c"][n] for n in order]
+    phases = {(len(g) - 1) // 4 for g in entry["g"]}
+    assert len(phases) == 1 and len(codes) < 256, name
+    phases = phases.pop()
+    cells = []
+    for n in order:
+        glyph, at = entry["g"][n], starts[n]
+        for i in range(1, len(glyph), 4):
+            left, top, width, height = glyph[i:i + 4]
+            cells.append("{%d,%d,%d,%d,%d}" % (at, left, top, width, height))
+            at += (width + 1) // 2 * height
+    index = {c: i for i, c in enumerate(codes)}
+    kern = sorted((index[p[0]] << 8 | index[p[1]], round(v * size * 64 / 1000))
+                  for p, v in face["kern"].items() if p[0] in index and p[1] in index)
+    kern = [(k, v) for k, v in kern if v]
+    out.append("static const uint16_t %s_codes[] = {\n%s\n};" % (name, numbers(map(ord, codes))))
+    out.append("static const uint16_t %s_advance[] = {\n%s\n};"
+               % (name, numbers(entry["g"][n][0] for n in order)))
+    out.append("static const baked_cell_t %s_cells[] = {\n%s\n};" % (name, numbers(cells)))
+    out.append("static const uint16_t %s_pairs[] = {\n%s\n};" % (name, numbers(k for k, _ in kern) or "  0"))
+    out.append("static const int8_t %s_kern[] = {\n%s\n};" % (name, numbers(v for _, v in kern) or "  0"))
+    out.append("static const uint8_t %s_data[] = {\n%s\n};" % (name, numbers(data)))
+    out.append("static const baked_font_t %s = {%d, %d, %d, %d, %s_codes, %s_advance, "
+               "%s_cells, %s_pairs, %s_kern, %s_data};\n"
+               % ((name, len(codes), phases, entry["cap"], len(kern)) + (name,) * 6))
+
+
+def main():
+    if len(sys.argv) < 3:
+        sys.exit(__doc__)
+    with open(SOURCE, encoding="utf-8") as source:
+        text = source.read()
+    fonts = json.loads(text[text.index("{"):text.rindex("}") + 1])
+    out = ["/* Made by tools/bakefont from docs/design/page/font.js. The typefaces "
+           "are under the\n * SIL Open Font License 1.1. */",
+           "typedef struct { uint32_t at; int8_t left, top; uint8_t width, height; } baked_cell_t;",
+           "typedef struct {\n  uint16_t count, phases, cap, pairs;\n  const uint16_t *codes, *advance;"
+           " /* advance in 1/64 px */\n  const baked_cell_t *cells; /* phases for each letter */\n"
+           "  const uint16_t *pair; /* left << 8 | right, sorted */\n  const int8_t *kern; "
+           "/* 1/64 px */\n  const uint8_t *data;\n} baked_font_t;\n"]
+    for argument in sys.argv[2:]:
+        name, _, source = argument.partition("=")
+        face, _, which = source.partition("/")
+        cut(out, name, fonts[face], int(which.rstrip("abcdefghijklmnopqrstuvwxyz")),
+            fonts[face]["f"][which]["1"])
+    with open(sys.argv[1], "w", encoding="utf-8") as target:
+        target.write("\n".join(out))
+
+
+if __name__ == "__main__":
+    main()

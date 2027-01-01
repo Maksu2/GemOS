@@ -1,6 +1,6 @@
 # GemOS — roadmapa
 
-Stan na 21 grudnia 2026: wydane jest 1.1.0, trwa 1.1.1 (same poprawki), a następny duży krok autor wybierze po nim. Zastępuje kolejność prac z [audytu](AUDIT-2026-09.md) (§8.2): jego etapy 0–5 są zrobione. Każdy etap dostaje przed startem osobny, szczegółowy plan i rusza dopiero po akceptacji autora.
+Stan na 1 stycznia 2027: wydane jest 1.1.0, 1.1.1 (same poprawki) jest gotowe do wydania, a następny duży krok to [2.0](#20--wygląd-od-zera). Zastępuje kolejność prac z [audytu](AUDIT-2026-09.md) (§8.2): jego etapy 0–5 są zrobione. Każdy etap dostaje przed startem osobny, szczegółowy plan i rusza dopiero po akceptacji autora.
 
 ## Dokąd idziemy
 
@@ -52,7 +52,19 @@ Zasady:
 
 Na Toshibie w grudniu działała wersja 1.0 albo nowsza. Punkty „Na Toshibie” z etapów 0.7–1.1 nie mają jeszcze zapisanych wyników.
 
-## 1.1.1 — poprawki (teraz)
+## 2.0 — wygląd od zera
+
+**Cel:** cały system w nowym, spokojnym wyglądzie, po polsku i angielsku. Wzorzec to [makiety przyjęte przez autora](design/README.md).
+
+1. **Próba szybkości na Toshibie** (`make probe`, paczka `PROBE.GPK`). Jeśli miękkie cienie są za wolne, upraszczamy je, zanim powstanie reszta.
+2. **Klocki:** program wysyła listę kontrolek, jądro je układa, rysuje i obsługuje. Litery wypieczone na hoście, kolory przełączane na żywo, napisy PL/EN w jednej tabeli.
+3. **Pulpit:** ramki okien, dok, Start, uruchamianie i wyłączanie.
+4. **Programy po kolei:** Files z oknami Otwórz i Zapisz, edytor, Terminal, log, Paint, Zdjęcia, Rich Text, Ustawienia, Menedżer zadań, Wersje, instalator.
+5. **Porządki i wydanie.** Stare rysowanie znika, a wersja wychodzi dopiero w całości.
+
+Potem nowa strona: jedna, z GemOS-em działającym w przeglądarce.
+
+## 1.1.1 — poprawki
 
 **Cel:** Toshiba startuje z pendrive'em w porcie, litery nie mają dziur, a CI pilnuje wszystkiego, co już działa.
 
@@ -61,6 +73,7 @@ Na Toshibie w grudniu działała wersja 1.0 albo nowsza. Punkty „Na Toshibie�
 - **Loader** nie czeka w nieskończoność na kontroler klawiatury, naprawdę sprawdza A20 i pisze nazwę każdego kroku, zanim go zacznie.
 - **Loader jedzie z aktualizacją.** Do tej pory paczka podmieniała tylko jądro. Nowy loader trafia obok starego i przełącza się jednym zapisem ([PACKAGES.md](PACKAGES.md#the-loader)). Shift przy starcie uruchamia poprzedni.
 - **Dysk** działa dalej po sektorze, którego nie da się odczytać. Wcześniej jeden taki sektor blokował go do restartu.
+- **Pierwsze kliknięcia** po starcie nie giną. Zegar zapychał kolejkę zdarzeń, gdy start trwał dłużej niż 2,5 sekundy.
 - **Zegar w QEMU** nie zwalnia, gdy jądro na coś czeka. Szukanie pendrive'a za dwoma hubami trwało przez to kilkanaście sekund i czasem się nie udawało, teraz trwa ćwierć sekundy. Znalazł to nowy test w CI.
 - **Litery** z nachodzących na siebie kresek (A, D, K, t, 4 i inne) nie mają już szpar na złączach, a w Terminalu i edytorze przy 800×600 wracają poprzeczki w „t”, „f” i „z”.
 - **Testy** dziewięciu funkcji, uruchamiane dotąd ręcznie, chodzą w CI, a z nimi aktualizacja z 1.0.0-rc1 i z 1.1.0.

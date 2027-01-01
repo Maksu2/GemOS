@@ -256,7 +256,7 @@ $(call obj,kernel/entry.S): VERSION
 # Targets
 # =============================================================================
 
-.PHONY: all install-cd clean run run-setup run-cd debug info selftest rust run-rust test-rust check-cpu
+.PHONY: all probe install-cd clean run run-setup run-cd debug info selftest rust run-rust test-rust check-cpu
 
 # Keep intermediate files (e.g. build/uterm_image.bin) instead of deleting them
 .SECONDARY:
@@ -373,6 +373,28 @@ $(BUILD_DIR)/RICHTEXT.ELF: $(RUST_RUNTIME) $(RUST_BUILD_DIR)/librichtext.a $(USE
 $(RICHTEXT_PACKAGE): $(BUILD_DIR)/RICHTEXT.ELF $(RICHTEXT_FONTS) tools/mkgpk VERSION
 	tools/mkgpk app $@ --name rich-text --title 'Rich Text' --version $(GEMOS_VERSION) \
 	  --program RICHTEXT.ELF $(BUILD_DIR)/RICHTEXT.ELF $(RICHTEXT_FONTS)
+
+# The speed probe for the GemOS 2.0 look: a package of its own, not part of
+# a release. Drawing in the kernel is built with -O2, so this is too.
+PROBE_PACKAGE := $(BUILD_DIR)/PROBE.GPK
+PROBE_OBJ := $(call obj,$(USERLAND_DIR)/probe/main.c)
+PROBE_FONT := $(BUILD_DIR)/probe/probe_font.h
+
+probe: $(PROBE_PACKAGE)
+
+$(PROBE_FONT): tools/bakefont docs/design/page/font.js
+	@mkdir -p $(@D)
+	tools/bakefont $@ font_text=hanken/13r font_strong=hanken/13s font_title=hanken/15t
+
+$(PROBE_OBJ): $(PROBE_FONT)
+$(PROBE_OBJ): USERLAND_CFLAGS += -O2 -I$(BUILD_DIR)/probe
+
+$(BUILD_DIR)/PROBE.ELF: $(USER_CRT0_OBJ) $(PROBE_OBJ) $(CANVAS_OBJS) $(USER_MALLOC_OBJ) $(call obj,lib/string.c) $(USER_LDSCRIPT)
+	$(link-user)
+
+$(PROBE_PACKAGE): $(BUILD_DIR)/PROBE.ELF tools/mkgpk
+	tools/mkgpk app $@ --name probe --title 'Speed Probe' --version 2.0.0-probe.1 \
+	  --program PROBE.ELF $(BUILD_DIR)/PROBE.ELF
 
 $(BUILD_DIR)/explorer.elf: $(RUST_RUNTIME) $(RUST_EXPLORER_LIB) $(USER_LDSCRIPT)
 	$(link-rust)
