@@ -337,7 +337,7 @@ Not planned: 64 bits, several processors, POSIX compatibility and dynamic linkin
 | [USB-FILES](docs/USB-FILES.md), [UTF8](docs/UTF8.md) | USB sticks in Files, Polish letters |
 | [AGENTS](AGENTS.md) | The most detailed description of the code and the tests |
 
-Project site: http://gemos.maksu.online
+Project site: https://gemos.mksp.dev
 
 ## License
 
