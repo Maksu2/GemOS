@@ -92,7 +92,7 @@ SITE = nb('''<header class="top"><a class="brand" href="#start"><i data-sign="ge
     <p class="small">Dla Maca, Windowsa i Linuksa GemOS przychodzi z programem, który uruchamia go w oknie. Dysk komputera zostaje nietknięty.</p>
   </section>
 </main>
-<footer><span><i data-sign="gem"></i>GemOS 2.0, licencja MIT</span><span>gemos.maksu.online</span></footer>''')
+<footer><span><i data-sign="gem"></i>GemOS 2.0, licencja MIT</span><span>gemos.mksp.dev</span></footer>''')
 SITECSS = ''':root{--deep:#064a3a;--green:#0b7a5e;--top:#0f7c61;--ink:#16211d;--dim:#55625d;--soft:#eff4f2;--mint:#bfe9da}
 *{box-sizing:border-box;min-width:0}html{scroll-behavior:smooth;scroll-padding-top:72px}
 body{margin:0;background:#fff;color:var(--ink);font:400 17px/1.55 'Hanken Grotesk',system-ui,sans-serif;overflow-x:clip}

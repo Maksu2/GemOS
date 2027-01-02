@@ -322,7 +322,7 @@ static void render(window_t *w) {
     y = system_paragraph(ctx, x, y + 84, f.w - SIDE - 56, 21,
                          T("An operating system written from scratch: loader, kernel, file system, drivers and programs."),
                          UI_TEXT, UI_INK);
-    font_label(ctx, (rect_t){x, y + 8, 240, 20}, "gemos.maksu.online", UI_STRONG, UI_ACCENT, 0);
+    font_label(ctx, (rect_t){x, y + 8, 240, 20}, "gemos.mksp.dev", UI_STRONG, UI_ACCENT, 0);
     break;
   }
 }
